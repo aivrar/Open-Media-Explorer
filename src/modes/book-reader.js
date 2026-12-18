@@ -11,6 +11,8 @@ import {
   listComputerBookExtras,
   removeComputerBookExtra,
 } from '../lib/computer-client.js';
+import { mediaFiles } from '../lib/computer-dropped-files.js';
+import { pickPlaylistFile } from '../lib/playlist-drop.js';
 
 const ACCEPT_EXTS = '.jpg,.jpeg,.png,.webp,.gif,.cbz,.cbr';
 const ALLOWED_EXT_RE = /\.(?:jpe?g|png|webp|gif|cbz|cbr)$/iu;
@@ -492,11 +494,18 @@ export function openBookReader({
     }
   });
   dialog.addEventListener('drop', (event) => {
-    event.preventDefault();
     dragDepth = 0;
     dropBanner.hidden = true;
     dialog.classList.remove('is-dragover');
-    if (event.dataTransfer?.files?.length) void handleFiles(event.dataTransfer.files);
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
+    if (!Array.from(files).some(file => ALLOWED_EXT_RE.test(file.name))
+        && (pickPlaylistFile(files) || mediaFiles(files).length)) {
+      closeBookReader();
+      return;
+    }
+    event.preventDefault();
+    void handleFiles(files);
   });
 
   // Click-drag pan when zoomed

@@ -65,10 +65,11 @@ function computerPlaylistToken(media) {
 }
 
 function computerTokens(media) {
-  return { hlsToken: computerPlaylistToken(media), mediaToken: computerMediaToken(media?.url) };
+  return { hlsToken: computerPlaylistToken(media), mediaToken: computerMediaToken(media?.url), releaseDrop: media?.release };
 }
 
-function releaseComputerTokens({ hlsToken, mediaToken }, keep) {
+function releaseComputerTokens({ hlsToken, mediaToken, releaseDrop }, keep) {
+  if (releaseDrop !== keep?.releaseDrop) releaseDrop?.();
   if (hlsToken && hlsToken !== keep?.hlsToken) releaseComputerHls(hlsToken).catch(() => {});
   if (mediaToken && mediaToken !== keep?.mediaToken) releaseComputerMedia(mediaToken).catch(() => {});
 }
@@ -219,7 +220,7 @@ export function createPlayerComputer(ctx) {
     const queue = computerQueueState();
     const entry = queue?.entries[queue.index + 1];
     const el = elements.standby;
-    if (!el || !entry || entry.kind !== 'audio' || entry.error || isAudiobook(entry) || queue.bookKey != null
+    if (!el || !entry || entry.kind !== 'audio' || entry.ephemeral || entry.error || isAudiobook(entry) || queue.bookKey != null
         || (entry.source && entry.source !== 'computer') || queue.entries[queue.index]?.id !== shared.currentItem._extra.computer.id
         || entry.cueStart != null || queue.entries[queue.index]?.cueEnd != null) return;
     local.standbyAttempted = true;
@@ -506,7 +507,7 @@ export function createPlayerComputer(ctx) {
     const next = queued && (computerLibrary.getComputerLibrary().items.find(({ id }) => id === queued.id) ?? queued);
     loudnessRequests.retain(entry.id, next?.id);
     if (!hasTrackGain(entry)) loudnessRequests.request(entry);
-    if (next?.kind === 'audio' && !next.error && !isAudiobook(next) && !hasTrackGain(next)) loudnessRequests.request(next);
+    if (next?.kind === 'audio' && !next.ephemeral && !next.error && !isAudiobook(next) && !hasTrackGain(next)) loudnessRequests.request(next);
   }
 
   function setComputerSourceAttached(attached) {
@@ -743,7 +744,9 @@ export function createPlayerComputer(ctx) {
     };
     const playedCue = cueTimingFields(item._extra?.computer) || cueTimingFields(item);
     const freshEntry = media.entry && { ...media.entry, ...length, id };
-    if (!media.entry?.id || media.entry.id === id) computerLibrary.acceptPlayedEntry(id, freshEntry, beforeProbe);
+    if (!media.ephemeral && (!media.entry?.id || media.entry.id === id)) {
+      computerLibrary.acceptPlayedEntry(id, freshEntry, beforeProbe);
+    }
     const loudnessFile = freshEntry ?? { id };
     const measured = !hasTrackGain(loudnessFile) && loudnessRequests.resultFor(loudnessFile);
     const staleLoudness = freshEntry ? [] : Object.keys(loudnessFields(item._extra.computer));
@@ -773,7 +776,7 @@ export function createPlayerComputer(ctx) {
     if ((prepared || promote) && tokens.mediaToken) keepComputerMedia(tokens.mediaToken).catch(() => {});
     Object.assign(shared.computerPlayback, {
       kind, hls, ...tokens, duration: media.duration, converted: hls || media.converted === true,
-      loudnessEntry: kind === 'audio' && isComputerMusic(item) && computerQueueState()?.bookKey == null
+      loudnessEntry: !media.ephemeral && kind === 'audio' && isComputerMusic(item) && computerQueueState()?.bookKey == null
         ? { ...loudnessFile, ...measured } : null,
       requestedAudio, selectedAudio: media.audio_tracks?.find((track) => track.selected),
       trackFile,
@@ -1024,6 +1027,9 @@ export function createPlayerComputer(ctx) {
       return failComputerPlayback('This file could not be opened.', { retryStart: true });
     }
     const localAudio = session.kind === 'audio' && shared.currentItem?.type === 'audio';
+    if (formatError && shared.currentItem?._extra?.computer?.ephemeral) {
+      return failComputerPlayback('Unsupported format. Add the folder in Computer to try local conversion.');
+    }
     const convert = formatError && (localAudio || session.kind === 'video') && !session.converted
       && !shared.computerRetryConvert && !session.finished && !shared.playSession.sleepExpired;
     if (formatError && !convert && localAudio) {

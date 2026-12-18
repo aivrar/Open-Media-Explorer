@@ -416,6 +416,7 @@ export function normalizeFavoriteItem(value, options = {}) {
   // A list's renamed copy (favorite-names.js) is saved with its own title.
   value = withoutFavoriteName(value);
   if (!value || typeof value !== 'object' || !value.id) return null;
+  if (value._extra?.computer?.ephemeral || String(value.id).startsWith('computer:dropped:')) return null;
   if (isLocalFileFavorite(value)) {
     const computer = { ...value._extra?.computer, id: value.id.slice('computer:'.length) };
     const type = value.type === 'video' ? 'video' : 'audio';

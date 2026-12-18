@@ -53,6 +53,8 @@
   background: var(--bg-elev-1);
 }
 .computer-personal-strip .chip:hover { border-color: var(--accent); }
+.computer-personal-strip .chip.is-active:hover { color: var(--accent-contrast); }
+.computer-playlist-label { color: var(--text); font-size: 13px; font-weight: 600; }
 .computer-personal-strip > .chip:first-child::before { content: '\2605' / ''; }
 .computer-personal-strip :is(.computer-playlist-pills, .computer-playlist-rename) {
   min-width: 0;
@@ -404,7 +406,7 @@
 .computer-table {
   table-layout: fixed;
   width: 100%;
-  min-width: 555px;
+  min-width: 0;
   border-spacing: 0;
   color: var(--text);
   font-size: 13px;
@@ -425,7 +427,7 @@
 
 .computer-table :is(th, td) {
   height: 36px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
   text-align: start;
   vertical-align: middle;
@@ -434,13 +436,43 @@
   text-overflow: ellipsis;
 }
 
-.computer-table th[data-column] { font-weight: 600; }
+.computer-table th[data-column] { position: relative; font-weight: 600; }
+.computer-table :is([data-column="track"], [data-column="year"], [data-column="length"], [data-column="size"]) {
+  font-variant-numeric: tabular-nums;
+}
+.computer-table .computer-cell-wrap,
+.computer-table th button {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.computer-col-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.computer-col-resizer::before {
+  content: '';
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-end: 3px;
+  border-inline-end: 1px solid var(--text-dim);
+}
+.computer-col-resizer:is(:hover, :focus-visible, :active)::before {
+  border-inline-end: 3px solid var(--accent);
+}
+.computer-col-resizer:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .computer-table th[data-column]:has(button) { padding: 0; }
 .computer-table th button {
   display: block;
   width: 100%;
   height: 35px;
-  padding-inline: 10px;
+  padding-inline: 10px 21px;
   border: 0;
   background: none;
   color: inherit;
@@ -459,14 +491,21 @@
   outline-offset: -3px;
 }
 .computer-table th:is([data-column="length"], [data-column="track"]) button {
-  padding-inline: 2px;
+  padding-inline: 3px 13px;
   text-align: center;
 }
 @media (forced-colors: active) {
-  .computer-personal-strip { border-color: CanvasText; }
+  .computer-personal-strip { border-color: CanvasText; background: Canvas; }
+  .computer-playlist-label {
+    forced-color-adjust: none;
+    color: CanvasText;
+    background: Canvas;
+  }
+  .computer-playlist-tray { border-color: CanvasText; }
   .computer-root .computer-table th button:focus-visible,
   .computer-root .computer-kinds .chip:focus-visible { outline-color: Highlight; }
   .computer-table th button:hover { text-decoration: underline; }
+  .computer-col-resizer:focus-visible { outline-color: Highlight; }
 }
 .computer-table th button::after {
   content: ' \2191' / '';
@@ -474,13 +513,6 @@
 }
 .computer-table th[aria-sort] button::after { visibility: visible; }
 .computer-table th[aria-sort="descending"] button::after { content: ' \2193' / ''; }
-.computer-table [data-column="year"],
-.computer-table [data-column="length"],
-.computer-table [data-column="track"] { width: 68px; }
-.computer-table [data-column="size"] { width: 90px; }
-.computer-table [data-column="format"] { width: 132px; }
-.computer-table [data-column="lists"] { width: 132px; }
-.computer-table [data-column="quality"] { width: 144px; }
 .computer-row-lists {
   padding: 2px 8px;
   font-size: 12px;
@@ -489,7 +521,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.computer-table-tracks [data-column="title"] { width: 44%; }
 
 .computer-table tbody tr[tabindex] { cursor: pointer; }
 .computer-table tr[tabindex]:hover { background: var(--bg-elev-1); }
@@ -888,22 +919,14 @@
   flex: 0 0 34px;
   justify-content: center;
 }
-.computer-folder-tree tr > [data-column="track"] { flex: 0 0 42px; }
-.computer-folder-tree tr > [data-column="title"] { flex: 1 1 auto; }
-/* Allow for an estimated, multi-hour length, including the two cell insets. */
-.computer-folder-tree tr > [data-column="length"] { flex: 0 0 80px; }
-/* Keep a readable title and a shared Length edge in the narrow folder sheet. */
-@container (width < 300px) {
-  .computer-folder-tree {
-    --computer-tree-step: clamp(8px, calc((100% - 184px) / 3), 32px);
-    --computer-tree-cap: calc(3 * var(--computer-tree-step));
-  }
-  .computer-folder-tree tr > .computer-star-column { flex-basis: 28px; }
-  .computer-folder-tree tr > [data-column="track"] { flex-basis: 32px; }
+/* The tree uses flex rows. Share the colgroup widths, taking the indent
+   out of the title so the trailing columns stay aligned. */
+.computer-folder-tree tr > [data-column="track"] { flex: 0 0 var(--width-track); }
+.computer-folder-tree tr > [data-column="title"] {
+  flex: 0 0 calc(var(--width-title) - var(--computer-tree-indent, 0px));
 }
-.computer-folder-tree tr > [data-column="artist"] { flex: 0 0 19%; }
-.computer-folder-tree tr > [data-column="format"] { flex: 0 0 84px; }
-.computer-folder-tree tr > [data-column="album"] { flex: 0 0 27%; }
+.computer-folder-tree tr > [data-column="length"] { flex: 0 0 var(--width-length); }
+.computer-folder-tree tr > [data-column="format"] { flex: 0 0 var(--width-format); }
 .computer-folder-tree .computer-cell-wrap,
 .computer-folder-tree tr.computer-directory-row > td > .computer-directory-name {
   flex: 1 1 auto;
@@ -959,8 +982,6 @@
 }
 
 .computer-table tbody :is(.computer-directory-row, .computer-table-genres tr[tabindex]) { cursor: pointer; }
-.computer-table :is([data-column="chapter"], [data-column="episode"], [data-column="start"], [data-column="play"]) { width: 80px; }
-.computer-table-genres [data-column="songs"] { width: 120px; }
 .computer-table .computer-row-play { min-height: 26px; padding: 2px 9px; }
 .computer-book-hero { grid-template-columns: 92px minmax(0, 1fr); }
 .computer-book-hero .computer-card-title:empty { display: none; }
@@ -1417,14 +1438,6 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   }
   .computer-music-panel .computer-album-hero > .computer-music-panel-header { grid-column: 1 / -1; }
 }
-/* The docked rail grows with the window (about 380px to 760px), so the song
-   table brings back Format and then Album as soon as they fit. */
-@container (width < 420px) {
-  .computer-music-panel .computer-table [data-column="format"] { display: none; }
-}
-@container (width < 520px) {
-  .computer-music-panel .computer-table [data-column="album"] { display: none; }
-}
 .computer-music-panel .computer-album-details {
   display: flex;
   flex-wrap: wrap;
@@ -1447,18 +1460,6 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 }
 .computer-music-panel .computer-album-actions { flex-wrap: wrap; }
 .computer-music-panel .computer-table-scroll { min-height: 0; }
-.computer-music-panel .computer-table { min-width: 0; }
-.computer-music-panel .computer-folder-tree { min-width: 208px; }
-.computer-music-panel .computer-table :is(th, td):not(.computer-star-column) { padding-inline: 6px; }
-.computer-music-panel .computer-table [data-column="track"] { width: 42px; }
-.computer-music-panel .computer-table th[data-column]:has(button) { padding: 0; }
-.computer-music-panel .computer-table th button { padding-inline: 4px; }
-.computer-music-panel .computer-table [data-column="length"] { width: 68px; }
-.computer-music-panel .computer-table [data-column="format"] { width: 84px; }
-.computer-music-panel .computer-table [data-column="album"] { width: 27%; }
-.computer-music-panel .computer-table-tracks [data-column="title"] { width: auto; }
-.computer-music-panel .computer-table-tracks [data-column="artist"] { width: 19%; }
-
 .computer-album-card[aria-expanded="true"] { border-color: var(--accent); }
 @media (forced-colors: active) {
   .computer-album-card[aria-expanded="true"] { border-color: Highlight; }
@@ -1578,12 +1579,6 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 }
 .computer-video-resume:hover,
 .computer-video-resume:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* Leave space for a readable filename even in mixed lists with extra columns. */
-.computer-table:has(.computer-video-resume) { min-width: 690px; }
-.computer-table:is(.computer-table-songs, .computer-table-playlist):has(.computer-video-resume) th[data-column="title"] {
-  width: 270px;
-}
-.computer-table-songs:has(.computer-video-resume) { min-width: 920px; }
 .computer-table td:has(> .computer-video-resume) { position: relative; padding-inline-end: 148px; }
 .computer-table td > .computer-video-resume {
   position: absolute;
@@ -1606,7 +1601,7 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   .computer-video-resume:focus-visible { outline-color: Highlight; }
 }
 
-.computer-file-card { position: relative; min-width: 0; }
+.computer-file-card { position: relative; min-width: 0; border-radius: var(--radius); }
 .computer-file-card .computer-album-card { width: 100%; }
 .computer-star svg { fill: none; stroke: currentColor; stroke-width: 1.6; }
 .computer-star.is-fav svg { fill: currentColor; }
@@ -1700,6 +1695,13 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 }
 .computer-folder-rename-form .computer-folder-rename-input { flex: 1 1 180px; }
 
+.computer-playlist-tray {
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border-strong);
+}
+.computer-playlist-tray,
 .computer-playlist-pills,
 .computer-selection-bar,
 .computer-playlist-header {
@@ -1764,7 +1766,6 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.computer-personal-strip > [data-drag-reveal] { order: 1; }
 
 .computer-playlist-pill.is-drop-target,
 .computer-playlist-add.is-drop-target,
@@ -1821,7 +1822,6 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-playlist-title[hidden] { display: none; }
 
 .computer-table-playlist [data-column="grip"] { width: 32px; padding-inline: 6px; text-align: center; }
-.computer-table-playlist [data-column="actions"] { width: 50px; }
 
 .computer-playlist-title .computer-playlist-name {
   border-bottom: 1px dashed transparent;
@@ -2001,6 +2001,11 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   position: absolute;
   inset: 0;
   pointer-events: auto;
+  z-index: 2;
+}
+.is-eq-preset-dragging tr.is-eq-drop-target::after { border: 3px solid var(--eq-drop-color); }
+@media (forced-colors: active) {
+  .is-eq-preset-dragging tr.is-eq-drop-target::after { forced-color-adjust: none; }
 }
 .computer-eq:focus-visible { outline: 3px solid var(--text); outline-offset: 1px; }
 @media (forced-colors: active) {

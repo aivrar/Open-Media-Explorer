@@ -399,10 +399,18 @@ test('picture drags highlight only the target and refusals use a timed notice', 
 
   fire('dragover', { types: ['Files'], items: [{ kind: 'file', type: 'audio/x-mpegurl' }] });
   assert.match(hint.textContent, /^Drop a playlist file/);
-  fire('drop', { types: ['Files'], files: [{ name: 'logo.png' }, { name: 'list.m3u' }] }, { target: first });
+  const mixed = { types: ['Files'], files: [{ name: 'logo.png' }, { name: 'list.m3u' }] };
+  const mixedDrag = { types: ['Files'], items: [...pictureDrag.items, { kind: 'file', type: 'audio/x-mpegurl' }] };
+  fire('dragover', mixedDrag, { target: first });
+  assert.ok(first.classList.contains(highlight));
+  fire('drop', mixed, { target: first });
+  await settle();
+  assert.deepEqual(pictures.at(-1), ['logo.png', first]);
+  assert.equal(imported.length, 0);
+  fire('drop', mixed, { target: 'sidebar' });
   await settle();
   assert.deepEqual(imported.map((file) => file.name), ['list.m3u']);
-  assert.equal(pictures.length, 3);
+  assert.equal(pictures.length, 4);
   fire('drop', { types: ['Files'], files: [{ name: 'notes.txt' }] });
   assert.match(hint.textContent, /^Only \.m3u/);
   fire('keydown', null, { key: 'Escape' });

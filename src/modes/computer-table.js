@@ -12,6 +12,7 @@ import {
   peekComputerDragPayload, watchComputerTable, writeComputerDrag,
 } from '../lib/computer-selection.js';
 import { computerFileStar } from './computer-star.js';
+import { mountComputerColumns } from './computer-columns.js';
 import { mountComputerWindow } from './computer-window.js';
 
 const ROW_HEIGHT = 36;
@@ -213,17 +214,11 @@ export function mountComputerTable(host, {
     header.append(th);
     return th;
   });
-  if (inlineHeader) {
-    header.className = 'computer-inline-header';
-    const widths = doc.createElement('colgroup');
-    for (const th of header.children) {
-      const col = doc.createElement('col');
-      col.className = th.className;
-      if (th.dataset.column) col.dataset.column = th.dataset.column;
-      widths.append(col);
-    }
-    table.append(widths);
-  } else {
+  const sizing = mountComputerColumns({
+    table, viewport, headers, columns, layout, tree, favoritable, sortable: Boolean(onSort), eq: !reorderDrop, technical,
+  });
+  if (inlineHeader) header.className = 'computer-inline-header';
+  else {
     thead.append(header);
     table.append(thead);
   }
@@ -744,6 +739,7 @@ export function mountComputerTable(host, {
         const { keys, itemsByKey } = fileSelection();
         selection.reconcile(keys, itemsByKey);
       }
+      sizing.update(data.length + leading.length, rowAt);
       table.setAttribute('aria-rowcount', data.length + leading.length + Number(!inlineHeader));
       if (sort) {
         headers.forEach((th, index) => {
@@ -759,6 +755,7 @@ export function mountComputerTable(host, {
       windowed.forEachRow((row) => { if (row.item) mark(row); });
     },
     destroy() {
+      sizing.destroy();
       dropListeners?.abort();
       unwatchMulti();
       const selection = computerSelection();

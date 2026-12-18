@@ -157,7 +157,7 @@ export function resolveTargetPin(target, pins, eq) {
 }
 
 export function resolveComputerEqPin(item, pins = loadComputerEqPins(), eq = loadEqState()) {
-  if (!isComputerFavoriteId(item?.id)) return null;
+  if (!isComputerFavoriteId(item?.id) || item.id.startsWith('computer:dropped:')) return null;
   const info = item._extra?.computer || {};
   const id = item.id.slice(9);
   const entry = computerLibrary.entryById(id) || computerPlaybackEntry(item);

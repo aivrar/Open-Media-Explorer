@@ -163,6 +163,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     suppressingRefresh = true;
     try {
       if (assignEqPin(currentTarget, presetId)) {
+        if (!presetId) confirmClear(currentTarget);
         closeEqQuickMenu({ restoreFocus: true });
         if (trigger.hidden) trigger.parentElement?.querySelector('.card-open')?.focus();
       } else showPinStatus('EQ pin could not be saved.');
@@ -531,7 +532,27 @@ export function initEqQuickMenu({ button = null, applyEq = applyCurrentEq } = {}
 const presetMime = 'application/x-worldmedia-eq-preset';
 let draggedPreset = '';
 let hovered = null;
+let dropBorder = null;
 let statusTimer;
+
+function confirmClear(target) {
+  showPinStatus('Cleared EQ pin from "' + target.name + '"');
+}
+
+export function clearEqOnContext(event, target) {
+  if (!target) return false;
+  const pins = loadComputerEqPins();
+  const eq = loadEqState();
+  const pin = resolveEqPin(target, pins, eq);
+  if (!pin && !hasStationEqPin(target, pins, eq)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  closeEqQuickMenu({ restoreFocus: true });
+  if (pin && !pin.direct) showPinStatus('EQ is inherited from ' + pin.label + ' (clear it there)');
+  else if (assignEqPin(target, '')) confirmClear(target);
+  else showPinStatus('EQ pin could not be saved.');
+  return true;
+}
 
 function showPinStatus(text) {
   let status = document.getElementById('eq-pin-status');
@@ -549,8 +570,15 @@ function showPinStatus(text) {
 function highlight(node) {
   if (hovered === node) return;
   hovered?.classList.remove('is-eq-drop-target');
+  dropBorder?.remove();
+  dropBorder = null;
   hovered = node;
-  hovered?.classList.add('is-eq-drop-target');
+  if (!node) return;
+  node.classList.add('is-eq-drop-target');
+  if (node.tagName !== 'TR') {
+    dropBorder = makeEl('span', ['eq-drop-border'], { 'aria-hidden': 'true' });
+    node.append(dropBorder);
+  }
 }
 
 function finishPresetDrag(menu) {

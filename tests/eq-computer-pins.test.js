@@ -275,12 +275,12 @@ test('inline and card controls distinguish inheritance, pin, clear, restore focu
   assert.deepEqual(buttons.map(b => b.dataset.eqQuickPreset).filter(Boolean), ['custom:fix']);
   buttons.find(b => b.dataset.eqQuickPreset).dispatchEvent(new Event('click'));
   assert.equal(document.activeElement, button);
-  assert.equal(badge.title, 'EQ: Correction');
+  assert.equal(badge.title, 'EQ: Correction (right-click to clear)');
   assert.ok(badge.classList.contains('is-pinned'));
   const eq = loadEqState();
   saveEqState(setCustomEqPreset(eq, 'fix', 'Renamed', eq.customPresets.fix));
   assert.ok(assignComputerPins([bookTarget.id], 'custom:fix'));
-  assert.equal(badge.title, 'EQ: Renamed');
+  assert.equal(badge.title, 'EQ: Renamed (right-click to clear)');
   badge.dispatchEvent(new Event('click'));
   assert.equal(buttons.findLast(b => b.dataset.eqQuickPreset).getAttribute('aria-checked'), 'true');
   buttons.find(b => b.textContent === 'Clear EQ pin').dispatchEvent(new Event('click'));
@@ -370,4 +370,39 @@ test('recycled zones and cancelled or missed native dragend events leave no hit-
     for (const type of docEvents) assert.equal(getEventListeners(document.events, type).length, 0, type);
   }
   assert.deepEqual(loadComputerEqPins(), {});
+});
+
+test('right-click clears direct Computer pins, closes the menu and explains inherited pins', t => {
+  const { host, buttons, menu } = setup(t);
+  const parent = sectionTarget('audiobooks').id;
+  assignComputerPins([parent], 'rock');
+  for (const variant of ['', 'row', 'card']) {
+    const node = document.createElement('div');
+    computerEqControl(node, host, bookTarget, variant);
+    const button = buttons.at(-1);
+    assignComputerPins([bookTarget.id], 'jazz');
+    button.dispatchEvent(new Event('click'));
+    const context = () => {
+      const e = new Event('contextmenu', { cancelable: true });
+      button.dispatchEvent(e);
+      assert.ok(e.defaultPrevented);
+      return document.body.children.findLast(node => node.id === 'eq-pin-status').textContent;
+    };
+    assert.equal(context(), 'Cleared EQ pin from "' + bookTarget.name + '"');
+    assert.ok(!menu());
+    assert.equal(loadComputerEqPins()[bookTarget.id], undefined);
+    assert.match(context(), /inherited from All Audiobooks \(clear it there\)/);
+    assert.equal(loadComputerEqPins()[parent], 'rock');
+  }
+});
+
+test('EQ drop overlay covers artwork, leaves the category label intact and outlines table rows', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync('src/styles/base.css', 'ascii');
+  const overlay = css.match(/\.is-eq-drop-target > \.eq-drop-border\s*\{([^}]+)\}/)[1];
+  for (const rule of ['position: absolute', 'inset: 0', 'z-index: 20', 'pointer-events: none',
+    'border-radius: inherit', 'border: 3px solid']) assert.ok(overlay.includes(rule));
+  assert.match(readFileSync('src/styles/computer.css', 'ascii'), /tr\.is-eq-drop-target::after\s*\{[^}]+border: 3px solid/);
+  assert.match(css, /forced-colors: active[^}]*--eq-drop-color: Highlight/);
+  assert.match(readFileSync('src/styles/library.css', 'ascii'), /category-chip\.is-eq-pinned::after/);
 });

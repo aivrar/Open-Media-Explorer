@@ -386,6 +386,46 @@ test('Computer files use the global player and in-memory queue', async (t) => {
   addTrackDom(document, elements, window);
   player.initPlayer({ loadHls: async () => FakeHls });
 
+  await t.test('dropped audio and video use the local queue, seek, and release shared URLs on removal', async () => {
+    const { droppedPlaylistItems } = await import('../src/lib/computer-dropped-files.js');
+    const lists = await import('../src/lib/computer-session-playlists.js');
+    const files = [new File(['audio'], 'One.mp3'), new File(['video'], 'Two.mp4')];
+    const items = droppedPlaylistItems(files, { items: [], folders: [] });
+    const list = lists.createComputerSessionPlaylist({ items });
+    const other = lists.createComputerSessionPlaylist({ items: items.slice(0, 1) });
+    try {
+      const rows = lists.resolveComputerPlaylistEntries(list, []);
+      await playComputerEntries(rows, 0);
+      await settle();
+      const first = audio.src;
+      assert.equal(resolveObjectURL(first).size, 5);
+      assert.equal(normalizeFavoriteItem(player.getCurrentItem()), null);
+      assert.doesNotMatch(JSON.stringify(player.getCurrentItem()), /blob:/);
+      metadata(audio, 120);
+      player.seekToPosition(12);
+      assert.equal(audio.currentTime, 12);
+      click(next);
+      await settle();
+      const second = video.src;
+      assert.equal(resolveObjectURL(second).size, 5);
+      assert.equal(currentId(), 'computer:' + rows[1].id);
+      click(previous);
+      await settle();
+      assert.equal(audio.src, first);
+      lists.removeComputerSessionPlaylistItem(list.id, list.items[0].key);
+      assert.ok(resolveObjectURL(first));
+      lists.deleteComputerSessionPlaylist(other.id);
+      assert.ok(resolveObjectURL(first), 'current source remains usable until playback releases it');
+      lists.deleteComputerSessionPlaylist(list.id);
+      assert.equal(resolveObjectURL(second), undefined);
+      player.stop();
+      assert.equal(resolveObjectURL(first), undefined);
+    } finally {
+      player.stop();
+      lists.resetComputerSessionPlaylistsForTests();
+    }
+  });
+
   await t.test('opens progressive media by server kind, keeps metadata and capture controls correct', async (subtest) => {
     const capture = initCaptureUi({
       fetchImpl: (path, options) => path === '/api/v1/jobs' ? response({ jobs: [] }) : globals.fetch(path, options),

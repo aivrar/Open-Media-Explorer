@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.75 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.75/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.75/WorldMediaWindows-0.2.75-portable.zip)
-&middot; [What's new in v0.2.75](docs/RELEASE_NOTES_0.2.75.md)
+[**Download v0.2.76 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.76/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.76/WorldMediaWindows-0.2.76-portable.zip)
+&middot; [What's new in v0.2.76](docs/RELEASE_NOTES_0.2.76.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.75:** **Computer Track Auto-Sort, Click-to-Sort Audio Tables, Early IPTV Pause Fix & Personal Strip**
-> (music folders and albums auto-sort by disc and numeric track `#1..#13`, all Computer audio tables now support click-to-sort headers for Track/Title/Artist/Album/Length/Format, pausing an unloaded IPTV channel no longer leaves a ghost video panel, and `Favorites` + session playlists sit in their own distinct strip separate from `Music / Videos / Audiobooks`).
-> See the [v0.2.75 Release Notes](docs/RELEASE_NOTES_0.2.75.md)
+> **New in v0.2.76:** **Resizable Auto-Fit Tables, Local File Drop Playlists, Right-Click EQ Clear & EQ Border Fix**
+> (Computer audio tables now auto-fit when data fits and support drag/double-click column resizing with zero text bleed, local audio/video files dropped onto a playlist or anywhere in the app auto-open an ephemeral Computer playlist, `Favorites` and `+ New playlist` stay clearly labeled and separated, right-clicking any pinned `EQ` badge clears it immediately, and EQ drop-target borders paint cleanly above card artwork).
+> See the [v0.2.76 Release Notes](docs/RELEASE_NOTES_0.2.76.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

@@ -36,7 +36,8 @@ export function bindPlayerLocate({
 
   function sync() {
     const item = getCurrentItem?.();
-    const id = isComputerItem(item) && typeof item.id === 'string' && item.id.startsWith('computer:')
+    const id = isComputerItem(item) && !item._extra?.computer?.ephemeral
+      && typeof item.id === 'string' && item.id.startsWith('computer:')
       ? item.id.slice('computer:'.length) : '';
     setEnabled(Boolean(id) && canLocate() === true
       && (!snapshot?.loaded || snapshot.items.some((entry) => entry.id === id)));

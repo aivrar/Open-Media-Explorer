@@ -1,3 +1,4 @@
+import { openDroppedMedia } from './computer-dropped-files.js';
 import { controlRequest } from './capture-client.js';
 
 const COMPUTER_ROUTE = '/api/v1/computer';
@@ -64,6 +65,10 @@ export function writeComputerStars({ add, remove }, options = {}) {
 }
 
 export function openComputerMedia(id, { convert = false, audio, standby = false, ...options } = {}) {
+  if (id?.startsWith?.('dropped:')) return Promise.resolve().then(() => {
+    options.signal?.throwIfAborted();
+    return openDroppedMedia(id);
+  });
   return controlRequest(COMPUTER_ROUTE + '/play', {
     ...options, method: 'POST', body: { id, ...(standby && { standby: true }), ...(convert && { convert }), ...(audio != null && { audio }) },
   });

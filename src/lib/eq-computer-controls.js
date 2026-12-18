@@ -1,6 +1,6 @@
 import { loadComputerEqPins, loadEqState } from './eq-store.js';
 import { resolveTargetPin } from './eq-computer-pins.js';
-import { bindEqDrop, closeEqQuickMenu, openEqQuickMenu } from './eq-quick-menu.js';
+import { bindEqDrop, clearEqOnContext, closeEqQuickMenu, openEqQuickMenu } from './eq-quick-menu.js';
 import { subscribe } from './state.js';
 
 const targets = new WeakMap();
@@ -24,7 +24,7 @@ function paint(button) {
   const pin = eq && resolveTargetPin(target, pins, eq);
   button.classList.toggle('is-pinned', Boolean(pin?.direct));
   button.classList.toggle('is-inherited', Boolean(pin && !pin.direct));
-  button.title = pin ? 'EQ: ' + pin.preset.name + (pin.direct ? '' : ' (from ' + pin.label + ')')
+  button.title = pin ? 'EQ: ' + pin.preset.name + (pin.direct ? ' (right-click to clear)' : ' (from ' + pin.label + ')')
     : 'Pin EQ to ' + target.name;
   button.setAttribute('aria-label', pin ? target.name + ', ' + button.title : button.title);
 }
@@ -46,6 +46,7 @@ export function computerEqControl(node, host, target, variant = '') {
     if (button.getAttribute('aria-expanded') === 'true') closeEqQuickMenu({ restoreFocus: true });
     else openEqQuickMenu(button, { target: targets.get(button) });
   });
+  button.addEventListener('contextmenu', event => clearEqOnContext(event, targets.get(button)));
   button.addEventListener('dblclick', event => event.stopPropagation());
   const syncDropZone = bindEqDrop(node, () => targets.get(button));
   function update(next) {

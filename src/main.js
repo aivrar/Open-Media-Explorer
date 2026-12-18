@@ -31,6 +31,8 @@ import { initFavoriteUndoToast } from './lib/favorite-undo.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
 import { isTabShown, selectTopTab, syncTopTabs } from './lib/top-tabs.js';
+import { droppedPlaylistItems } from './lib/computer-dropped-files.js';
+import { createComputerSessionPlaylist } from './lib/computer-session-playlists.js';
 import { tunerBand } from './lib/tuner-band.js';
 
 // Counts every tab change. A tab whose code loads on first open compares it
@@ -105,6 +107,7 @@ const MODES = {
 let unbindCatalogSettings = null;
 let unbindMediaPriority = null;
 let playerLocate;
+let visitingHiddenComputer = false;
 
 function syncCatalogSourceSettings(settings) {
   for (const sourceId of SOURCE_IDS) {
@@ -128,7 +131,13 @@ function syncMediaPriority(active) {
 
 function setMode(mode, options) {
   if (!Object.hasOwn(MODES, mode)) mode = 'library';
-  if (!selectTopTab(mode, getState().settings, document.querySelectorAll('.mode-btn'))) return;
+  // An explicit file drop can open Computer for this visit even if its tab
+  // is hidden. Leave the user's saved tab visibility alone.
+  const tabs = document.querySelectorAll('.mode-btn');
+  const settings = getState().settings;
+  const temporary = mode === 'computer' && options?.droppedPlaylist && !isTabShown(mode, settings);
+  if (!selectTopTab(mode, temporary ? {} : settings, tabs)) return;
+  visitingHiddenComputer = Boolean(temporary);
   modeGeneration += 1;
   const releaseHandoff = holdVisualizerHandoff();
   setStateMode(mode);
@@ -155,6 +164,12 @@ function setMode(mode, options) {
 // A playlist file dropped anywhere on the window goes to Library > My
 // Playlists, where the import result is shown. Dropped on the Tuner, new
 // channels default to the band the dial is on.
+function openDroppedPlaylist(files, skipped) {
+  const items = droppedPlaylistItems(files, computerLibrary.getComputerLibrary());
+  const droppedPlaylist = createComputerSessionPlaylist({ items });
+  setMode('computer', { droppedPlaylist, skipped });
+}
+
 async function importDroppedPlaylist(file) {
   const type = getState().mode === 'tuner' ? tunerBand() : '';
   showMyPlaylists();
@@ -288,9 +303,9 @@ async function boot() {
   initEqOverlay();
   initSleepTimer();
   bindTopBar();
-  // Import playlist files anywhere and set station pictures on Library
-  // cards and in the details panel.
+  // Route external files after the more specific in-page drop handlers.
   initPlaylistDrop({
+    onMedia: openDroppedPlaylist,
     onPlaylist: importDroppedPlaylist, onPicture: dropStationPicture, getPictureTarget: pictureDropTarget,
   });
   const state = getState();
@@ -310,7 +325,8 @@ async function boot() {
     subscribe('settings-change', (settings) => {
       const { mode } = getState();
       const visible = syncTopTabs(settings, modeButtons, mode);
-      if (visible !== mode) setMode(visible);
+      if (visible !== mode && !visitingHiddenComputer) setMode(visible);
+      if (visible === mode) visitingHiddenComputer = false;
     });
   }
   if (!unbindMediaPriority) {

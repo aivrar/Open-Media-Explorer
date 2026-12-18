@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.76 - 2026-12-18
+
+Computer & EQ usability release fixing the EQ drop-target highlight border behind card images (Issue #10), adding zero-bleed content auto-fit and drag-resizable columns to Computer tables, clarifying the permanently visible `Favorites` and `Playlists` strip, adding right-click EQ pin clearing across Computer and Library controls, and allowing drag-and-drop of local audio/video files directly into Computer session playlists or anywhere in the app (Discussion #9).
+
+### EQ Border Fix, Resizable Tables, Right-Click EQ Clear & Local File Drops (Issue #10 & Discussion #9)
+- **Full 4-sided EQ drop-target highlight above artwork (Issue #10 - `src/styles/base.css`, `src/styles/computer.css`, `src/styles/library.css`):** Rendered `.is-eq-drop-target` on top of opaque card artwork and table rows without layout shift or clashing with picture-drop labels across Dark, Light, and forced-colors modes.
+- **Auto-fitting & drag-resizable Computer table columns (Discussion #9 - `src/modes/computer-columns.js`, `src/modes/computer-table.js`, `src/styles/computer.css`):** Prevented column text bleed, measured visible row content to auto-fit columns when data fits (preserving `EQ` and `Resume` badge clearance), and added drag, double-click auto-fit, and keyboard column resizing with per-column session widths and clean pointer-capture teardown without triggering sort.
+- **Permanent `Favorites` & labeled `Playlists` controls + Right-click EQ clear (Discussion #9 - `src/modes/computer.js`, `src/lib/eq-computer-controls.js`, `src/modes/library/eq-pins.js`, `src/lib/eq-quick-menu.js`):** Separated permanent `Favorites` from an explicit `Playlists` group (`+ New playlist` / `+ Playlist`), and extended right-click instant EQ pin clearing with confirmation toasts (and inherited-pin guidance) across all Computer and Library `EQ` buttons and badges.
+- **Drag-and-drop local audio/video files into ephemeral playlists (Discussion #9 - `src/lib/computer-dropped-files.js`, `src/lib/playlist-drop.js`, `src/lib/computer-session-playlists.js`, `src/modes/computer.js`, `src/modes/computer-playlist-view.js`, `src/lib/computer-play.js`, `src/lib/player-computer.js`, `src/main.js`):** Accepted local audio/video file drops onto playlist pills, open playlists, `+ New playlist`, or anywhere in the app window to create/open an ephemeral Computer session playlist while preserving `.m3u`/`.cue`/artwork/Book-Media drops, revoking object URLs safely after playlist and playback release, and excluding session-only dropped files from locked settings, portable profiles, and Media Packs.
+
 ## 0.2.75 - 2026-12-18
 
 Computer library & IPTV polish release adding numeric disc/track auto-sorting for music folders and albums (Issue #10), click-to-sort column headers across all Computer audio tables (Discussion #9), clean early-pause teardown that eliminates the ghost video panel when pausing an unloaded IPTV channel (Issue #10), and a distinct visual strip separating `Favorites` and session playlists from `Music / Videos / Audiobooks` in the Computer tab (Discussion #9).

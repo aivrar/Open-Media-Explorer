@@ -4,6 +4,7 @@
  * This module does not import state.js or the player.
  */
 
+import { droppedEntry, releaseUnusedDrops } from './computer-dropped-files.js';
 import { reorderKeyedList } from './computer-selection.js';
 
 const MAX_NAME = 80;
@@ -105,13 +106,21 @@ function itemSnapshot(item) {
   return copy;
 }
 
-function lockedSnapshot() {
-  return lists.filter((playlist) => playlist.locked).map((playlist) => ({
+function persistentItem(item) {
+  return !/^(?:dropped:|blob:|file:)/i.test(item.ref) && !/[\\/]/.test(item.ref);
+}
+
+function savedPlaylist(playlist) {
+  return {
     id: playlist.id,
     name: playlist.name,
     locked: true,
-    items: playlist.items.map(itemSnapshot),
-  }));
+    items: playlist.items.filter(persistentItem).map(itemSnapshot),
+  };
+}
+
+function lockedSnapshot() {
+  return lists.filter((playlist) => playlist.locked).map(savedPlaylist);
 }
 
 function commit(persist, rollback) {
@@ -119,12 +128,14 @@ function commit(persist, rollback) {
     const snapshot = lockedSnapshot();
     const previous = savedSignature;
     savedSignature = JSON.stringify(snapshot);
-    if (onChange?.(snapshot) === false) {
+    if (savedSignature !== previous && onChange?.(snapshot) === false) {
       savedSignature = previous;
       rollback();
+      releaseUnusedDrops(lists);
       return false;
     }
   }
+  releaseUnusedDrops(lists);
   for (const fn of listeners) fn(lists);
   return true;
 }
@@ -146,7 +157,7 @@ export function normalizeLockedComputerPlaylists(raw) {
         do { key = `i-${fallback++}`; } while (keys.has(key));
       }
       const stored = normalizeItem(item, key);
-      if (stored) { keys.add(key); items.push(stored); }
+      if (stored && persistentItem(stored)) { keys.add(key); items.push(stored); }
     }
     out.push({ id: entry.id, name: cleanName(entry.name) || 'Playlist', locked: true, items });
   }
@@ -167,7 +178,13 @@ export function syncLockedComputerPlaylists(source) {
   for (const playlist of ephemeral) {
     if (savedIds.has(playlist.id)) playlist.id = `csp-${seq++}`;
   }
-  lists = [...saved, ...ephemeral];
+  const current = new Map(lists.filter(playlist => playlist.locked).map(playlist => [playlist.id, playlist]));
+  const restored = saved.map(playlist => {
+    const existing = current.get(playlist.id);
+    return existing && JSON.stringify(savedPlaylist(existing)) === JSON.stringify(playlist) ? existing : playlist;
+  });
+  lists = [...restored, ...ephemeral];
+  releaseUnusedDrops(lists);
   for (const fn of listeners) fn(lists);
 }
 
@@ -179,6 +196,7 @@ export function ensureComputerSessionPlaylists(stored, onLockedChange) {
 
 export function resetComputerSessionPlaylistsForTests() {
   lists = [];
+  releaseUnusedDrops(lists);
   seq = 1;
   itemSeq = 1;
   savedSignature = '[]';
@@ -243,7 +261,10 @@ export function deleteComputerSessionPlaylist(id) {
 
 export function addComputerSessionPlaylistItems(id, items) {
   const playlist = computerSessionPlaylist(id);
-  if (!playlist) return null;
+  if (!playlist) {
+    releaseUnusedDrops(lists);
+    return null;
+  }
   const size = playlist.items.length;
   for (const item of takeItems(items, playlist.items)) playlist.items.push(item);
   return commit(playlist.locked, () => { playlist.items.length = size; }) ? playlist : null;
@@ -319,7 +340,7 @@ export function resolveComputerPlaylistEntries(playlist, libraryItems) {
     if (item.cueTrack != null && item.cueTrack !== '') cue.cueTrack = item.cueTrack;
     if (Number.isFinite(item.cueStart)) cue.cueStart = item.cueStart;
     if (Number.isFinite(item.cueEnd)) cue.cueEnd = item.cueEnd;
-    const found = byId.get(item.ref);
+    const found = byId.get(item.ref) || droppedEntry(item.ref);
     if (!found) {
       return {
         id: item.ref,

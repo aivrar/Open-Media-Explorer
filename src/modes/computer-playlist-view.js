@@ -2,7 +2,7 @@
  * The open Computer session playlist: rename, lock, cue import, and the track list.
  */
 
-import { entryDurationText } from '../lib/computer-catalog.js';
+import { entryDurationText, formatLabel, sizeText } from '../lib/computer-catalog.js';
 import { computerSelection } from '../lib/computer-selection.js';
 import { handleListKeydown, mountComputerTable, syncSelectionRemoval } from './computer-table.js';
 
@@ -124,6 +124,8 @@ export function mountComputerPlaylist(host, hooks) {
         return end > entry.cueStart ? formatStart(end - entry.cueStart) : '';
       },
     },
+    { name: 'Format', key: formatLabel },
+    { name: 'Size', key: entry => sizeText(entry.size) },
     {
       name: 'Actions',
       heading: '',
@@ -190,7 +192,9 @@ export function mountComputerPlaylist(host, hooks) {
     }
     play.disabled = shuffle.disabled = !entries.some((entry) => !entry.error);
     count.textContent = entries.length === 1 ? '1 track' : `${entries.length} tracks`;
-    note.textContent = locked ? 'Saved' : 'Session';
+    root.dataset.playlistName = playlist.name;
+    note.textContent = locked && entries.some(entry => entry.ephemeral)
+      ? 'Saved except session-only drops' : locked ? 'Saved' : 'Session';
     lock.textContent = locked ? 'Unlock' : 'Lock';
     lock.append(lockMark);
     lock.setAttribute('aria-pressed', locked ? 'true' : 'false');
@@ -268,6 +272,11 @@ export function mountComputerPlaylist(host, hooks) {
   }
   root.addEventListener('keydown', onPlaylistKeydown);
 
+  // Accept external files over the whole view, keeping reorder feedback
+  // and internal track drops scoped to the viewport.
+  root.addEventListener('drop', event => {
+    if (event.dataTransfer?.files?.length && !table.viewport.contains(event.target)) hooks.onDrop?.(event, current);
+  });
   hooks.bindDrop(table.viewport, (event) => {
     if (samePlaylist(hooks.readPayload?.(event))) return;
     hooks.onDrop?.(event, current);

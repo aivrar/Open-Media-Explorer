@@ -5,7 +5,7 @@ import { onPartResumeChange } from '../lib/part-resume.js';
 // A sibling of the poster button, or inside the title cell of a virtual row.
 // Only the button changes on bookmark writes. Never redraw the list or cover.
 export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
-  if (!host || entry?.kind !== 'video' || entry.error || entry.missing || entry.offline) return;
+  if (!host || entry?.kind !== 'video' || entry.ephemeral || entry.error || entry.missing || entry.offline) return;
   const doc = host.ownerDocument;
   const id = computerItemId(entry);
   const hint = 'Play from the beginning';
@@ -34,7 +34,11 @@ export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
         if (mark && !(event.detail > 1)) play({ startAt: mark.startAt });
       });
       button.addEventListener('dblclick', event => event.stopPropagation());
-      host.append(button);
+      // Keep Resume first in the row's tab order even when a bookmark
+      // arrives after the EQ button has already been mounted.
+      const eq = row && host.querySelector?.('.computer-eq-row');
+      if (eq) host.insertBefore(button, eq);
+      else host.append(button);
       if (row) {
         row.title = hint;
         row.setAttribute('aria-description', hint);

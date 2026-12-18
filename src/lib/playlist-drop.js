@@ -1,17 +1,6 @@
-/**
- * Drag-and-drop of files on the window: local playlists, and station pictures.
- *
- * Without these handlers the WebView treats a dropped file like a link and
- * hands it to Windows, which opens an .m3u in Notepad. Any file drop is now
- * kept inside the app: a .m3u/.m3u8/.pls/.xspf/.json/.csv/.cue file is imported through the same path as
- * Library > My Playlists > Import playlist, wherever it is dropped. A picture
- * goes to `onPicture` with the element it was dropped on (the Library gives
- * it to the saved station at the drop target; see
- * modes/library/picture-drop.js). Anything else is ignored with a short
- * message. A favorite card dragged to a new place carries no files, so it is
- * never taken for either.
- */
-
+// Window fallback. Book extras, playlist covers, Computer playlists and
+// internal reorders can claim their drops before this bubbling listener.
+import { mediaFiles } from './computer-dropped-files.js';
 import { blockComputerDragOnField, isInternalComputerDrag } from './computer-selection.js';
 
 const PLAYLIST_NAME = /\.(m3u8?|pls|xspf|json|csv|cue)$/i;
@@ -61,8 +50,21 @@ export function pickPictureFile(files) {
   return null;
 }
 
+function mediaHint(event) {
+  const { files, items } = event.dataTransfer;
+  // File names are normally hidden until drop. MIME can also be empty.
+  const types = Array.from(items || []).filter(item => item.kind === 'file').map(item => item.type || '');
+  if (pickPlaylistFile(files) || types.some(type => /mpegurl|scpls|xspf|json|csv/i.test(type))) return HINT_TEXT;
+  if (mediaFiles(files).length || types.some(type => /^(audio|video)\//i.test(type))) {
+    const name = event.target?.closest?.('.computer-playlist-pill, .computer-playlist-view')?.dataset?.playlistName;
+    return name ? 'Drop to add to "' + name + '"' : 'Drop audio or video files to open them in a Computer playlist';
+  }
+  return types.some(type => !type || type === 'application/octet-stream')
+    ? 'Drop audio or video to open a Computer playlist, or a playlist file to import it' : HINT_TEXT;
+}
+
 export function initPlaylistDrop({
-  onPlaylist, onPicture = null, getPictureTarget = null,
+  onPlaylist, onMedia = null, onPicture = null, getPictureTarget = null,
   target = globalThis.window, documentImpl = globalThis.document,
 } = {}) {
   if (!target?.addEventListener || !documentImpl?.body) return () => {};
@@ -134,15 +136,18 @@ export function initPlaylistDrop({
     // "open this file" behaviour.
     event.preventDefault();
     try { event.dataTransfer.dropEffect = 'copy'; } catch (_) {}
-    if (onPicture && carriesPicture(event.dataTransfer)) {
+    const message = onMedia ? mediaHint(event) : HINT_TEXT;
+    if (onPicture && Array.from(event.dataTransfer.items || []).some(item => item.kind === 'file' && isPictureFile(item))) {
       const next = getPictureTarget?.(event.target) || null;
-      highlight(next);
-      hide();
-      try { event.dataTransfer.dropEffect = next ? 'copy' : 'none'; } catch (_) {}
-      return;
+      if (next || (message === HINT_TEXT && carriesPicture(event.dataTransfer))) {
+        highlight(next);
+        hide();
+        try { event.dataTransfer.dropEffect = next ? 'copy' : 'none'; } catch (_) {}
+        return;
+      }
     }
     highlight(null);
-    if (hint.hidden || hint.classList.contains('is-rejected') || hint.textContent !== HINT_TEXT) show(HINT_TEXT);
+    if (hint.hidden || hint.classList.contains('is-rejected') || hint.textContent !== message) show(message);
   };
   const onDragLeave = (event) => {
     if (!event.relatedTarget) clearDrag();
@@ -180,15 +185,15 @@ export function initPlaylistDrop({
     highlight(null);
     const generation = ++dropGeneration;
     const file = pickPlaylistFile(event.dataTransfer.files);
-    const picture = !file && onPicture ? pickPictureFile(event.dataTransfer.files) : null;
-    if (picture) {
+    const picture = onPicture && pickPictureFile(event.dataTransfer.files);
+    const media = !file && onMedia ? mediaFiles(event.dataTransfer.files) : [];
+    if (picture && ((!file && !media.length) || getPictureTarget?.(event.target))) {
       hide();
       announcement.textContent = '';
       try {
         const result = await onPicture(picture, event.target);
-        if (disposed || !result?.text) return;
+        if (disposed || generation !== dropGeneration || !result?.text) return;
         if (result.rejected) {
-          if (generation !== dropGeneration) return;
           const duration = result.text.length > 80 ? PICTURE_REJECT_LONG_SHOW_MS : PICTURE_REJECT_SHOW_MS;
           showFor(result.text, true, duration);
           pictureRejected = true;
@@ -200,8 +205,13 @@ export function initPlaylistDrop({
       }
       return;
     }
+    if (media.length) {
+      hide();
+      onMedia(media, event.dataTransfer.files.length - media.length);
+      return;
+    }
     if (!file) {
-      showFor(REJECT_TEXT, true, REJECT_SHOW_MS);
+      showFor(onMedia ? 'Drop an audio, video or playlist file here.' : REJECT_TEXT, true, REJECT_SHOW_MS);
       return;
     }
     hide();

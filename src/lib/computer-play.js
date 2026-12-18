@@ -4,6 +4,7 @@ import {
   computerFolderKeys, computerItemId, computerShowKey, episodeTitle, fileName, formatDetails, isAudiobook, movieCodec,
   movieResolution, musicOf, videoTitle, videosOf,
 } from './computer-catalog.js';
+import { droppedEntry } from './computer-dropped-files.js';
 import { computerLibrary } from './computer-library.js';
 import { loudnessFields } from './computer-levelling.js';
 import { cueTimingFields } from './cue-sheet.js';
@@ -285,6 +286,7 @@ export function makeComputerItem(entry, { videoTitleSource } = {}) {
     description: type === 'video' ? '' : [artist, album].filter(Boolean).join(' \u00B7 '),
     _extra: { computer: {
       id, artist, album, duration, format,
+      ...(entry.ephemeral && { ephemeral: true }),
       ...(type === 'audio' && entry.album_artist && { album_artist: entry.album_artist }),
       ...(type === 'audio' && entry.genre && { genre: entry.genre }),
       ...(kind === 'Audiobook' && entry.theme && { theme: entry.theme }),
@@ -608,6 +610,7 @@ export function reportMissingComputerFile() {
 export function computerOpenMessage(error, selectionTitle) {
   if (error?.retryable && error.message && error.message !== 'Local control request failed.') return error.message;
   if (computerPlayMessages.has(error?.message)) return error.message;
+  if (error?.code === 'COMPUTER_DROP_GONE') return 'Dropped file no longer available.';
   if (error?.code === 'COMPUTER_MEDIA_EXPIRED') return 'This play link has expired.';
   const refusal = computerRefusalMessages.get(error?.code);
   if (refusal) return refusal;
@@ -862,7 +865,8 @@ export function moveComputerQueue(offset, { automatic = false, prepared } = {}) 
 export function playNextComputerQueueEntry(selection, navigation, prepared) {
   const { offset, automatic } = navigation;
   for (let index = selection.index + offset; selection.entries[index]; index += offset) {
-    if (selection.entries[index].error) {
+    const entry = selection.entries[index];
+    if (entry.error || (entry.ephemeral && !droppedEntry(entry.id))) {
       navigation.skipped = true;
       prepared = undefined;
       continue;
@@ -972,7 +976,7 @@ const resumeStart = position => Math.max(0, position - 3);
 // Read-only for virtual rows. A missing duration can be resolved at playback.
 // Keep the actual bookmark as the label and the usual three seconds of lead-in.
 export function computerVideoResume(entry) {
-  if (entry?.kind !== 'video' || entry.error || entry.missing || entry.offline) return null;
+  if (entry?.kind !== 'video' || entry.ephemeral || entry.error || entry.missing || entry.offline) return null;
   const saved = readPartResume(computerItemId(entry));
   if (saved?.partKey !== FILE_PART || !(saved.position > 0)) return null;
   const duration = Number(entry.duration);
@@ -981,6 +985,7 @@ export function computerVideoResume(entry) {
 }
 
 export function createComputerResume(item, kind, reportedDuration) {
+  if (item._extra?.computer?.ephemeral) return { startPosition: () => 0, save() {}, clear() {} };
   const epoch = partResumeGeneration();
   const bookQueue = queue?.bookKey != null && computerItemId(queue.entries[queue.index]) === item.id ? queue : null;
   const metadata = item._extra?.computer;

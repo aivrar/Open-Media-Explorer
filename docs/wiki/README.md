@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.75. Learn to install the app, browse ten public sources,
+It covers version 0.2.76. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.75
+## New in 0.2.16 to 0.2.76
+
+- **Resizable Tables, Local File Drops, Right-Click EQ Clear & Border Fix (v0.2.76):**
+  Computer tables now auto-fit columns with drag/double-click resizing and zero
+  text bleed, local audio/video files dropped onto a playlist or anywhere in
+  the app open an ephemeral Computer playlist, `Favorites` and `+ New playlist`
+  stay clearly labeled, right-clicking any pinned `EQ` badge clears it
+  immediately, and EQ drop borders render cleanly above card artwork.
 
 - **Computer Track Sorting, Early IPTV Pause Fix & Personal Strip (v0.2.75):**
   Music folders and albums auto-sort numerically by disc and track number, all

@@ -1497,40 +1497,46 @@ test('Library station EQ drops, card menu and reused detail follow preset edits 
     }
     dropEq(cardNode(web.id), 'rock', false);
     assert.equal(dropEq(tile, 'rock'), 'Pinned "Rock" to "News"');
-    assert.equal(badge.title, 'EQ: Rock');
+    assert.equal(badge.title, 'EQ: Rock (right-click to clear)');
     assert.ok(!badge.hidden);
     click(badge);
     click(presetButton(eqMenu(), 'jazz'));
-    assert.equal(badge.title, 'EQ: Jazz');
+    assert.equal(badge.title, 'EQ: Jazz (right-click to clear)');
     assert.ok(!ui.detailPanel);
     click(badge);
-    click(all(eqMenu()).find(node => node.textContent === 'Clear EQ pin'));
+    const clear = new Event('contextmenu', { cancelable: true });
+    badge.dispatchEvent(clear);
+    assert.ok(clear.defaultPrevented);
+    assert.equal(document.getElementById('eq-pin-status').textContent, 'Cleared EQ pin from "News"');
     assert.ok(badge.hidden);
     assert.deepEqual(loadEqState().assignments, {});
     dropEq(cardNode(radio.id), 'rock');
     openDetail(radio);
     try {
       const detail = () => all(ui.detailPanel).find(node => node.className === 'btn detail-eq');
-      assert.equal(detail().title, 'EQ: Rock');
+      assert.equal(detail().title, 'EQ: Rock (right-click to clear)');
       openDetail(tv);
       saveEqState(setCustomEqPreset(loadEqState(), 'one', 'First', { preamp: -3 }));
       dropEq(ui.detailPanel, 'custom:one', false);
       dropEq(ui.detailEqHeader, 'custom:one');
-      assert.equal(detail().title, 'EQ: First');
-      assert.equal(badge.title, 'EQ: First');
+      assert.equal(detail().title, 'EQ: First (right-click to clear)');
+      assert.equal(badge.title, 'EQ: First (right-click to clear)');
       assert.equal(loadEqState().assignments.FM, 'rock');
       saveEqState(setCustomEqPreset(loadEqState(), 'one', 'Second', { preamp: -3 }));
       emit('eq-change');
-      assert.equal(badge.title, 'EQ: Second');
+      assert.equal(badge.title, 'EQ: Second (right-click to clear)');
       assert.equal(detail().title, badge.title);
       saveEqState(removeCustomEqPreset(loadEqState(), 'one'));
       emit('eq-change');
       assert.ok(badge.hidden && !detail().hidden);
       click(detail());
       click(presetButton(eqMenu(), 'rock'));
-      assert.equal(badge.title, 'EQ: Rock');
+      assert.equal(badge.title, 'EQ: Rock (right-click to clear)');
       click(detail());
-      click(all(eqMenu()).find(node => node.textContent === 'Clear EQ pin'));
+      const clear = new Event('contextmenu', { cancelable: true });
+      detail().dispatchEvent(clear);
+      assert.ok(clear.defaultPrevented);
+      assert.equal(document.getElementById('eq-pin-status').textContent, 'Cleared EQ pin from "News"');
       assert.ok(badge.hidden);
     } finally { closeDetail(); }
   });
@@ -1610,5 +1616,27 @@ test('Browse type and iptv-org drops use loaded items, excluding bookmarks and h
     dropEq(rows[1], 'rock');
     dropEq(ui.browseType.children.find(button => button.getAttribute('data-type') === 'video'), 'jazz');
     assert.deepEqual(loadEqState().assignments, { FM: 'night', TV: 'rock', Clip: 'jazz' });
+  });
+});
+
+test('right-click clears a uniform category or type pin and confirms the target', async () => {
+  const { bindCollectionEqMenus } = await import('../src/modes/library/eq-pins.js');
+  withLibrary([playable('FM', 'radio')], () => {
+    const root = new EventTarget();
+    root.contains = () => true;
+    const off = bindCollectionEqMenus(root);
+    try {
+      for (const chip of [chipFor('All categories'), typeChip('radio')]) {
+        // FakeElement keeps className and classList separate.
+        chip.classList.add(...chip.className.split(' '));
+        dropEq(chip, 'rock');
+        const event = new Event('contextmenu', { cancelable: true });
+        Object.defineProperty(event, 'target', { value: { closest: () => chip } });
+        root.dispatchEvent(event);
+        assert.ok(event.defaultPrevented);
+        assert.deepEqual(loadEqState().assignments, {});
+        assert.match(document.getElementById('eq-pin-status').textContent, /^Cleared EQ pin from "/);
+      }
+    } finally { off(); }
   });
 });

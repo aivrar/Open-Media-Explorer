@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.76 (2026-12-18)
+
+**EQ Drop Border Fix, Resizable Auto-Fit Computer Tables, Clear Playlists Strip, Right-Click EQ Clear & Local File Drop Playlists (Issue #10 & Discussion #9):**
+Fixed EQ drag-and-drop highlight borders so all four sides render cleanly on top of card artwork and table rows. Eliminated Computer audio table text bleed with content-aware auto-fitting and draggable/double-click/keyboard resizable column headers, made `Favorites` and `+ New playlist` / `+ Playlist` permanently visible and clearly separated, added instant right-click EQ pin clearing across all Computer and Library `EQ` badges and buttons, and enabled dragging local audio/video files from Windows Explorer onto session playlists or anywhere in the app to auto-create and open an ephemeral Computer playlist.
+[Release notes](../RELEASE_NOTES_0.2.76.md)
+
 ## v0.2.75 (2026-12-18)
 
 **Computer Track Auto-Sort, Click-to-Sort Audio Tables, Early IPTV Pause Fix & Personal Strip (Issue #10 & Discussion #9):**

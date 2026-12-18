@@ -3578,10 +3578,24 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 /* Keep native drag hit tests on the zone while crossing buttons and artwork. */
 .is-eq-preset-dragging [data-eq-drop-zone="true"] :not([data-eq-drop-zone="true"]) { pointer-events: none; }
 .is-eq-preset-dragging [data-eq-drop-zone="true"] { pointer-events: auto; }
+/* Keep existing absolute/sticky positioning. Paint above covers and badges. */
+:where(.is-eq-drop-target:not(tr)) { position: relative; }
 .is-eq-preset-dragging .is-eq-drop-target {
-  outline: 3px solid var(--accent);
-  outline-offset: -3px;
+  --eq-drop-color: var(--accent);
+  isolation: isolate;
+}
+.is-eq-preset-dragging .is-eq-drop-target > .eq-drop-border {
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--eq-drop-color);
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 20;
+}
+.is-eq-preset-dragging tr.is-eq-drop-target {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev-1));
 }
 @media (forced-colors: active) {
-  .is-eq-preset-dragging .is-eq-drop-target { outline-color: Highlight; }
+  .is-eq-preset-dragging .is-eq-drop-target { --eq-drop-color: Highlight; }
+  .is-eq-preset-dragging .is-eq-drop-target > .eq-drop-border { forced-color-adjust: none; }
 }

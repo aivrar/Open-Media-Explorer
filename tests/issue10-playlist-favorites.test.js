@@ -631,7 +631,7 @@ test('Recently Added cards drag onto a new playlist, a playlist pill, and Favori
   assert.equal(transfer.types.includes(COMPUTER_DRAG_TYPE), true);
   assert.equal(transfer.types.includes('text/plain'), false);
   assert.equal(peekComputerDragPayload().items.some((item) => item.ref === 'New'), true);
-  const add = labelled(ui.host, 'New session playlist');
+  const add = klass(ui.host, 'computer-playlist-add');
   event(add, 'dragenter', { dataTransfer: transfer });
   assert.equal(String(add.className).split(' ').includes('is-drop-target'), true);
   event(add, 'drop', { dataTransfer: transfer });

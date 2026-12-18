@@ -1,7 +1,7 @@
 import { isWebBookmarkItem } from '../../lib/browser-client.js';
 import { isContentAllowed } from '../../lib/content-rating.js';
-import { bindEqDrop, closeEqQuickMenu, isEqPresetDrag, openEqQuickMenu, releaseEqControl } from '../../lib/eq-quick-menu.js';
-import { resolveEqPin } from '../../lib/eq-station-pins.js';
+import { bindEqDrop, clearEqOnContext, closeEqQuickMenu, isEqPresetDrag, openEqQuickMenu, releaseEqControl } from '../../lib/eq-quick-menu.js';
+import { hasStationEqPin, resolveEqPin } from '../../lib/eq-station-pins.js';
 import { loadComputerEqPins, loadEqState } from '../../lib/eq-store.js';
 import { UNCATEGORIZED } from '../../lib/favorite-groups.js';
 import { getPlaylists } from '../../lib/playlists.js';
@@ -67,6 +67,7 @@ export function stationEqControl(node, host, item, detail = false) {
         if (button.getAttribute('aria-expanded') === 'true') closeEqQuickMenu({ restoreFocus: true });
         else openEqQuickMenu(button, { target: zone.target });
       },
+      contextmenu: event => clearEqOnContext(event, zone.target),
       dblclick: event => event.stopPropagation(),
     },
   });
@@ -76,7 +77,7 @@ export function stationEqControl(node, host, item, detail = false) {
     if (button === document.activeElement && !detail && !pin) node.__open?.focus();
     button.hidden = !detail && !pin;
     button.classList.toggle('is-pinned', Boolean(pin));
-    button.title = pin ? 'EQ: ' + pin.preset.name : 'Pin EQ to ' + target.name;
+    button.title = pin ? 'EQ: ' + pin.preset.name + ' (right-click to clear)' : 'Pin EQ to ' + target.name;
     button.setAttribute('aria-label', pin ? target.name + ', ' + button.title : button.title);
   };
   zone.paint();
@@ -126,7 +127,9 @@ export function syncCategoryPins(favorites, groups) {
     zone.paint = () => {
       const pin = pinFor(target);
       button.classList.toggle('is-eq-pinned', Boolean(pin));
-      button.setAttribute('title', zone.title + (pin ? ' - EQ: ' + pin.preset.name : ''));
+      const mixed = target && hasStationEqPin(target, snapshot?.pins || loadComputerEqPins(), snapshot?.eq || loadEqState());
+      button.setAttribute('title', zone.title + (pin ? ' - EQ: ' + pin.preset.name + ' (right-click to clear)'
+        : mixed ? ' - Right-click to clear EQ pins' : ''));
       if (pin) button.setAttribute('aria-description', 'EQ preset: ' + pin.preset.name);
       else button.removeAttribute('aria-description');
     };
@@ -187,8 +190,7 @@ function collectionDropTargets() {
   return targets;
 }
 
-// Keep the primary click for filtering. Right-click and the keyboard
-// context-menu shortcut open EQ actions for the same collection as a drop.
+// Right-click clears the pins in the collection. The keyboard menu offers preset choices.
 export function bindCollectionEqMenus(root) {
   const open = event => {
     if (event.type === 'keydown'
@@ -202,15 +204,40 @@ export function bindCollectionEqMenus(root) {
       return chip.classList.contains('category-chip') ? zones.get(chip)?.target : collectionDropTargets().get(chip);
     };
     const target = resolveTarget();
+    if (event.type === 'contextmenu' && !chip.classList.contains('source-item')
+        && clearEqOnContext(event, target)) return;
     if (!target || !openEqQuickMenu(chip, { target, resolveTarget })) return;
     event.preventDefault();
     event.stopPropagation();
   };
+  let inspected;
+  const inspect = event => {
+    const chip = event.target?.closest?.('.personal-type > .chip');
+    if (!chip) return;
+    inspected = chip;
+    paintTypeTitle();
+  };
+  function paintTypeTitle() {
+    if (!inspected || !root.contains(inspected)) return;
+    const target = collectionDropTargets().get(inspected);
+    const pins = loadComputerEqPins();
+    const eq = loadEqState();
+    const pin = target && resolveEqPin(target, pins, eq);
+    if (pin) inspected.setAttribute('title', 'EQ: ' + pin.preset.name + ' (right-click to clear)');
+    else if (target && hasStationEqPin(target, pins, eq)) inspected.setAttribute('title', 'Right-click to clear EQ pins');
+    else if (/right-click to clear/i.test(inspected.getAttribute('title') || '')) inspected.removeAttribute('title');
+  }
+  const unwatch = subscribe('eq-change', paintTypeTitle);
   root.addEventListener('contextmenu', open);
   root.addEventListener('keydown', open);
+  root.addEventListener('pointerover', inspect);
+  root.addEventListener('focusin', inspect);
   return () => {
+    unwatch();
     root.removeEventListener('contextmenu', open);
     root.removeEventListener('keydown', open);
+    root.removeEventListener('pointerover', inspect);
+    root.removeEventListener('focusin', inspect);
   };
 }
 

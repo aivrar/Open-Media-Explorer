@@ -202,7 +202,9 @@ test('empty state, folder toggle, scan phases, Retry and FFmpeg hint', async (t)
   assert.ok(isVisible(text(host, 'Add folder...')));
   assert.ok(isVisible(text(host, 'No folders added yet.')));
   assert.equal(klass(host, 'computer-folders').getAttribute('data-empty-state'), 'true');
-  assert.equal(isVisible(klass(host, 'computer-kinds')), false);
+  assert.ok(isVisible(klass(host, 'computer-kinds')));
+  assert.ok(isVisible(text(host, 'Favorites 0')));
+  assert.ok(isVisible(text(host, '+ New playlist')));
   assert.equal(isVisible(klass(host, 'computer-toolbar')), false);
   event(text(host, 'Add folder...'));
   await settle();
@@ -2809,13 +2811,13 @@ test('single-clicking a Computer album track row plays immediately without resta
   assert.equal(play.mock.calls[1].arguments[1], 0);
 });
 
-test('Computer hides Favorites chip when count is 0 and shows it once a local file is starred', async (t) => {
+test('Computer keeps Favorites visible across changes to the local star count', async (t) => {
   await favoriteStorage(t);
   const items = [audio('Solo Track', { album: 'Only Album', artist: 'Artist', track: 1 })];
   const { host } = setup(t, { items }, { appState: getState });
   const favChip = text(host, 'Favorites 0');
   assert.ok(favChip);
-  assert.equal(isVisible(favChip), false, 'Favorites 0 chip should stay hidden until a local favorite exists');
+  assert.ok(isVisible(favChip));
 
   event(text(host, 'Music 1'));
   select(host, 'Music view', 'songs');
@@ -2826,7 +2828,7 @@ test('Computer hides Favorites chip when count is 0 and shows it once a local fi
 
   event(star, 'click', { detail: 1 });
   assert.equal(favChip.textContent, 'Favorites 0');
-  assert.equal(isVisible(favChip), false, 'Favorites chip should hide again after unstarring the last item');
+  assert.ok(isVisible(favChip));
 });
 
 test('refreshing a drilled-in folder panel keeps focus on the Back button even when moving the header blurs it', (t) => {
@@ -2958,7 +2960,7 @@ for (const [view, kind, label] of [['authors', 'author', 'Writer'], ['genres', '
     }
     const hero = klass(host, 'computer-book-hero');
     dragEq(bookRegion, text(hero, 'Book'), 'jazz');
-    assert.equal(klass(bookHeader, 'computer-eq').title, 'EQ: Jazz');
+    assert.equal(klass(bookHeader, 'computer-eq').title, 'EQ: Jazz (right-click to clear)');
     assert.equal(loadComputerEqPins()[id], 'vocal');
   });
 }
@@ -2986,7 +2988,7 @@ for (const [view, kind, label] of [['artists', 'artist', 'Band'], ['genres', 'ge
     assert.equal(loadComputerEqPins()[id], 'jazz');
     event(kind === 'genre' ? result : cardsOf(host)[0]);
     const header = klass(host, 'computer-detail-header');
-    assert.equal(klass(header, 'computer-eq').title, 'EQ: Jazz');
+    assert.equal(klass(header, 'computer-eq').title, 'EQ: Jazz (right-click to clear)');
     dragEq(header, text(header, 'Back'), 'night');
     assert.equal(loadComputerEqPins()[id], 'night');
   });
@@ -3007,14 +3009,14 @@ test('album Back and hero share a drop region, leaving track pins independent', 
   const region = back.parentElement;
   const hero = klass(region, 'computer-album-hero');
   dragEq(region, back);
-  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Rock');
+  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Rock (right-click to clear)');
   dragEq(region, text(hero, 'Play'), 'night');
-  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Night');
+  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Night (right-click to clear)');
   const rowEq = klass(screen.viewport, 'computer-eq');
   const row = rowEq.parentElement.parentElement;
   dragEq(row, rowEq, 'jazz');
   assert.equal(loadComputerEqPins()['computer:Track'], 'jazz');
-  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Night');
+  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Night (right-click to clear)');
   event(back);
   assert.equal(backClicks, 1);
 });
@@ -4131,4 +4133,60 @@ test('album, folder, artist and genre headers sort the visible queue and restore
     screen.destroy();
     host.remove();
   }
+});
+
+test('song columns fit content and resize independently without sorting', async t => {
+  const { mountComputerTable, AUDIO_COLUMNS } = await import('../src/modes/computer-table.js');
+  const { doc } = setup(t, {});
+  const host = doc.createElement('div');
+  let refit;
+  doc.defaultView = { ResizeObserver: class {
+    constructor(fn) { refit ||= fn; }
+    observe() {}
+    disconnect() {}
+  } };
+  const onSort = t.mock.fn();
+  const mount = () => mountComputerTable(host, {
+    columns: AUDIO_COLUMNS, layout: 'resize-test', label: 'Songs', onSort, technical: () => false, currentId: () => '',
+  });
+  const data = Array.from({ length: 100 }, (_, index) => audio('Track ' + index, { album: 'Album', year: 2020 }));
+  data[51].artist = 'The longest artist name in the table';
+  const table = mount();
+  table.update(data);
+  const cols = () => tag(host, 'colgroup').children.map(col => parseInt(col.style.width, 10));
+  assert.equal(cols().reduce((a, b) => a + b), 1024);
+  assert.ok(cols()[3] >= data[51].artist.length * 8 + 24);
+  const first = cols()[2];
+  table.viewport.clientWidth = 800;
+  refit();
+  assert.ok(cols()[2] < first);
+  const handle = labelled(host, 'Resize Title');
+  assert.equal(handle.getAttribute('role'), 'separator');
+  assert.equal(labelled(host, 'Resize Favorite'), undefined);
+  const pointer = (type, clientX) => event(handle, type, { button: 0, pointerId: 1, clientX, bubbles: true });
+  let captured;
+  handle.setPointerCapture = id => { captured = id; };
+  handle.hasPointerCapture = id => id === captured;
+  handle.releasePointerCapture = () => { captured = null; };
+  pointer('pointerdown', 100);
+  pointer('pointermove', -500);
+  assert.ok(cols()[2] >= 120);
+  pointer('pointermove', 750);
+  pointer('pointerup', 750);
+  const wide = cols()[2];
+  table.viewport.clientWidth = 1200;
+  refit();
+  assert.equal(cols()[2], wide);
+  pointer('click', 750);
+  pointer('dblclick', 750);
+  assert.ok(cols()[2] < wide);
+  assert.ok(cols()[2] >= data[0].title.length * 8 + 24);
+  assert.equal(onSort.mock.callCount(), 0);
+  const fitted = cols();
+  table.destroy();
+  const again = mount();
+  again.update(data);
+  assert.equal(cols()[2], fitted[2]);
+  assert.notDeepEqual(cols(), fitted, 'automatic columns adapt to the remounted viewport');
+  again.destroy();
 });

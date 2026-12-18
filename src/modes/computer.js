@@ -3,6 +3,8 @@ import {
   computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, pluralCount, prepareEntrySearch, showsOf,
   computerSearchHits, computerSortName, searchGroups, sortBy, totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
+import { droppedPlaylistItems, indexedDropRefs, mediaFiles, skippedDropMessage } from '../lib/computer-dropped-files.js';
+import { pickPlaylistFile } from '../lib/playlist-drop.js';
 import { computerLibrary } from '../lib/computer-library.js';
 import {
   getComputerFolderName, onComputerFolderNamesChange, setComputerFolderName,
@@ -114,7 +116,7 @@ function saveSessionPlaylists({ appState, onError }, locked) {
 
 export function renderComputer(host, {
   doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
-  appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry,
+  appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry, droppedPlaylist, skipped = 0,
   playbackPosition = getCurrentPlaybackPosition, seekTo = seekToPosition, locate = false,
   ...folderDeps
 } = {}) {
@@ -235,17 +237,22 @@ export function renderComputer(host, {
   const playlistPills = element('div', 'computer-playlist-pills');
   playlistPills.setAttribute('role', 'group');
   playlistPills.setAttribute('aria-label', 'Session playlists');
-  const addPlaylist = button('+', () => {
+  const addPlaylist = button('+ New playlist', () => {
     const created = createComputerSessionPlaylist();
     showPlaylist(created.id);
   }, 'chip computer-playlist-add');
   addPlaylist.title = 'New session playlist';
-  addPlaylist.setAttribute('aria-label', 'New session playlist');
   const playlistStatus = element('span', 'computer-playlist-status');
   playlistStatus.setAttribute('role', 'status');
   playlistStatus.setAttribute('aria-live', 'polite');
   mediaTypes.append(musicChip, videoChip, bookChip);
-  personal.append(favoritesChip, playlistPills, addPlaylist, playlistStatus);
+  const tray = element('div', 'computer-playlist-tray');
+  tray.setAttribute('role', 'group');
+  tray.setAttribute('aria-label', 'Playlists');
+  const playlistLabel = element('span', 'computer-playlist-label');
+  playlistLabel.textContent = 'Playlists';
+  tray.append(playlistLabel, playlistPills, addPlaylist);
+  personal.append(favoritesChip, tray, playlistStatus);
   chips.append(mediaTypes, personal);
   // Committing a long name on mousedown can move the next pill away before
   // mouseup. Let the click choose its target before focus commits the edit.
@@ -261,7 +268,7 @@ export function renderComputer(host, {
   let resetDropTarget = null;
   const droppedTracks = new WeakMap();
   bindDrop(addPlaylist, (event) => { void receiveDrop(event, null); });
-  bindDrop(favoritesChip, (event) => { void receiveFavoritesDrop(event); }, (event) => isInternalComputerDrag(event.dataTransfer));
+  bindDrop(favoritesChip, (event) => { void receiveFavoritesDrop(event); });
 
   const toolbar = element('div', 'computer-toolbar');
   function chooseView(kind, value) {
@@ -784,8 +791,10 @@ export function renderComputer(host, {
 
   let statusTimer = null;
   let pillSignature = '';
+  let favoritesDropSequence = 0;
 
   function toast(message) {
+    if (controller.signal.aborted) return;
     playlistStatus.textContent = message;
     if (statusTimer != null) clearTimeout(statusTimer);
     statusTimer = setTimeout(() => {
@@ -830,6 +839,8 @@ export function renderComputer(host, {
 
   function syncPlaylistPills() {
     const lists = computerSessionPlaylists();
+    const addLabel = lists.length ? '+ Playlist' : '+ New playlist';
+    if (addPlaylist.textContent !== addLabel) addPlaylist.textContent = addLabel;
     const signature = lists.map((playlist) => [
       playlist.id, playlist.name, playlist.items.length, playlist.locked ? 1 : 0,
       preferences.kind === 'playlist' && preferences.playlistId === playlist.id ? 1 : 0,
@@ -850,6 +861,7 @@ export function renderComputer(host, {
       const noun = playlist.items.length === 1 ? 'track' : 'tracks';
       pill.setAttribute('aria-label', `${playlist.name}, ${playlist.items.length} ${noun}${playlist.locked ? ', saved' : ''}`);
       pill.title = playlist.name;
+      pill.dataset.playlistName = playlist.name;
       const [name, tally, mark] = pill.children;
       name.textContent = playlist.name;
       tally.textContent = String(playlist.items.length);
@@ -915,6 +927,12 @@ export function renderComputer(host, {
     catch (_error) { return new TextDecoder('windows-1252').decode(bytes); }
   }
 
+  function showDroppedPlaylist(playlist, skipped) {
+    toast([addedMessage(playlist.name, playlist.items.length, [], true), skippedDropMessage(skipped)].filter(Boolean).join(' '));
+    selection.clear();
+    showPlaylist(playlist.id);
+  }
+
   function addPayload(playlistId, payload) {
     const items = (payload?.items || []).filter((item) => item?.ref);
     if (!items.length) {
@@ -923,15 +941,14 @@ export function renderComputer(host, {
     }
     if (!playlistId) {
       const created = createComputerSessionPlaylist({ name: payload.name, items });
-      toast(addedMessage(created.name, created.items.length, [], true));
-      selection.clear();
-      showPlaylist(created.id);
+      showDroppedPlaylist(created, payload.skipped);
       return;
     }
     const previousCount = computerSessionPlaylist(playlistId)?.items.length || 0;
     const playlist = addComputerSessionPlaylistItems(playlistId, items);
     if (playlist) {
-      toast(addedMessage(playlist.name, playlist.items.length - previousCount, [], false));
+      toast([addedMessage(playlist.name, playlist.items.length - previousCount, [], false),
+        skippedDropMessage(payload.skipped)].filter(Boolean).join(' '));
       selection.clear();
     }
   }
@@ -987,7 +1004,16 @@ export function renderComputer(host, {
   async function receiveDrop(event, playlistId) {
     const cue = cueFileFrom(event.dataTransfer);
     const payload = droppedPayload(event);
-    if (!cue && payload?.kind !== 'tracks') return;
+    if (!cue && payload?.kind !== 'tracks') {
+      const files = event.dataTransfer?.files;
+      if (pickPlaylistFile(files)) return;
+      const media = mediaFiles(files);
+      if (!media.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      addPayload(playlistId, { items: droppedPlaylistItems(media, snapshot), skipped: files.length - media.length });
+      return;
+    }
     clearComputerDragPayload();
     event.preventDefault?.();
     if (!cue) event.stopPropagation?.();
@@ -1005,40 +1031,53 @@ export function renderComputer(host, {
 
   async function receiveFavoritesDrop(event) {
     const payload = droppedPayload(event);
-    if (payload?.kind !== 'tracks') return;
+    const files = event.dataTransfer?.files;
+    const media = pickPlaylistFile(files) ? [] : mediaFiles(files);
+    if (payload?.kind !== 'tracks' && !media.length) return;
+    const dropSequence = ++favoritesDropSequence;
     clearComputerDragPayload();
     event.preventDefault?.();
     event.stopPropagation?.();
     const byId = new Map((snapshot.items || []).map((entry) => [entry.id, entry]));
     const seen = new Set();
     const entries = [];
-    for (const item of payload.items || []) {
-      const ref = item?.ref;
+    const refs = media.length ? indexedDropRefs(media, snapshot) : (payload.items || []).map(item => item?.ref);
+    const uncatalogued = media.filter((_file, i) => !refs[i]);
+    for (const ref of refs) {
       if (!ref || seen.has(ref)) continue;
       seen.add(ref);
       const entry = byId.get(ref);
       if (entry && !entry.error) entries.push(entry);
     }
+    const skipped = skippedDropMessage((files?.length || 0) - media.length);
+    let sessionMessage = '';
+    if (uncatalogued.length) {
+      addPayload(null, { items: droppedPlaylistItems(uncatalogued), skipped: files.length - media.length });
+      sessionMessage = playlistStatus.textContent;
+    }
+    const report = message => {
+      if (dropSequence === favoritesDropSequence) toast([message, sessionMessage || skipped].filter(Boolean).join(' '));
+    };
     if (!entries.length) {
-      toast('Nothing playable to add.');
+      if (!uncatalogued.length) toast('Nothing playable to add.');
       return;
     }
     const pending = withComputerStars(() => addFavorites(entries.map((entry) => makeComputerItem(entry))));
     const result = pending && typeof pending.then === 'function' ? await pending : pending;
     if (!result || result.failed) {
-      toast('Could not add to Favorites.');
+      report('Could not add to Favorites.');
       return;
     }
     if (result.added > 0) {
       const noun = result.added === 1 ? 'item' : 'items';
-      toast(`Added ${result.added} ${noun} to Favorites.`);
+      report(`Added ${result.added} ${noun} to Favorites.`);
       return;
     }
     if (result.already > 0) {
-      toast('Already in Favorites.');
+      report('Already in Favorites.');
       return;
     }
-    toast('Nothing playable to add.');
+    report('Nothing playable to add.');
   }
 
   function persistFavoritesOrder(ids) {
@@ -1124,7 +1163,12 @@ export function renderComputer(host, {
         return playFrom(playable, Math.floor(Math.random() * playable.length), { shuffle: true }, { kind: 'playlist', key: playlist.id, label: playlist.name });
       },
       onImport(playlist, file) { void importCue(playlist.id, file); },
-      onLock(playlist, locked) { setComputerSessionPlaylistLocked(playlist.id, locked); },
+      onLock(playlist, locked) {
+        if (setComputerSessionPlaylistLocked(playlist.id, locked) && locked
+            && playlist.items.some(item => item.ref.startsWith('dropped:'))) {
+          toast('Playlist saved. Dropped files are session-only and will be skipped on restart.');
+        }
+      },
       onRename(playlist, name) { renameComputerSessionPlaylist(playlist.id, name); },
       onRemovePlaylist(playlist) {
         if (deleteComputerSessionPlaylist(playlist.id)) sectionScroll.delete(`playlist:${playlist.id}`);
@@ -1329,16 +1373,7 @@ export function renderComputer(host, {
   function finishDrag() {
     screen?.hideDropLine?.();
     resetDropTarget?.();
-    if (favoritesChip?.dataset) delete favoritesChip.dataset.dragReveal;
-    favoritesChip?.removeAttribute?.('data-drag-reveal');
     clearComputerDragPayload();
-    syncFavoriteChip();
-  }
-  function revealFavoritesForDrag() {
-    if (controller.signal.aborted || !favoritesChip.hidden || !peekComputerDragPayload()) return;
-    if (favoritesChip.dataset) favoritesChip.dataset.dragReveal = '1';
-    favoritesChip.setAttribute('data-drag-reveal', '1');
-    favoritesChip.hidden = false;
   }
   function captureDrop(event) {
     // A drop may remove its source or stop bubbling, so dragend is not a
@@ -1364,14 +1399,6 @@ export function renderComputer(host, {
   doc.addEventListener?.('dragend', finishDrag, { capture: true });
   doc.addEventListener?.('dragleave', leaveDrag, { capture: true });
   doc.addEventListener?.('drop', captureDrop, { capture: true });
-  // Native dragstart can run microtasks between capture and the source's
-  // handler. Reveal the empty chip after the source publishes its payload.
-  const onDragStart = () => setTimeout(revealFavoritesForDrag, 0);
-  doc.addEventListener?.('dragstart', onDragStart, { capture: true });
-  chips.addEventListener('dragenter', (event) => {
-    if (!isInternalComputerDrag(event.dataTransfer)) return;
-    revealFavoritesForDrag();
-  });
   doc.addEventListener?.('pointermove', afterDrag);
   win?.addEventListener?.('blur', finishDrag);
   doc.addEventListener?.('pointerdown', onDocPointerDown, { capture: true });
@@ -1483,11 +1510,9 @@ export function renderComputer(host, {
 
   function syncFavoriteChip() {
     const active = preferences.kind === 'favorites';
-    const starsStatus = appState === getState ? getComputerStarsStatus() : 'loaded';
     const label = `Favorites ${count(favorites.length)}`;
     if (favoritesChip.textContent !== label) favoritesChip.textContent = label;
-    const dragReveal = favoritesChip.dataset?.dragReveal === '1' || favoritesChip.getAttribute?.('data-drag-reveal') === '1';
-    favoritesChip.hidden = !dragReveal && !favorites.length && !active && starsStatus !== 'error';
+    favoritesChip.hidden = false;
     favoritesChip.className = active ? 'chip is-active' : 'chip';
     favoritesChip.setAttribute('aria-pressed', String(active));
   }
@@ -1510,7 +1535,7 @@ export function renderComputer(host, {
   function syncFrame() {
     const { status, error, items, folders: saved } = snapshot;
     const browsing = showBrowser();
-    chips.hidden = toolbar.hidden = content.hidden = !browsing;
+    mediaTypes.hidden = toolbar.hidden = content.hidden = !browsing;
     folders.setAttribute('data-empty-state', String(!browsing && snapshot.loaded && !saved.length));
     folders.hidden = browsing && !foldersOpen && saved.length > 0;
     folders.setAttribute('data-floating', String(browsing && saved.length > 0));
@@ -2352,7 +2377,6 @@ export function renderComputer(host, {
     doc.removeEventListener?.('dragend', finishDrag, { capture: true });
     doc.removeEventListener?.('dragleave', leaveDrag, { capture: true });
     doc.removeEventListener?.('drop', captureDrop, { capture: true });
-    doc.removeEventListener?.('dragstart', onDragStart, { capture: true });
     doc.removeEventListener?.('pointermove', afterDrag);
     win?.removeEventListener?.('blur', finishDrag);
     finishDrag();
@@ -2467,7 +2491,8 @@ export function renderComputer(host, {
 
   library.openComputerLibrary();
   if (snapshot.loaded && preferences.kind !== 'favorites') void library.refreshAvailability?.();
-  if (entry) showEntry(entry);
+  if (droppedPlaylist) showDroppedPlaylist(droppedPlaylist, skipped);
+  else if (entry) showEntry(entry);
   else render();
   finishPendingLocate();
   if (appState === getState) void loadComputerStars();

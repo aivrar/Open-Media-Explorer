@@ -483,7 +483,7 @@ export function createPlayerWaveform({
     }
     peaks = syntheticWaveformPeaks(id);
     if (active) draw();
-    if (isComputerItem(item) && comp?.id && !comp.unreadable && typeof fetchWaveform === 'function') {
+    if (isComputerItem(item) && comp?.id && !comp.ephemeral && !comp.unreadable && typeof fetchWaveform === 'function') {
       const req = new AbortController();
       controller = req;
       const requestedKey = nextKey;

@@ -248,7 +248,7 @@ function setup(t, items) {
     refreshAvailability() {},
   };
   const play = t.mock.fn(async () => {});
-  const mount = () => renderComputer(host, { doc, win, library, appState: () => app, onState, play });
+  const mount = (droppedPlaylist) => renderComputer(host, { doc, win, library, appState: () => app, onState, play, droppedPlaylist });
   mount();
   t.after(() => {
     resetComputerSessionViewForTests();
@@ -301,7 +301,7 @@ test('dragging a selection onto + and onto a pill builds session playlists', (t)
   event(rows[1], 'click', { ctrlKey: true });
   const transfer = dragTransfer();
   event(rows[1], 'dragstart', { dataTransfer: transfer });
-  const add = labelled(ui.host, 'New session playlist');
+  const add = klass(ui.host, 'computer-playlist-add');
   const media = labelled(ui.host, 'Media type');
   const personal = labelled(ui.host, 'Personal collections');
   assert.equal(media.getAttribute('role'), 'group');
@@ -309,11 +309,15 @@ test('dragging a selection onto + and onto a pill builds session playlists', (t)
   assert.equal(media.parentElement, personal.parentElement);
   assert.deepEqual(media.children.map(node => node.textContent.split(' ')[0]), ['Music', 'Videos', 'Audiobooks']);
   assert.match(personal.children[0].textContent, /^Favorites/);
-  assert.equal(labelled(personal, 'Session playlists').parentElement, personal);
-  assert.equal(add.parentElement, personal);
+  const tray = klass(personal, 'computer-playlist-tray');
+  assert.equal(labelled(personal, 'Session playlists').parentElement, tray);
+  assert.equal(add.parentElement, tray);
+  assert.equal(add.textContent, '+ New playlist');
+  assert.equal(personal.children[0].hidden, false);
   assert.ok(peekComputerDragPayload());
   event(add, 'drop', { dataTransfer: transfer });
   assert.equal(peekComputerDragPayload(), null);
+  assert.equal(add.textContent, '+ Playlist');
   assert.equal(pills(ui.host).length, 1);
   assert.match(pills(ui.host)[0].getAttribute('aria-label'), /Playlist A, 2 tracks/);
   assert.equal(textOf(ui.host, 'Playlist A')?.textContent, 'Playlist A');
@@ -331,7 +335,7 @@ test('dragging a selection onto + and onto a pill builds session playlists', (t)
 
 test('locking a playlist reloads it, and unlocking or deleting drops it', (t) => {
   const ui = setup(t, [song('Song A')]);
-  event(labelled(ui.host, 'New session playlist'), 'click');
+  event(klass(ui.host, 'computer-playlist-add'), 'click');
   assert.equal(ui.app.settings.computerSessionPlaylists, undefined);
   const lock = textOf(ui.host, 'Lock');
   assert.equal(lock.getAttribute('aria-pressed'), 'false');
@@ -365,7 +369,7 @@ test('locking a playlist reloads it, and unlocking or deleting drops it', (t) =>
 
 test('an ephemeral playlist survives a tab change and disappears after a fresh session', (t) => {
   const ui = setup(t, [song('Song A')]);
-  event(labelled(ui.host, 'New session playlist'), 'click');
+  event(klass(ui.host, 'computer-playlist-add'), 'click');
   ui.emit('mode-change', 'library');
   ui.mount();
   assert.equal(pills(ui.host).length, 1);
@@ -379,7 +383,7 @@ test('an ephemeral playlist survives a tab change and disappears after a fresh s
 
 test('importing a cue sheet onto a playlist seeks by cue fields and reports a missing file', async (t) => {
   const ui = setup(t, [song('Song A', { rel: 'Record/album.flac', title: 'File title' })]);
-  event(labelled(ui.host, 'New session playlist'), 'click');
+  event(klass(ui.host, 'computer-playlist-add'), 'click');
   const input = walk(ui.host).find((node) => node.getAttribute?.('accept') === '.cue');
   const cue = [
     'TITLE "Session"',
@@ -412,6 +416,11 @@ test('importing a cue sheet onto a playlist seeks by cue fields and reports a mi
   const remove = labelled(ui.host, 'Remove track');
   event(remove, 'click');
   assert.match(pills(ui.host)[0].getAttribute('aria-label'), /1 track/);
+  const files = [new File([], 'album.flac'), new File([cue], 'album.cue')];
+  const drop = event(klass(ui.host, 'computer-table-scroll'), 'drop', { dataTransfer: { types: ['Files'], files } });
+  assert.ok(drop.defaultPrevented);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(computerSessionPlaylists()[0].items.map(item => item.cueTitle), ['Later', 'Intro', 'Later']);
 });
 
 test('Add to playlist creates a session list without leaving the song table', (t) => {
@@ -448,16 +457,29 @@ test('locked playlists, folder expansion lock and custom Favorites order survive
   createComputerSessionPlaylist({ name: 'Temporary' });
   const list = createComputerSessionPlaylist({ name: '<Saved>', items: [{ ref: 'file', cueStart: 2 }] });
   setComputerSessionPlaylistLocked(list.id, true);
+  const { droppedPlaylistItems } = await import('../src/lib/computer-dropped-files.js');
+  const file = Object.assign(new File(['one'], 'Secret.mp3'), { path: 'C:\\Private\\Secret.mp3' });
+  addComputerSessionPlaylistItems(list.id, droppedPlaylistItems([file], { items: [], folders: [] }));
+  assert.equal(list.items.length, 2);
+  const saved = lockedComputerSessionPlaylists();
+  ensureComputerSessionPlaylists([...saved, {
+    id: 'unrelated', name: 'Another saved list', locked: true, items: [{ ref: 'folder/private.mp3' }],
+  }], locked => saveSettings({ computerSessionPlaylists: locked }));
+  assert.equal(computerSessionPlaylist(list.id), list);
+  assert.equal(resolveComputerPlaylistEntries(list, [])[1].title, 'Secret');
+  assert.deepEqual(computerSessionPlaylist('unrelated').items, []);
+  ensureComputerSessionPlaylists(saved, locked => saveSettings({ computerSessionPlaylists: locked }));
   const customOrder = ['computer:b', 'computer:a'];
   saveSettings({ computerFoldersExpandLock: true, computerFavoritesOrder: customOrder });
   const values = captureProfileStorage(globalThis.localStorage);
   assert.ok(!values[STORAGE_KEYS.settings].includes('Temporary'));
+  assert.doesNotMatch(JSON.stringify(values), /Secret|Private|dropped:|blob:|eqcomputerpins/);
   globalThis.localStorage = storage();
   assert.equal(restoreProfileStorageValues(values, globalThis.localStorage), true);
   await initState();
   assert.deepEqual(getState().settings.computerFavoritesOrder, customOrder);
   assert.equal(getState().settings.computerFoldersExpandLock, true);
-  assert.deepEqual(getState().settings.computerSessionPlaylists, [list]);
+  assert.deepEqual(getState().settings.computerSessionPlaylists, [{ ...list, items: list.items.slice(0, 1) }]);
   setComputerSessionPlaylistLocked(list.id, false);
   assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.settings)).computerSessionPlaylists, []);
 });
@@ -482,4 +504,32 @@ test('large collections keep every row and a refused lock keeps the playlist eph
   assert.equal(list.locked, false);
   assert.deepEqual(lockedComputerSessionPlaylists(), []);
   resetComputerSessionPlaylistsForTests();
+});
+
+test('local files drop on add, pill, open view and via Computer navigation without persisting paths', async t => {
+  const ui = setup(t, [song('Song')]);
+  const local = Object.assign(new File(['clip'], 'Clip.mp4'), { pywebviewFullPath: 'D:\\Private\\Clip.mp4' });
+  const known = Object.assign(new File(['song'], 'Song.flac'), { pywebviewFullPath: 'd:\\music\\Record\\Song.flac' });
+  const drop = (node, ...files) => event(node, 'drop', { dataTransfer: { types: ['Files'], files } });
+  const add = klass(ui.host, 'computer-playlist-add');
+  assert.ok(drop(add, local).defaultPrevented);
+  assert.ok(textOf(ui.host, 'Clip'));
+  assert.ok(textOf(ui.host, 'MP4'));
+  assert.ok(drop(pills(ui.host)[0], known).defaultPrevented);
+  assert.ok(drop(klass(ui.host, 'computer-playlist-view'), new File(['x'], 'Audio.wav')).defaultPrevented);
+  assert.equal(drop(add, new File([], 'radio.m3u'), local).defaultPrevented, false);
+  const list = computerSessionPlaylists()[0];
+  assert.equal(list.items[1].ref, 'Song');
+  assert.equal(list.items.length, 3);
+  event(textOf(ui.host, 'Lock'));
+  assert.match(klass(ui.host, 'computer-playlist-status').textContent, /session-only/);
+  assert.deepEqual(ui.app.settings.computerSessionPlaylists[0].items, [list.items[1]]);
+  assert.doesNotMatch(JSON.stringify(ui.app.settings), /blob:|dropped:|Private|Clip|Audio.wav/);
+  event(fileRows(ui.host)[0]);
+  assert.equal(ui.play.mock.calls[0].arguments[0][0].ephemeral, true);
+  const created = createComputerSessionPlaylist({ items: [list.items[0]] });
+  ui.mount(created);
+  assert.equal(computerSessionPlaylists().length, 2);
+  assert.equal(fileRows(ui.host).length, 1);
+  assert.match(klass(ui.host, 'computer-playlist-status').textContent, /Created Playlist B/);
 });

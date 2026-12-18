@@ -1,3 +1,5 @@
+import { mediaFiles } from '../lib/computer-dropped-files.js';
+import { pickPictureFile, pickPlaylistFile } from '../lib/playlist-drop.js';
 import { computerEqControl } from '../lib/eq-computer-controls.js';
 import { containerTarget, folderTarget, groupTarget, itemTarget } from '../lib/eq-computer-pins.js';
 import { bindVideoResume } from './computer-video-resume.js';
@@ -1154,6 +1156,8 @@ export function mountBookPage(host, book, {
   extrasBtn.addEventListener('drop', (event) => {
     const dropped = event.dataTransfer?.files;
     if (!dropped?.length) return;
+    if (!pickPictureFile(dropped) && !Array.from(dropped).some(file => /\.cb[rz]$/i.test(file.name))
+        && (pickPlaylistFile(dropped) || mediaFiles(dropped).length)) return;
     event.preventDefault();
     const reader = openBookReader({
       doc,

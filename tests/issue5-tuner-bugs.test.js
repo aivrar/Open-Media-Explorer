@@ -118,7 +118,11 @@ test('a dropped playlist is imported and never handed to Windows', async () => {
 
 test('a drop goes through the Library import and lands on My Playlists', async () => {
   const main = await read('src/main.js');
-  assert.match(main, /initPlaylistDrop\(\{\s*onPlaylist: importDroppedPlaylist,\s*onPicture: dropStationPicture,\s*getPictureTarget: pictureDropTarget,\s*\}\)/);
+  const handlers = main.match(/initPlaylistDrop\(\{([\s\S]*?)\}\);/)[1];
+  assert.match(handlers, /onPlaylist: importDroppedPlaylist,/);
+  assert.match(handlers, /onPicture: dropStationPicture,/);
+  assert.match(handlers, /getPictureTarget: pictureDropTarget,/);
+  assert.match(handlers, /onMedia: openDroppedPlaylist,/);
   assert.match(main, /getState\(\)\.mode === 'tuner' \? tunerBand\(\) : ''/);
   assert.match(main, /showMyPlaylists\(\);\s*if \(getState\(\)\.mode !== 'library'\) setMode\('library'\);\s*await importLocalPlaylist\(file, type\);/);
   const controls = await read('src/modes/library/personal-controls.js');

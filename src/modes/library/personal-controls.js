@@ -1,3 +1,4 @@
+import { mediaFiles } from '../../lib/computer-dropped-files.js';
 import {
   addPlaylistLink, checkDueDynamicPlaylists, exportPlaylist, getPlaylistItems, getPlaylists, importPlaylistFile,
   isDynamicPlaylist, isPlaylistRefreshing, loadPlaylists, looksLikeOnlinePlaylistUrl, playlistImportId,
@@ -695,7 +696,8 @@ export function buildPersonalControls() {
   coverButton.addEventListener('drop', (event) => {
     coverButton.classList.remove('is-drop-target');
     if (!carriesFiles(event.dataTransfer)) return;
-    if (pickPlaylistFile(event.dataTransfer.files)) return;
+    const files = event.dataTransfer.files;
+    if (!pickPictureFile(files) && (pickPlaylistFile(files) || mediaFiles(files).length)) return;
     event.preventDefault();
     event.stopPropagation?.();
     if (busy || !selectedPlaylist()) return;
