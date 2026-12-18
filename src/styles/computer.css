@@ -329,6 +329,11 @@
   font-size: 11px;
   line-height: 13px;
 }
+.computer-detail-drop-region {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .computer-album-back { align-self: start; }
 .computer-album-hero {
   display: grid;
@@ -1899,14 +1904,14 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   box-shadow: 0 1px 5px #0007;
 }
 .computer-eq-row::before { content: 'EQ'; }
-.computer-table td:has(> .computer-eq-row) { position: relative; padding-inline-end: 46px; }
+.computer-table td:has(> .computer-eq-row:not([hidden])) { position: relative; padding-inline-end: 46px; }
 .computer-table td > .computer-eq-row {
   position: absolute;
   inset-inline-end: 5px;
   top: 50%;
   transform: translateY(-50%);
 }
-.computer-table td:has(> .computer-eq-row):has(> .computer-video-resume) { padding-inline-end: 185px; }
+.computer-table td:has(> .computer-eq-row:not([hidden])):has(> .computer-video-resume) { padding-inline-end: 185px; }
 .computer-table td:has(> .computer-video-resume) > .computer-eq-row { inset-inline-end: 145px; }
 @media (hover: hover) {
   :is(.computer-file-card, .computer-rail-recent li, .computer-table tr):not(:hover):not(:focus-within)
@@ -1923,6 +1928,17 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   background: var(--bg-elev-1);
   color: var(--accent-strong);
   border: 1px dashed currentColor;
+}
+/* Keep native drag hit tests on the zone while crossing buttons and artwork. */
+.is-eq-preset-dragging [data-eq-drop-zone="true"] :not([data-eq-drop-zone="true"]) { pointer-events: none; }
+.is-eq-preset-dragging [data-eq-drop-zone="true"] { pointer-events: auto; }
+/* Chromium can hit the table itself when its cells ignore pointer events. */
+.is-eq-preset-dragging tr[data-eq-drop-zone="true"] { position: relative; }
+.is-eq-preset-dragging tr[data-eq-drop-zone="true"]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
 }
 .computer-eq:focus-visible, .is-eq-drop-target {
   outline: 3px solid var(--accent);

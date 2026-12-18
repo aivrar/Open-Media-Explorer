@@ -1755,9 +1755,13 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
   });
 });
 
-test('Stations & Library finds Blood Meridian in All, bulk pins a section and book, then clears the override', t => {
-  const book = { id: 'chapter', title: 'Chapter 2', kind: 'audio', album: 'Blood Meridian', ext: 'm4b', rel: 'Books/2.m4b' };
-  const items = [book, ...Array.from({ length: 500 }, (_, i) => ({
+test('Stations & Library finds and bulk pins book, author, genre and section, then clears in priority order', t => {
+  const book = {
+    id: 'chapter', title: 'Chapter 2', kind: 'audio', album: 'Blood Meridian', ext: 'm4b', rel: 'Books/2.m4b',
+    artist: 'McC\u00e1rthy', genre: 'Western',
+  };
+  const song = { id: 'song', kind: 'audio', artist: 'Quartet', genre: 'Jazz', rel: 'song.mp3' };
+  const items = [book, song, ...Array.from({ length: 500 }, (_, i) => ({
     kind: 'video', title: 'Movie ' + i, rel: 'Movies/' + i + '.mp4', id: String(i),
   }))];
   const library = computerLibrary.getComputerLibrary();
@@ -1774,6 +1778,12 @@ test('Stations & Library finds Blood Meridian in All, bulk pins a section and bo
     const click = node => node.dispatchEvent(new Event('click'));
     click(op('All'));
     assert.match(list.children[0].children[0].children[1].textContent, /All Audiobooks/);
+    for (const label of ['McC\u00e1rthy (Audiobooks, Author)', 'Western (Audiobooks, Genre)',
+      'Quartet (Music, Artist)', 'Jazz (Music, Genre)']) {
+      search.value = label.startsWith('McC') ? 'mccarthy' : label.split(' ')[0];
+      search.dispatchEvent(new Event('input'));
+      assert.ok(list.children.some(row => row.children[0].children[1].textContent === label), label);
+    }
     search.value = 'blood meridian';
     search.dispatchEvent(new Event('input'));
     assert.equal(list.children.length, 1);
@@ -1782,22 +1792,42 @@ test('Stations & Library finds Blood Meridian in All, bulk pins a section and bo
     click(op('Videos'));
     assert.equal(list.children.length, 100);
     click(op('Audiobooks'));
-    assert.equal(list.children.length, 2);
-    for (const row of list.children) {
-      const check = row.children[0].children[0];
-      check.checked = true;
-      const event = new Event('change');
-      Object.defineProperty(event, 'target', { value: check });
-      list.dispatchEvent(event);
+    assert.equal(list.children.length, 4);
+    function checkVisibleRows() {
+      for (const row of list.children) {
+        const check = row.children[0].children[0];
+        check.checked = true;
+        const event = new Event('change');
+        Object.defineProperty(event, 'target', { value: check });
+        list.dispatchEvent(event);
+      }
     }
+    checkVisibleRows();
     select.value = 'spoken-word';
     click(action('apply-stations'));
-    assert.equal(Object.keys(loadComputerEqPins()).length, 2);
+    assert.equal(Object.keys(loadComputerEqPins()).length, 4);
     assert.deepEqual(loadEqState().assignments, {});
     assert.match(op('[data-eq-assigned-name]').textContent, /Spoken Word.*Blood Meridian/);
     click(action('stop-preset'));
+    assert.match(op('[data-eq-assigned-name]').textContent, /McC\u00e1rthy/);
+    click(action('stop-preset'));
+    assert.match(op('[data-eq-assigned-name]').textContent, /Western/);
+    click(action('stop-preset'));
     assert.match(op('[data-eq-assigned-name]').textContent, /All Audiobooks/);
     click(action('stop-preset'));
+    assert.deepEqual(loadComputerEqPins(), {});
+
+    click(op('Music'));
+    assert.equal(list.children.length, 4);
+    checkVisibleRows();
+    select.value = 'jazz';
+    click(action('apply-stations'));
+    const pins = loadComputerEqPins();
+    assert.equal(pins['computer:group:music:artist:quartet'], 'jazz');
+    assert.equal(pins['computer:group:music:genre:jazz'], 'jazz');
+    checkVisibleRows();
+    select.value = 'none';
+    click(action('apply-stations'));
     assert.deepEqual(loadComputerEqPins(), {});
   });
 });

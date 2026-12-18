@@ -1,5 +1,5 @@
 import { computerEqControl } from '../lib/eq-computer-controls.js';
-import { containerTarget, folderTarget, itemTarget } from '../lib/eq-computer-pins.js';
+import { containerTarget, folderTarget, groupTarget, itemTarget } from '../lib/eq-computer-pins.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtSource } from '../lib/artwork.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
@@ -237,8 +237,14 @@ export function mountGroupCards(host, type, entries, {
     label, describe, poster, width: poster ? 144 : undefined, height: poster ? 290 : undefined,
     onOpen: (item, index) => open(detail, item.key, remember(cards, item, index)),
     loadImage, windowOptions, ...tileActions,
-    eqTarget: type === 'audiobooks' ? book => containerTarget('audiobooks', book)
-      : type === 'shows' ? show => containerTarget('videos', show) : null,
+    eqTarget: {
+      audiobooks: book => containerTarget('audiobooks', book),
+      shows: show => containerTarget('videos', show),
+      'book-authors': item => groupTarget('audiobooks', 'author', item),
+      'book-genres': item => groupTarget('audiobooks', 'genre', item),
+      artists: item => groupTarget('music', 'artist', item),
+      genres: item => groupTarget('music', 'genre', item),
+    }[type],
     fileEntry: type === 'audiobooks' ? bookFileEntry : undefined,
     sameItem: sameGroup,
   });
@@ -272,6 +278,7 @@ export function mountBookGroupPage(host, group, {
     titled(element(doc, 'h2', 'computer-detail-title', group.title), group.title, group.error),
     titled(element(doc, 'span', 'computer-quiet', summary.facts), summary.factsTooltip),
   );
+  computerEqControl(header, header, groupTarget('audiobooks', type === 'book-genre' ? 'genre' : 'author', group));
   const cards = mountComputerCards(page, {
     label: type === 'book-genre' ? 'Genre audiobooks' : 'Author audiobooks', describe: describeBook,
     onOpen: (book, index) => open('book', book.key, remember(cards, book, index)),
@@ -299,6 +306,7 @@ export function mountGenres(host, entries, { open, currentId, technical, windowO
       { name: 'Songs', key: (entry) => songs(entry.entries.length) },
     ],
     label: 'Genres', layout: 'genres', currentId, technical, windowOptions,
+    eqTarget: item => groupTarget('music', 'genre', item),
     rowFor: (item, index) => ({
       key: item.key, entry: item, markPlaying: false, openOnClick: true,
       action: () => open('genre', item.key, remember(table, item, index)),
@@ -333,6 +341,7 @@ export function mountMusicCollection(host, item, albums, {
     );
   }
 
+  computerEqControl(header, header, groupTarget('music', type === 'genre' ? 'genre' : 'artist', item));
   const artist = type === 'artist';
   const compact = artist ? windowOptions?.win?.matchMedia?.('(height < 760px)') : undefined;
   let entries = allSongs;
@@ -684,7 +693,7 @@ export function mountFolderBrowser(host, tree, folder, {
   return screen;
 }
 
-function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions = [], count }) {
+function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions = [], count, eqTarget }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'div', 'computer-album-page');
   const hero = element(doc, 'div', 'computer-album-hero');
@@ -694,10 +703,10 @@ function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions
   const heading = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.path || item.title, item.error);
   const details = element(doc, 'div', 'computer-album-details');
   details.append(heading, element(doc, 'div', 'computer-quiet', count));
-  if (actions.length) {
+  if (actions.length || eqTarget) {
     const controls = element(doc, 'div', 'computer-album-actions');
     controls.append(...actions);
-    if (item.path) computerEqControl(hero, controls, folderTarget(item));
+    if (eqTarget) computerEqControl(hero, controls, eqTarget);
     details.append(controls);
   }
   hero.append(tile, details);
@@ -722,6 +731,7 @@ export function mountGroupedSongs(host, type, item, albums, {
   syncShuffle();
   const { page, cover } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
     loadImage, heroCover, count: songs(entries.length),
+    eqTarget: groupTarget('music', artist ? 'artist' : 'genre', item),
     actions: star ? [
       button(doc, 'Play all', () => play(entries, 0, undefined, scope), true),
       shuffleBtn,
@@ -774,6 +784,7 @@ export function mountFolderSongs(host, folder, {
   syncShuffle();
   const { page, cover } = musicSongsPage(host, folder, {
     loadImage, heroCover, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder],
+    eqTarget: folderTarget(folder),
     count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
   });
   const list = mountComputerTable(page, {
@@ -1094,11 +1105,17 @@ export function mountBookPage(host, book, {
   });
   extrasBtn.className += ' computer-book-extras-btn';
   extrasBtn.title = 'View or drop maps, artwork, and .cbz/.cbr files for this book';
-  extrasBtn.addEventListener('dragover', (event) => event.preventDefault());
-  extrasBtn.addEventListener('drop', (event) => {
+  function acceptExtrasDrag(event) {
+    if (!event.dataTransfer?.types?.includes('Files') && !event.dataTransfer?.files?.length) return;
     event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+  extrasBtn.addEventListener('dragenter', acceptExtrasDrag);
+  extrasBtn.addEventListener('dragover', acceptExtrasDrag);
+  extrasBtn.addEventListener('drop', (event) => {
     const dropped = event.dataTransfer?.files;
     if (!dropped?.length) return;
+    event.preventDefault();
     const reader = openBookReader({
       doc,
       bookKey: book.key,
@@ -1141,10 +1158,13 @@ export function mountBookPage(host, book, {
   });
   header.append(fromStart, extrasBtn, notesBtn);
   hero.append(tile, details);
-  page.append(hero);
   const star = single && chapterList ? computerFileStar(header, first, book.title) : null;
   if (star) header.append(star.button);
-  computerEqControl(header, header, containerTarget('audiobooks', book));
+  const eqTarget = containerTarget('audiobooks', book);
+  const dropRegion = element(doc, 'div', 'computer-detail-drop-region');
+  dropRegion.append(header, hero);
+  page.append(dropRegion);
+  computerEqControl(dropRegion, header, eqTarget);
 
   function isPlayingThisBook() {
     const activeId = currentId?.();
@@ -1587,7 +1607,8 @@ function movieDetails(host, movie, { loadImage, cover, close, play, offline }) {
   const back = button(doc, 'Back', close);
   const header = element(doc, 'div', 'computer-detail-header');
   header.append(back, heading);
-  computerEqControl(header, header, itemTarget(entry, movie.title));
+  const dropRegion = element(doc, 'div');
+  computerEqControl(dropRegion, header, itemTarget(entry, movie.title));
   if (movie.error) header.title = movie.error;
   cover ??= computerCover(doc, movie, { loadImage, poster: true, large: true, priority: 30 });
   cover.update(movie);
@@ -1624,7 +1645,8 @@ function movieDetails(host, movie, { loadImage, cover, close, play, offline }) {
   ]);
   field('Path', [entry.rel]);
   const length = titled(element(doc, 'div', 'computer-quiet', facts(entry.year, totalLengthText(entry))), durationTooltip(entry));
-  host.append(header, actions, tile, length, list);
+  dropRegion.append(header, actions, tile, length, list);
+  host.append(dropRegion);
   return { back, cover, dispose({ keepCover } = {}) {
     if (release) release();
     if (!keepCover) cover.dispose();

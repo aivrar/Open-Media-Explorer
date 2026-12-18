@@ -12,6 +12,7 @@ import {
   BUILT_IN_EQ_PRESETS, createCustomEqPresetKey, customEqPresetId,
   customEqPresetKey, getBuiltInEqPreset, isBuiltInEqPreset,
 } from './eq-presets.js';
+import { computerGroupKey } from './computer-catalog.js';
 import { getComputerLibrary, subscribeComputerLibrary } from './computer-library.js';
 import { onComputerFolderNamesChange } from './computer-folder-names.js';
 import {
@@ -884,6 +885,7 @@ function buildOverlay() {
     const libraryOnly = libraryFilters.includes(mediaType);
     const saved = libraryOnly ? new Map() : savedEqStations();
     const filter = stationFilter.value.trim().toLocaleLowerCase();
+    const libraryQuery = computerGroupKey(stationFilter.value.trim());
     const catalog = getComputerLibrary();
     const includeLibrary = libraryOnly || (!mediaType && !favoritesOnly && !playlistFilter.value
       && (catalog.items.length || catalog.folders.length));
@@ -945,7 +947,7 @@ function buildOverlay() {
     matchCount = fragment.childNodes.length;
     let matches = 0;
     if (library) for (const target of library.values()) {
-      if ((mediaType && target.type !== mediaType) || (filter && !target.search.includes(filter))) continue;
+      if ((mediaType && target.type !== mediaType) || (filter && !target.search.includes(libraryQuery))) continue;
       if (++matches > limit) continue;
       const detail = [target.type, target.detail].filter(Boolean).join(', ');
       appendRow(target, target.name + ' (' + detail + ')', getEqPreset(eq, pins[target.id])?.name);

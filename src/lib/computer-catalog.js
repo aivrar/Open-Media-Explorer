@@ -430,6 +430,8 @@ export function sizeText(size) {
 export const pluralCount = (count, noun, plural = `${noun}s`) =>
   `${count.toLocaleString()} ${count === 1 ? noun : plural}`;
 
+export { normalize as computerGroupKey };
+
 function groupEntries(entries, namesFor, keyFor = (_, name) => normalize(name)) {
   const groups = new Map();
   for (const entry of entries) {
@@ -452,8 +454,10 @@ export function newestAlbums(albums) {
   return [...albums].sort((a, b) => compareNumbers(b.year, a.year) || compareNames(a.title, b.title));
 }
 
+export const musicArtistName = entry => entry.album_artist?.trim() || entry.artist?.trim() || 'Various Artists';
+
 export function artistsOf(songs) {
-  const artists = groupEntries(songs, (entry) => [entry.album_artist?.trim() || entry.artist?.trim() || 'Various Artists']);
+  const artists = groupEntries(songs, (entry) => [musicArtistName(entry)]);
   for (const artist of artists) {
     artist.songs = sortBy(artist.entries, (song) => song.title || fileName(song));
     artist.albums = newestAlbums(albumsOf(artist.entries));
@@ -471,11 +475,13 @@ function genreLabels(value) {
   }).filter(Boolean);
 }
 
+export function musicGenreNames(entry) {
+  const names = genreLabels(entry.genre);
+  return names.length ? new Map(names.map((name) => [normalize(name), name])).values() : ['Unknown'];
+}
+
 export function genresOf(songs) {
-  const genres = groupEntries(songs, (entry) => {
-    const names = genreLabels(entry.genre);
-    return names.length ? new Map(names.map((name) => [normalize(name), name])).values() : ['Unknown'];
-  });
+  const genres = groupEntries(songs, musicGenreNames);
   for (const genre of genres) {
     genre.artEntryId = genre.entries.find((entry) => !entry.error && (entry.art || entry.has_cover))?.id || '';
     genre.artError = genre.artEntryId ? '' : genre.error;
@@ -745,6 +751,14 @@ function cleanBookGenres(labels) {
   return specific.size ? [...specific.values()] : taggedAudiobook ? ['Audiobook'] : [];
 }
 
+export function bookTags(entries) {
+  const labels = entries.flatMap(entry => [...genreLabels(entry.genre), ...genreLabels(entry.theme)]);
+  return {
+    author: bookAuthor(entries[0]),
+    genres: cleanBookGenres(labels),
+  };
+}
+
 export function booksOf(entries) {
   const books = new Map();
   for (const entry of entries) {
@@ -752,7 +766,7 @@ export function booksOf(entries) {
     const key = group?.key || JSON.stringify([entry.id]);
     if (!books.has(key)) books.set(key, {
       key, title: group?.title || computerBookTitle(entry),
-      author: bookAuthor(entry), entries: [], duration: 0, added: Number(entry.mtime) || 0,
+      entries: [], duration: 0, added: Number(entry.mtime) || 0,
     });
     const book = books.get(key);
     book.entries.push(entry);
@@ -764,7 +778,7 @@ export function booksOf(entries) {
     if (!book.artEntryId && !entry.error && (entry.art || entry.has_cover)) book.artEntryId = entry.id;
   }
   for (const book of books.values()) {
-    book.genres = cleanBookGenres(book.entries.flatMap((entry) => [...genreLabels(entry.genre), ...genreLabels(entry.theme)]));
+    Object.assign(book, bookTags(book.entries));
     book.artError = book.artEntryId ? '' : book.error;
     book.entries.sort((a, b) => compareBookFileOrder(bookFileOrder(a), bookFileOrder(b)));
   }
@@ -784,10 +798,13 @@ function groupBooks(books, namesFor, last) {
   return sortGroups(groups, last);
 }
 
+export const bookAuthorName = book => book.author?.trim() || 'Unknown author';
+export const bookGenreNames = book => book.genres?.length ? book.genres : ['Unknown'];
+
 export function bookAuthorsOf(books) {
-  return groupBooks(books, (book) => [book.author?.trim() || 'Unknown author'], 'unknown author');
+  return groupBooks(books, (book) => [bookAuthorName(book)], 'unknown author');
 }
 
 export function bookGenresOf(books) {
-  return groupBooks(books, (book) => book.genres?.length ? book.genres : ['Unknown'], 'unknown');
+  return groupBooks(books, bookGenreNames, 'unknown');
 }

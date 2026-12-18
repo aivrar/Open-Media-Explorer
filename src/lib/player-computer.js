@@ -47,8 +47,8 @@ function sameComputerDisplay(current, next) {
   if (current.title !== next.title || current.description !== next.description || current.year !== next.year) return false;
   const a = current._extra?.computer || {};
   const b = next._extra?.computer || {};
-  for (const field of ['artist', 'album', 'duration', 'format', 'formatDetails', 'bitrate', 'hasCover', 'noPicture',
-    'folder', 'rel', 'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'bookKey', 'kind', 'size', 'mtime']) {
+  for (const field of ['artist', 'album_artist', 'album', 'genre', 'theme', 'duration', 'format', 'formatDetails', 'bitrate', 'hasCover', 'noPicture',
+    'folder', 'rel', 'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'showKey', 'bookKey', 'kind', 'size', 'mtime']) {
     if (a[field] !== b[field]) return false;
   }
   return true;

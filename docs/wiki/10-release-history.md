@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.73 (2026-12-18)
+
+**Browse-Grouping EQ Pinning (Authors, Artists & Genres) & Flicker-Free Drag-and-Drop (Issue #10):**
+Extended Computer EQ preset pinning and drag-and-drop to **Audiobook Authors**, **Audiobook Genres**, **Music Artists**, and **Music Genres** across cards, detail pages, docked panels, Genre table rows, and Equalizer's searchable **`Stations & Library...`** picker (`Item -> Container -> Author / Artist -> Genre -> Deepest folder -> Ancestor folders -> Section -> Main EQ`). Also eliminated the flashing rejection cursor (circle with a slash) when dragging EQ presets near buttons like `Back` by handling both `dragenter` and `dragover`, shielding non-drop inner buttons during preset drags, closing adjacent header/row drop gaps, and restricting the Book `Media` button to external file drops.
+[Release notes](../RELEASE_NOTES_0.2.73.md)
+
 ## v0.2.72 (2026-12-18)
 
 **Pin EQ Presets to Audiobooks, Albums, Videos & Folders + Visual EQ Badges & Drag-and-Drop (Discussion #9):**

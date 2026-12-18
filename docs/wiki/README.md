@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.72. Learn to install the app, browse ten public sources,
+It covers version 0.2.73. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.72
+## New in 0.2.16 to 0.2.73
+
+- **Author, Artist & Genre EQ Pinning & Flicker-Free Drag-and-Drop (v0.2.73):**
+  Pin or drag-and-drop EQ presets directly onto **Audiobook Authors**,
+  **Audiobook Genres**, **Music Artists**, and **Music Genres** across cards,
+  detail pages, docked panels, and **`Stations & Library...`**, with smooth
+  drag-and-drop over headers and buttons like `Back` and zero flashing
+  rejection cursor.
 
 - **Computer EQ Preset Pinning, Visual Badges & Drag-and-Drop (v0.2.72):**
   Pin built-in or custom EQ presets directly to Audiobooks, Music Albums,

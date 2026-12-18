@@ -8,6 +8,8 @@ import { renderComputer } from '../src/modes/computer.js';
 import { FakeNodeEl } from './helpers/visualizer-fakes.js';
 
 class FolderElement extends FakeNodeEl {
+  dataset = {};
+
   constructor(tag) {
     super(tag);
     this.classList.toggle = (name, force) => {
@@ -113,6 +115,8 @@ test('saved folders show the full path and the unavailable folder has a status',
   assert.ok(visible(byText(host, 'Folders (2)')));
   assert.equal(visible(byText(host, 'No folders added yet.')), false);
   const [first, second] = byTag(host, 'UL').children;
+  assert.equal(first.dataset.eqDropZone, 'true');
+  assert.equal(second.dataset.eqDropZone, 'true');
   assert.equal(byText(first, longPath.path).title, longPath.path);
   assert.equal(byText(second, videos.path).title, videos.path);
   assert.equal(byText(first, 'Not connected').getAttribute('aria-hidden'), 'true');

@@ -1,7 +1,7 @@
 import { normalizeChapters } from '../modes/computer-chapters.js';
 import {
   audioLayout, bitrateText, computerAlbumKey, computerBookKey, computerFileFormat, computerFileKind,
-  computerFolderKeys, computerItemId, episodeTitle, fileName, formatDetails, isAudiobook, movieCodec,
+  computerFolderKeys, computerItemId, computerShowKey, episodeTitle, fileName, formatDetails, isAudiobook, movieCodec,
   movieResolution, musicOf, videoTitle, videosOf,
 } from './computer-catalog.js';
 import { computerLibrary } from './computer-library.js';
@@ -285,7 +285,11 @@ export function makeComputerItem(entry, { videoTitleSource } = {}) {
     description: type === 'video' ? '' : [artist, album].filter(Boolean).join(' \u00B7 '),
     _extra: { computer: {
       id, artist, album, duration, format,
-      ...(entry.folder && { folder: entry.folder, rel: entry.rel }),
+      ...(type === 'audio' && entry.album_artist && { album_artist: entry.album_artist }),
+      ...(type === 'audio' && entry.genre && { genre: entry.genre }),
+      ...(kind === 'Audiobook' && entry.theme && { theme: entry.theme }),
+      ...(entry.folder && { folder: entry.folder }),
+      ...(entry.rel && { rel: entry.rel }),
       ...loudnessFields(entry),
       ...(entry.duration_estimated === true && { duration_estimated: true }),
       ...(type === 'video' && Number.isSafeInteger(entry.width) && entry.width > 0
@@ -306,7 +310,9 @@ export function makeComputerItem(entry, { videoTitleSource } = {}) {
       ...(entry.folder && entry.art?.file && !entry.has_cover
         && { coverKey: JSON.stringify([entry.folder, entry.art.file]) }),
       ...(kind === 'Audiobook' && { bookKey: computerBookKey(entry) }),
-      ...(kind === 'Episode' && { episodeTitle: episodeTitle(entry, { titleSource }) }),
+      ...(kind === 'Episode' && {
+        episodeTitle: episodeTitle(entry, { titleSource }), showKey: computerShowKey(entry),
+      }),
       ...(chapters.length ? { chapters } : {}),
       ...(cueTimingFields(entry) || {}),
     } },

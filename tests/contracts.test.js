@@ -155,6 +155,16 @@ test('frozen player and settings DOM contract matches source markup', async () =
   assert.match(settings, /data-runtime-writable/);
 });
 
+test('EQ drag keeps a row hit surface when its descendants ignore pointer events', async () => {
+  const css = await read('src/styles/computer.css');
+  const row = css.match(/\.is-eq-preset-dragging tr\[data-eq-drop-zone="true"\]::after\s*\{([^}]+)\}/)?.[1];
+  assert.ok(row);
+  assert.match(row, /position:\s*absolute/);
+  assert.match(row, /inset:\s*0/);
+  assert.match(row, /pointer-events:\s*auto/);
+  assert.match(css, /\.is-eq-preset-dragging \[data-eq-drop-zone="true"\] :not\(\[data-eq-drop-zone="true"\]\)\s*\{\s*pointer-events:\s*none/);
+});
+
 test('Computer is wired as a tab and removes its view when leaving', async (t) => {
   const [html, main] = await Promise.all([read('src/index.html'), read('src/main.js')]);
   assert.match(html, /href="\.\/styles\/computer\.css"/);

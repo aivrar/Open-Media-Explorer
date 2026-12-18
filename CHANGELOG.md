@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.73 - 2026-12-18
+
+Computer EQ pinning follow-up release adding direct EQ preset pinning and drag-and-drop for **Audiobook Authors**, **Audiobook Genres**, **Music Artists**, and **Music Genres** groupings, and eliminating the flashing rejection cursor (circle with a slash) when dragging EQ presets across drop zones near buttons like `Back` (Issue #10).
+
+### Browse-Grouping EQ Pins & Flicker-Free Drag-and-Drop (Issue #10)
+- **Authors, Artists & Genres EQ pinning (`src/lib/eq-computer-pins.js`, `src/lib/computer-catalog.js`, `src/lib/computer-play.js`, `src/lib/player-computer.js`, `src/lib/eq-overlay.js`, `src/modes/computer-browse.js`, `src/modes/computer-table.js`):** Added `groupTarget` support across Audiobook **Authors** and **Genres** and Music **Artists** and **Genres** (cards, detail headers, docked right-hand panels, and Genre table rows) with deterministic `Item -> Container -> Author / Artist -> Genre -> Deepest folder -> Ancestor folders -> Section -> Main EQ` resolution, consistent multi-part audiobook genre matching, searchable accent-insensitive grouping rows in Equalizer's **`Stations & Library...`** picker, and strict local-device-only storage.
+- **Zero-flicker EQ preset drag-and-drop (`src/lib/eq-quick-menu.js`, `src/lib/eq-computer-controls.js`, `src/modes/computer-albums.js`, `src/modes/computer-browse.js`, `src/styles/computer.css`):** Handled both `dragenter` and `dragover` with `copy` acceptance, shielded non-drop inner child buttons (`Back`, `Play`, `Media`, `Notes`, stars, breadcrumbs) during active EQ preset drags with a row-level table hit surface, closed drop gaps around Album `Back`, Book header/hero, and Movie controls, restricted the Book `Media` button to external file drops, and hardened drag-state/listener cleanup on drop, Escape, and cancel.
+
 ## 0.2.72 - 2026-12-18
 
 Major Equalizer + Computer library upgrade allowing EQ presets to be pinned to **Audiobooks**, **Music Albums**, **Videos / Series**, **Folders**, individual files, or entire Computer sections - with inline **`EQ`** cue buttons and card badges, drag-and-drop from the player-bar EQ quick-pick menu, and searchable Computer filters inside Equalizer's **Stations & Library...** picker (Discussion #9).

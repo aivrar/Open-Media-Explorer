@@ -340,7 +340,14 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   };
 
   const onKeyDown = (event) => {
-    if (activeMenu !== state || draggedPreset) return;
+    if (activeMenu !== state) return;
+    if (draggedPreset) {
+      if (event.key === 'Escape') {
+        event.stopPropagation?.();
+        finishPresetDrag(menu);
+      }
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault?.();
       event.stopPropagation?.();
@@ -380,9 +387,22 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     }
   };
 
+  const capture = { capture: true };
+  const win = document.defaultView || globalThis.window;
+  const endDrag = () => finishPresetDrag(menu);
+  let dropTimer;
+  // Capture drops outside our zones too. Let the target read the local ID
+  // before cleanup, even when WebView2 runs microtasks between listeners.
+  const onDrop = () => {
+    if (draggedPreset) dropTimer = setTimeout(endDrag, 0);
+  };
+  const onPointerMove = event => {
+    if (draggedPreset && event.buttons === 0) endDrag();
+  };
   const onWindowDismiss = () => {
     if (!draggedPreset) closeEqQuickMenu({ restoreFocus: false });
   };
+  const onBlur = () => draggedPreset ? endDrag() : onWindowDismiss();
   const onResize = () => {
     if (activeMenu !== state) return;
     if (trigger.isConnected !== false && (target || document.getElementById('app')?.classList.contains('is-mpv'))) placeMenu(menu, trigger);
@@ -412,11 +432,16 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   ];
 
   state.cleanup = () => {
-    document.removeEventListener?.('pointerdown', onOutsidePointerDown, true);
-    document.removeEventListener?.('keydown', onKeyDown, true);
-    if (target) document.removeEventListener?.('scroll', onScroll, true);
-    globalThis.window?.removeEventListener?.('resize', onResize, true);
-    globalThis.window?.removeEventListener?.('blur', onWindowDismiss);
+    clearTimeout(dropTimer);
+    document.removeEventListener?.('pointerdown', onOutsidePointerDown, capture);
+    document.removeEventListener?.('keydown', onKeyDown, capture);
+    if (target) document.removeEventListener?.('scroll', onScroll, capture);
+    win?.removeEventListener?.('resize', onResize, capture);
+    win?.removeEventListener?.('blur', onBlur);
+    win?.removeEventListener?.('dragend', endDrag, capture);
+    win?.removeEventListener?.('pagehide', endDrag);
+    document.removeEventListener?.('drop', onDrop, capture);
+    document.removeEventListener?.('pointermove', onPointerMove, capture);
     for (const unsub of unsubscribers) unsub();
   };
 
@@ -424,12 +449,16 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   trigger.setAttribute('aria-expanded', 'true');
   document.body.appendChild(menu);
   render();
-  document.addEventListener?.('pointerdown', onOutsidePointerDown, true);
-  document.addEventListener?.('keydown', onKeyDown, true);
-  if (target) document.addEventListener?.('scroll', onScroll, true);
+  document.addEventListener?.('pointerdown', onOutsidePointerDown, capture);
+  document.addEventListener?.('keydown', onKeyDown, capture);
+  if (target) document.addEventListener?.('scroll', onScroll, capture);
   // Re-anchor before the MPV resize listener checks for overlap.
-  globalThis.window?.addEventListener?.('resize', onResize, true);
-  globalThis.window?.addEventListener?.('blur', onWindowDismiss);
+  win?.addEventListener?.('resize', onResize, capture);
+  win?.addEventListener?.('blur', onBlur);
+  win?.addEventListener?.('dragend', endDrag, capture);
+  win?.addEventListener?.('pagehide', endDrag);
+  document.addEventListener?.('drop', onDrop, capture);
+  document.addEventListener?.('pointermove', onPointerMove, capture);
   if (enabledItems().length) focusItem(focus);
   else {
     menu.tabIndex = -1;
@@ -503,10 +532,20 @@ function highlight(node) {
   hovered?.classList.add('is-eq-drop-target');
 }
 
+function finishPresetDrag(menu) {
+  if (!draggedPreset || activeMenu?.element !== menu) return;
+  draggedPreset = '';
+  highlight(null);
+  document.documentElement.classList.remove('is-eq-preset-dragging');
+  menu.classList.remove('is-dragging-preset');
+  closeEqQuickMenu();
+}
+
 function enablePresetDrag(button, id, menu) {
   button.setAttribute('draggable', 'true');
-  button.title = 'Drag to a Computer book, album, video, file or folder';
+  button.title = 'Drag to a Computer author, artist, genre, book, album, video, file or folder';
   button.addEventListener('dragstart', event => {
+    if (activeMenu?.element !== menu || event.defaultPrevented) return;
     draggedPreset = id;
     try {
       event.dataTransfer.effectAllowed = 'copy';
@@ -514,40 +553,44 @@ function enablePresetDrag(button, id, menu) {
     } catch { /* WebView may restrict the transfer. Keep the local ID. */ }
     // Keep the source mounted through dragend, but uncover cards beneath it.
     menu.classList.add('is-dragging-preset');
+    document.documentElement.classList.add('is-eq-preset-dragging');
   });
-  button.addEventListener('dragend', () => {
-    draggedPreset = '';
-    highlight(null);
-    menu.classList.remove('is-dragging-preset');
-    if (activeMenu?.element === menu) closeEqQuickMenu();
-  });
+  button.addEventListener('dragend', () => finishPresetDrag(menu));
 }
 
 export function bindEqDrop(node, getTarget) {
-  function accepts(event) {
-    return draggedPreset || event.dataTransfer?.types?.includes(presetMime);
+  function syncTarget() {
+    if (getTarget()) node.dataset.eqDropZone = 'true';
+    else delete node.dataset.eqDropZone;
+    if (hovered === node) highlight(null);
   }
-  node.addEventListener('dragover', event => {
-    if (!accepts(event) || !getTarget()) return;
+  syncTarget();
+  function acceptDrag(event) {
+    // Chromium can deliver another drag event after Escape or dragend.
+    // Only the active player menu can authorize an EQ drop.
+    if (!draggedPreset || !getTarget()) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
     highlight(node);
-  });
+  }
+  node.addEventListener('dragenter', acceptDrag);
+  node.addEventListener('dragover', acceptDrag);
   node.addEventListener('dragleave', event => {
-    if (hovered === node && !node.contains?.(event.relatedTarget)) highlight(null);
+    if (hovered === node && !nodeInside(node, event.relatedTarget)) highlight(null);
   });
   node.addEventListener('drop', event => {
     const target = getTarget();
-    if (!accepts(event) || !target) return;
+    if (!draggedPreset || !target) return;
     event.preventDefault();
     event.stopPropagation();
     highlight(null);
-    let id = draggedPreset;
-    try { id ||= event.dataTransfer?.getData(presetMime); } catch {}
+    const id = draggedPreset;
+    finishPresetDrag(activeMenu?.element);
     const preset = id && getEqPreset(loadEqState(), id);
     if (!preset) return;
     const ok = assignComputerPins([target.id], id);
     showPinStatus(ok ? 'Pinned "' + preset.name + '" to "' + target.name + '"' : 'EQ pin could not be saved.');
   });
+  return syncTarget;
 }

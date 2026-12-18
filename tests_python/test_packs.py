@@ -61,7 +61,9 @@ class PackTests(BackupTestCase):
 
     def test_device_eq_pins_are_rejected_by_profile_transfer_and_absent_from_media_packs(self):
         key = 'worldmedia.eqcomputerpins.v1'
-        pins = json.dumps({'computer:folder:c:/private/blood meridian': 'spoken-word'})
+        pins = json.dumps({'computer:folder:c:/private/blood meridian': 'spoken-word',
+                           'computer:group:audiobooks:author:private author': 'vocal',
+                           'computer:group:music:genre:private genre': 'rock'})
         with self.assertRaisesRegex(ValueError, 'unsupported key'):
             save_profile_transfer({key: pins}, self.paths)
         # A hand-edited handoff is filtered on restore and refused on export.
@@ -78,6 +80,7 @@ class PackTests(BackupTestCase):
                     raw = out.read(member)
                     self.assertNotIn(key.encode(), raw)
                     self.assertNotIn(b'c:/private/blood meridian', raw)
+                    self.assertNotIn(b'computer:group:', raw)
 
     def test_removed_favorites_and_their_addresses_never_enter_a_pack(self):
         private = 'https://history.example/live?token=removed-only-token'

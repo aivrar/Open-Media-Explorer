@@ -89,12 +89,12 @@ test('direct tracks and disc folders share a normalized album key, even with pat
 test('search precomputes a key once per entry and matches all accent-insensitive words across fields', () => {
   let reads = 0;
   const match = {
-    get title() { reads++; return 'Écoute'; },
-    artist: 'Björk', album: 'Café', album_artist: 'Ártist', genre: 'Folk', rel: 'Unseen/03-Söng.flac',
+    get title() { reads++; return '\u00c9coute'; },
+    artist: 'Bj\u00f6rk', album: 'Caf\u00e9', album_artist: '\u00c1rtist', genre: 'Folk', rel: 'Unseen/03-S\u00f6ng.flac',
   };
-  const entries = [match, { title: 'Écoute', artist: 'Björk', rel: 'cafe.mp3' }];
+  const entries = [match, { title: '\u00c9coute', artist: 'Bj\u00f6rk', rel: 'cafe.mp3' }];
   prepareEntrySearch(entries);
-  assert.deepEqual(searchEntries(entries, '  eCOUTE   bjork café ARTist FOLK SONG  '), [match]);
+  assert.deepEqual(searchEntries(entries, '  eCOUTE   bjork caf\u00e9 ARTist FOLK SONG  '), [match]);
   assert.deepEqual(searchEntries(entries, 'ecoute cafe'), entries);
   assert.deepEqual(searchEntries(entries, 'unseen'), []);
   assert.equal(searchEntries(entries, '   '), entries);
@@ -102,9 +102,9 @@ test('search precomputes a key once per entry and matches all accent-insensitive
 });
 
 test('name sorting is locale- and number-aware and ignores a leading The', () => {
-  const names = ['Zed', 'The Album 10', 'The Ålbum 2', 'Beat'];
-  assert.deepEqual(sortBy(names, (name) => name), ['The Ålbum 2', 'The Album 10', 'Beat', 'Zed']);
-  assert.equal(compareNames('The Cafe', 'Café'), 0);
+  const names = ['Zed', 'The Album 10', 'The \u00c5lbum 2', 'Beat'];
+  assert.deepEqual(sortBy(names, (name) => name), ['The \u00c5lbum 2', 'The Album 10', 'Beat', 'Zed']);
+  assert.equal(compareNames('The Cafe', 'Caf\u00e9'), 0);
   assert.deepEqual(sortBy([{ n: 20 }, { n: 2 }], ({ n }) => n, { numeric: true, descending: true }), [{ n: 20 }, { n: 2 }]);
 });
 
@@ -135,12 +135,12 @@ test('format labels cover lossless resolution, DSD rates, lossy rates and unknow
 
 test('format details use all known fields and name common channel layouts', () => {
   const full = { acodec: 'flac', bits: 24, sample_rate: 96000, channels: 2, bitrate: 2304000 };
-  assert.equal(formatDetails(full), `FLAC · 24-bit · 96 kHz · Stereo · ${(2304).toLocaleString()} kbps`);
+  assert.equal(formatDetails(full), `FLAC \u00b7 24-bit \u00b7 96 kHz \u00b7 Stereo \u00b7 ${(2304).toLocaleString()} kbps`);
   for (const [channels, expected] of [[1, 'Mono'], [2, 'Stereo'], [6, '5.1'], [8, '7.1'], [4, '4 ch']]) {
     assert.equal(formatDetails({ channels }), expected);
   }
-  assert.equal(formatDetails({ acodec: 'alac', sample_rate: 44100 }), 'ALAC · 44.1 kHz');
-  assert.equal(formatDetails({ acodec: 'dst', bits: 1, sample_rate: 2822400 }), 'DSD64 · 1-bit · 2822.4 kHz');
+  assert.equal(formatDetails({ acodec: 'alac', sample_rate: 44100 }), 'ALAC \u00b7 44.1 kHz');
+  assert.equal(formatDetails({ acodec: 'dst', bits: 1, sample_rate: 2822400 }), 'DSD64 \u00b7 1-bit \u00b7 2822.4 kHz');
   assert.equal(formatDetails({ ext: 'm4a' }), 'M4A');
   assert.equal(formatDetails({}), '');
 });
@@ -155,11 +155,11 @@ test('durations, video titles, quality and size are compact', () => {
   }
   assert.equal(totalDurationText((12 * 24 + 4) * 3600, true), '12 days 4 h');
   assert.equal(totalDurationText(86400, true), '1 day');
-  assert.equal(videoTitle({ title: 'Show Name', season: 2, episode: 5 }), 'Show Name · S02E05');
+  assert.equal(videoTitle({ title: 'Show Name', season: 2, episode: 5 }), 'Show Name \u00b7 S02E05');
   assert.equal(videoTitle({ title: 'Movie' }), 'Movie');
   for (const [height, quality] of [[2160, '4K'], [1080, '1080p'], [720, '720p'], [540, 'SD'], [undefined, '']]) {
     assert.equal(videoQuality({ height, vcodec: 'h264' }, false), quality);
-    assert.equal(videoQuality({ height, vcodec: 'h264' }, true), quality ? quality + ' · H264' : 'H264');
+    assert.equal(videoQuality({ height, vcodec: 'h264' }, true), quality ? quality + ' \u00b7 H264' : 'H264');
   }
   assert.equal(sizeText(1_500_000_000), `${(1.4).toLocaleString()} GB`);
   assert.equal(sizeText(1024), '1 KB');
@@ -190,14 +190,15 @@ test('playback passes the visible order, requested index and media type to the p
   assert.equal(first.source, 'computer');
   assert.equal(first.type, 'audio');
   assert.equal(first.delivery, 'on-demand');
-  assert.equal(first.description, 'Artist · Album');
+  assert.equal(first.description, 'Artist \u00b7 Album');
   assert.equal(first.thumbnail, '');
   await playComputerEntries(entries, 2, { play });
   const [video] = play.mock.calls[1].arguments;
   assert.equal(video.type, 'video');
-  assert.equal(video.title, 'Show · S02E05');
+  assert.equal(video.title, 'Show \u00b7 S02E05');
   assert.deepEqual(video._extra.computer, {
     id: 'c', artist: '', album: '', duration: null, format: '', formatDetails: '', kind: 'Episode', episodeTitle: '',
+    showKey: '[null,"","show"]',
   });
   // The queue travels with the play call; the player commits it when playback switches.
   const queued = play.mock.calls[1].arguments[1].computerQueue;
@@ -231,11 +232,11 @@ test('artists use the album artist or artist, put Various Artists last and take 
 test('genre tags split on three separators and only count each song once per normalized genre', () => {
   const entries = [
     { id: 'one', genre: 'Rock; Pop' }, { id: 'two', genre: 'Rock/Pop' },
-    { id: 'three', genre: 'Rock, Pop, pop ; Fólk' }, { id: 'four', genre: 'folk;' },
+    { id: 'three', genre: 'Rock, Pop, pop ; F\u00f3lk' }, { id: 'four', genre: 'folk;' },
     { id: 'five', genre: ' ; / ' }, { id: 'six' }, { id: 'seven', genre: 'Zydeco' },
   ];
   assert.deepEqual(genresOf(entries).map(({ title, entries }) => [title, entries.map(({ id }) => id)]), [
-    ['Fólk', ['three', 'four']], ['Pop', ['one', 'two', 'three']], ['Rock', ['one', 'two', 'three']],
+    ['F\u00f3lk', ['three', 'four']], ['Pop', ['one', 'two', 'three']], ['Rock', ['one', 'two', 'three']],
     ['Zydeco', ['seven']], ['Unknown', ['five', 'six']],
   ]);
 });
@@ -254,9 +255,9 @@ test('genre slashes split only when every trimmed part has at least three charac
 test('album formats compare codec, resolution and a five-percent bitrate range', () => {
   const mp3 = { kind: 'audio', acodec: 'mp3', sample_rate: 44100, channels: 2, bitrate: 100000 };
   for (const [changes, expected] of [
-    [{ bitrate: 105000 }, 'MP3 · 44.1 kHz · Stereo · 100 kbps'],
-    [{ bitrate: 105001 }, 'MP3 · 44.1 kHz · Stereo'],
-    [{ bitrate: undefined }, 'MP3 · 44.1 kHz · Stereo'],
+    [{ bitrate: 105000 }, 'MP3 \u00b7 44.1 kHz \u00b7 Stereo \u00b7 100 kbps'],
+    [{ bitrate: 105001 }, 'MP3 \u00b7 44.1 kHz \u00b7 Stereo'],
+    [{ bitrate: undefined }, 'MP3 \u00b7 44.1 kHz \u00b7 Stereo'],
     [{ sample_rate: 48000 }, 'Mixed'],
     [{ acodec: 'aac' }, 'Mixed'],
     [{ bits: 16 }, 'Mixed'],
@@ -342,7 +343,7 @@ test('movie badges handle cropped wide releases, both 10-bit signals, and surrou
     [{ height: 2160, vcodec: 'hevc', pix_fmt: 'yuv420p', channels: 4 }, ['4K', '4 ch']],
     [{}, []],
   ]) assert.deepEqual(movieBadges(entry), badges);
-  assert.equal(movieCodecs({ vcodec: 'hevc', acodec: 'eac3' }), 'HEVC · E-AC-3');
+  assert.equal(movieCodecs({ vcodec: 'hevc', acodec: 'eac3' }), 'HEVC \u00b7 E-AC-3');
 });
 
 test('audiobooks group album tags by author, order parts and fall back to the file title', () => {

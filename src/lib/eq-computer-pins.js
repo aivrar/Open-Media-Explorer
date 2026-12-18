@@ -1,6 +1,7 @@
 import {
+  audiobooksOf, bookAuthorName, bookGenreNames, bookTags, computerGroupKey, musicArtistName, musicGenreNames,
   computerBookTitle, computerAlbumKey, computerBookKey, computerItemId, computerShowKey, computerFileSubtitle,
-  fileName, isAudiobook, videoTitle,
+  fileName, isAudiobook, isAudioSnippet, videoTitle,
 } from './computer-catalog.js';
 import { getComputerFolderName, onComputerFolderNamesChange } from './computer-folder-names.js';
 import { computerLibrary, getComputerLibrary } from './computer-library.js';
@@ -43,7 +44,9 @@ function directory(entry, roots) {
   const base = roots ? roots.get(entry.folder) : getComputerLibrary().folders.find(f => f.id === entry.folder)?.path;
   const rel = entry.rel || '';
   if (/^(?:[a-z]:[\\/]|[\\/])/i.test(rel)) return parent(normalizeEqFolder(rel));
-  return base ? parent(normalizeEqFolder(base.replace(/[\\/]+$/, '') + '/' + rel)) : '';
+  if (!base) return '';
+  if (!rel) return normalizeEqFolder(base);
+  return parent(normalizeEqFolder(base.replace(/[\\/]+$/, '') + '/' + rel));
 }
 
 export function sectionTarget(section) {
@@ -56,15 +59,22 @@ export function folderTarget(folder) {
   return { kind: 'folder', id: 'computer:folder:' + path, path, name: folder.title || path, type: 'Folders' };
 }
 
+export function groupTarget(section, groupKind, group) {
+  return {
+    kind: 'group', groupKind, id: 'computer:group:' + section + ':' + groupKind + ':' + group.key,
+    section, type: sections[section], name: group.title,
+  };
+}
+
 export function containerTarget(section, group) {
   return {
     kind: 'container', id: 'computer:container:' + section + ':' + group.key,
     section, type: sections[section], name: group.title, entry: (group.tracks || group.entries)?.[0],
+    ...(section === 'audiobooks' && group.genres && { book: { author: group.author, genres: group.genres } }),
   };
 }
 
-export function itemTarget(entry, name) {
-  const section = sectionOf(entry);
+export function itemTarget(entry, name, section = sectionOf(entry)) {
   return {
     kind: 'item', id: computerItemId(entry), entry, section, type: sections[section],
     name: name || (section === 'videos' ? videoTitle(entry) : entry.title || fileName(entry)),
@@ -75,7 +85,7 @@ function collection(entry, section) {
   if (section === 'videos') {
     if (entry.episode == null && entry.season == null) return null;
     return containerTarget(section, {
-      key: computerShowKey(entry), title: computerFileSubtitle(entry), entries: [entry],
+      key: entry.showKey || computerShowKey(entry), title: computerFileSubtitle(entry), entries: [entry],
     });
   }
   if (section === 'audiobooks') return containerTarget(section, {
@@ -84,6 +94,37 @@ function collection(entry, section) {
   return containerTarget(section, {
     key: computerAlbumKey(entry), title: entry.album?.trim() || 'Unknown album', tracks: [entry],
   });
+}
+
+// A chapter may only carry the generic Audiobook tag. Aggregate sibling tags
+// once per immutable library snapshot without sorting books or their files.
+const bookTagsBySnapshot = new WeakMap();
+function catalogBookTags(items) {
+  let tags = bookTagsBySnapshot.get(items);
+  if (!tags) {
+    tags = new Map();
+    for (const entry of audiobooksOf(items)) {
+      const key = computerBookKey(entry);
+      if (!tags.has(key)) tags.set(key, []);
+      tags.get(key).push(entry);
+    }
+    for (const [key, entries] of tags) tags.set(key, bookTags(entries));
+    bookTagsBySnapshot.set(items, tags);
+  }
+  return tags;
+}
+
+function groupsFor({ section, entry, book }, items) {
+  if (!entry || section === 'videos' || (!book && isAudioSnippet(entry))) return [];
+  const group = (kind, title) => groupTarget(section, kind, { title, key: computerGroupKey(title) });
+  const genre = title => group('genre', title);
+  if (section === 'music') {
+    return [group('artist', musicArtistName(entry)), ...Array.from(musicGenreNames(entry), genre)];
+  }
+  // Browse groups a whole book. Every part uses the same ordered tags
+  // so a pinned genre stays effective when playback advances to another part.
+  book ||= catalogBookTags(items).get(entry.bookKey || computerBookKey(entry)) || bookTags([entry]);
+  return [group('author', bookAuthorName(book)), ...bookGenreNames(book).map(genre)];
 }
 
 export function resolveTargetPin(target, pins, eq) {
@@ -95,9 +136,14 @@ export function resolveTargetPin(target, pins, eq) {
   }
   const direct = lookup(target);
   if (direct || target.kind === 'section') return direct;
+  if (target.kind === 'group') return lookup(sectionTarget(target.section));
   if (target.kind === 'item') {
     const group = collection(target.entry, target.section);
     const inherited = group && lookup(group);
+    if (inherited) return inherited;
+  }
+  for (const group of groupsFor(target, getComputerLibrary().items)) {
+    const inherited = lookup(group);
     if (inherited) return inherited;
   }
   // Walk complete components. A pin on Books must never match Books2.
@@ -114,12 +160,14 @@ export function resolveComputerEqPin(item, pins = loadComputerEqPins(), eq = loa
   if (!isComputerFavoriteId(item?.id)) return null;
   const info = item._extra?.computer || {};
   const id = item.id.slice(9);
-  const entry = computerLibrary.entryById(id) || computerPlaybackEntry(item) || {
+  const entry = computerLibrary.entryById(id) || computerPlaybackEntry(item);
+  if (entry) return resolveTargetPin(itemTarget(entry, item.title), pins, eq);
+  const fallback = {
     ...info, id, title: item.title, kind: item.type === 'video' ? 'video' : 'audio',
-    ...(info.kind === 'Audiobook' && { genre: 'Audiobook' }),
     ...(info.kind === 'Episode' && { episode: 0 }),
   };
-  return resolveTargetPin(itemTarget(entry, item.title), pins, eq);
+  const section = info.kind === 'Audiobook' ? 'audiobooks' : sectionOf(fallback);
+  return resolveTargetPin(itemTarget(fallback, item.title, section), pins, eq);
 }
 
 export function currentComputerPin(item, eq) {
@@ -154,7 +202,7 @@ export function computerEqIndex({ items, folders } = getComputerLibrary()) {
   const rows = new Map();
   const roots = new Map(folders.map(folder => [folder.id, folder.path]));
   function add(target, detail = '') {
-    const search = [target.name, target.type, detail].join(' ').toLocaleLowerCase();
+    const search = computerGroupKey([target.name, target.type, detail].join(' '));
     rows.set(target.id, { ...target, detail, search });
   }
   for (const section of Object.keys(sections)) add(sectionTarget(section));
@@ -179,15 +227,25 @@ export function computerEqIndex({ items, folders } = getComputerLibrary()) {
         parts.pop();
       }
     }
-    const key = section === 'audiobooks' ? entry.bookKey || computerBookKey(entry)
+    const key = section === 'audiobooks' ? computerBookKey(entry)
       : section === 'music' ? computerAlbumKey(entry) :
         (entry.episode != null || entry.season != null) ? computerShowKey(entry) : '';
     const detail = [entry.album_artist || entry.artist, path].filter(Boolean).join(' - ');
     if (section === 'videos' && key) {
       add(itemTarget(entry), [entry.episode_title, entry.title, detail].filter(Boolean).join(' - '));
     }
-    if (key && rows.has('computer:container:' + section + ':' + key)) continue;
+    const known = key && rows.has('computer:container:' + section + ':' + key);
+    const book = section === 'audiobooks' ? catalogBookTags(items).get(key) : undefined;
+    // Index every song's groups and each book's Browse groups once, even if
+    // a short audio snippet created the book's container row first.
+    if ((book && !known) || (section === 'music' && !isAudioSnippet(entry))) {
+      for (const group of groupsFor({ section, entry, book }, items)) {
+        if (!rows.has(group.id)) add(group, { author: 'Author', artist: 'Artist', genre: 'Genre' }[group.groupKind]);
+      }
+    }
+    if (known) continue;
     const target = collection(entry, section) || itemTarget(entry);
+    if (book) target.book = book;
     if (!rows.has(target.id)) add(target, detail);
   }
   cache = { items, folders, rows };

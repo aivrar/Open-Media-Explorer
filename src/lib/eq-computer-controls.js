@@ -47,10 +47,12 @@ export function computerEqControl(node, host, target, variant = '') {
     else openEqQuickMenu(button, { target: targets.get(button) });
   });
   button.addEventListener('dblclick', event => event.stopPropagation());
-  bindEqDrop(node, () => targets.get(button));
+  const syncDropZone = bindEqDrop(node, () => targets.get(button));
   function update(next) {
-    if (button.getAttribute('aria-expanded') === 'true' && targets.get(button)?.id !== next?.id) closeEqQuickMenu();
+    const changed = targets.get(button)?.id !== next?.id;
+    if (changed && button.getAttribute('aria-expanded') === 'true') closeEqQuickMenu();
     targets.set(button, next);
+    if (changed) syncDropZone();
     button.hidden = !next;
     if (!next) return;
     if (button.parentElement !== host) host.append(button);

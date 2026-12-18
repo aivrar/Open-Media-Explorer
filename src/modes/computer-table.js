@@ -140,7 +140,7 @@ export function handleListKeydown(event, table, listId, remove, nudge) {
 export function mountComputerTable(host, {
   columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
-  selectionListId, dragSource, reorderDrop, tree = false, selectionStarTitle,
+  selectionListId, dragSource, reorderDrop, tree = false, selectionStarTitle, eqTarget,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -366,7 +366,7 @@ export function mountComputerTable(host, {
       return { cell, label };
     });
 
-    const title = cells[columns.findIndex(column => column.name === 'Title')];
+    const title = eqTarget ? cells[0] : cells[columns.findIndex(column => column.name === 'Title')];
     // Playlist editing reserves its row controls and drop zone for reordering.
     const updateEq = title && !reorderDrop ? computerEqControl(node, title.cell, null, 'row') : null;
     let openOnClick;
@@ -501,7 +501,8 @@ export function mountComputerTable(host, {
             cell.replaceChildren(title);
           } else if (label.parentElement !== cell) cell.replaceChildren(label);
         });
-        updateEq?.(entry.id && ['audio', 'video'].includes(entry.kind) ? itemTarget(entry) : null);
+        updateEq?.(eqTarget ? eqTarget(entry)
+          : entry.id && ['audio', 'video'].includes(entry.kind) ? itemTarget(entry) : null);
         this.dispose = !error ? bindVideoResume(title?.cell, entry, play, { row: node }) : undefined;
         applyTreeDepth(node, item.depth || 0);
       },

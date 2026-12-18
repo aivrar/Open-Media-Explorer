@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getEventListeners } from 'node:events';
+import { assignComputerPins } from '../src/lib/eq-computer-pins.js';
+import { loadComputerEqPins } from '../src/lib/eq-store.js';
+import { closeEqQuickMenu, openEqQuickMenu } from '../src/lib/eq-quick-menu.js';
 import { loadArtworkImage } from '../src/lib/artwork.js';
 import { addBookBookmark } from '../src/lib/book-bookmarks.js';
 import { PART_RESUME_KEY, partResumeGeneration, rememberPartResume } from '../src/lib/part-resume.js';
@@ -2629,6 +2632,9 @@ test('Music Folders omits empty root folders, unwraps a single root into subfold
   event(cardsOf(host)[0]);
   const panel = regions(host, 'Songs in Band A');
   assert.ok(panel);
+  const hero = klass(panel, 'computer-album-hero');
+  assert.equal(hero.dataset.eqDropZone, 'true');
+  assert.equal(klass(hero, 'computer-eq').title, 'Pin EQ to Band A');
   const albumRow = tableRows(panel).find((row) => row.title.endsWith('Album 1'));
   assert.ok(albumRow);
   event(albumRow);
@@ -2866,6 +2872,150 @@ function bookStorage(t) {
   });
   return values;
 }
+
+function eqBrowser(t, items) {
+  bookStorage(t);
+  const { host, doc, win } = setup(t, { items });
+  const previous = globalThis.document;
+  doc.documentElement = doc.createElement('html');
+  doc.defaultView = win;
+  globalThis.document = doc;
+  t.after(() => {
+    win.dispatchEvent(new Event('blur'));
+    closeEqQuickMenu();
+    globalThis.document = previous;
+  });
+  doc.getElementById = id => children(doc.body).find(node => node.id === id);
+  doc.querySelectorAll = selector => children(host).filter(node => node.className?.split(' ').includes(selector.slice(1)));
+  return { host, menu: () => doc.body.children.findLast(node => node.dataset.eqQuickMenu) };
+}
+
+function dragEq(zone, child, preset = 'rock') {
+  assert.equal(zone.dataset.eqDropZone, 'true');
+  const menu = openEqQuickMenu(zone.ownerDocument.createElement('button'));
+  const source = children(menu).find(button => button.dataset.eqQuickPreset === preset);
+  event(source, 'dragstart');
+  for (const name of ['dragenter', 'dragover', 'drop']) {
+    const dataTransfer = {};
+    const evt = event(child, name, { dataTransfer, bubbles: true });
+    assert.ok(evt.defaultPrevented, name);
+    if (name !== 'drop') {
+      assert.equal(dataTransfer.dropEffect, 'copy');
+      assert.ok(zone.classList.contains('is-eq-drop-target'));
+    }
+  }
+  assert.equal(zone.classList.contains('is-eq-drop-target'), false);
+}
+
+for (const [view, kind, label] of [['authors', 'author', 'Writer'], ['genres', 'genre', 'Mystery']]) {
+  test('Audiobook ' + kind + ' cards and pages pin, clear and inherit from the section', t => {
+    const { host, menu } = eqBrowser(t, [audio('Book', { ext: 'm4b', artist: 'Writer', genre: 'Mystery', album: 'Book' })]);
+    const id = 'computer:group:audiobooks:' + kind + ':' + label.toLowerCase();
+    event(text(host, 'Audiobooks 1'));
+    select(host, 'Audiobook view', view);
+    const card = cardsOf(host)[0];
+    const badge = klass(card.parentElement, 'computer-eq-card');
+    assignComputerPins(['computer:section:audiobooks'], 'jazz');
+    assert.ok(badge.classList.contains('is-inherited'));
+    dragEq(card.parentElement, card);
+    assert.equal(loadComputerEqPins()[id], 'rock');
+    assert.ok(badge.classList.contains('is-pinned'));
+    event(card);
+    const header = klass(host, 'computer-detail-header');
+    const button = klass(header, 'computer-eq');
+    assert.ok(button.classList.contains('is-pinned'));
+    const book = cardsOf(host)[0];
+    const bookBadge = klass(book.parentElement, 'computer-eq-card');
+    assert.ok(bookBadge.title.includes('from ' + label));
+    event(button);
+    event(text(menu(), 'Clear EQ pin'));
+    assert.ok(button.classList.contains('is-inherited'));
+    assert.match(bookBadge.title, /All Audiobooks/);
+    event(button);
+    event(children(menu()).find(node => node.dataset.eqQuickPreset === 'night'));
+    assert.equal(loadComputerEqPins()[id], 'night');
+    dragEq(header, text(header, 'Back'), 'vocal');
+    assert.equal(loadComputerEqPins()[id], 'vocal');
+    event(book);
+    const bookHeader = klass(host, 'computer-detail-header');
+    const bookRegion = bookHeader.parentElement;
+    const media = text(bookHeader, 'Media');
+    const transfer = { types: ['application/x-worldmedia-eq-preset'] };
+    for (const name of ['dragover', 'drop']) {
+      assert.equal(event(media, name, { dataTransfer: transfer }).defaultPrevented, false);
+    }
+    for (const type of ['dragenter', 'dragover']) {
+      const dataTransfer = { types: ['Files'] };
+      assert.ok(event(media, type, { dataTransfer, bubbles: true }).defaultPrevented);
+      assert.equal(dataTransfer.dropEffect, 'copy');
+      assert.equal(bookRegion.classList.contains('is-eq-drop-target'), false);
+    }
+    for (const child of [text(bookHeader, 'Back'), labelled(bookHeader, 'Play from start'), text(bookHeader, 'Notes'), media]) {
+      dragEq(bookRegion, child);
+      assert.ok(klass(bookHeader, 'computer-eq').classList.contains('is-pinned'));
+    }
+    const hero = klass(host, 'computer-book-hero');
+    dragEq(bookRegion, text(hero, 'Book'), 'jazz');
+    assert.equal(klass(bookHeader, 'computer-eq').title, 'EQ: Jazz');
+    assert.equal(loadComputerEqPins()[id], 'vocal');
+  });
+}
+
+for (const [view, kind, label] of [['artists', 'artist', 'Band'], ['genres', 'genre', 'Folk']]) {
+  test('Music ' + kind + ' cards, panel heroes, search results and full pages share one EQ pin', t => {
+    const { host } = eqBrowser(t, [audio('Track', { artist: 'Band', genre: 'Folk' })]);
+    const id = 'computer:group:music:' + kind + ':' + label.toLowerCase();
+    event(text(host, 'Music 1'));
+    searchFor(host, 'Search music', '');
+    select(host, 'Music view', view);
+    const card = cardsOf(host)[0];
+    dragEq(card.parentElement, card);
+    assert.equal(loadComputerEqPins()[id], 'rock');
+    event(card);
+    const hero = klass(klass(host, 'computer-music-panel'), 'computer-album-hero');
+    const button = klass(klass(hero, 'computer-album-actions'), 'computer-eq');
+    assert.ok(button.classList.contains('is-pinned'));
+    dragEq(hero, button, 'vocal');
+    assert.equal(loadComputerEqPins()[id], 'vocal');
+    searchFor(host, 'Search music', label);
+    const result = kind === 'genre' ? tableRows(host)[0] : cardsOf(host)[0].parentElement;
+    assert.ok(klass(result, 'computer-eq').classList.contains('is-pinned'));
+    dragEq(result, text(result, label), 'jazz');
+    assert.equal(loadComputerEqPins()[id], 'jazz');
+    event(kind === 'genre' ? result : cardsOf(host)[0]);
+    const header = klass(host, 'computer-detail-header');
+    assert.equal(klass(header, 'computer-eq').title, 'EQ: Jazz');
+    dragEq(header, text(header, 'Back'), 'night');
+    assert.equal(loadComputerEqPins()[id], 'night');
+  });
+}
+
+test('album Back and hero share a drop region, leaving track pins independent', async t => {
+  const { mountAlbumPage } = await import('../src/modes/computer-albums.js');
+  const { albumsOf } = await import('../src/lib/computer-catalog.js');
+  const track = audio('Track');
+  const [album] = albumsOf([track]);
+  const { host } = eqBrowser(t, []);
+  let backClicks = 0;
+  const screen = mountAlbumPage(host, album, {
+    onBack: () => { backClicks++; }, onPlay() {}, currentId: () => null, technical: () => false,
+  });
+  t.after(() => screen.destroy());
+  const back = klass(host, 'computer-album-back');
+  const region = back.parentElement;
+  const hero = klass(region, 'computer-album-hero');
+  dragEq(region, back);
+  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Rock');
+  dragEq(region, text(hero, 'Play'), 'night');
+  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Night');
+  const rowEq = klass(screen.viewport, 'computer-eq');
+  const row = rowEq.parentElement.parentElement;
+  dragEq(row, rowEq, 'jazz');
+  assert.equal(loadComputerEqPins()['computer:Track'], 'jazz');
+  assert.equal(klass(hero, 'computer-eq').title, 'EQ: Night');
+  event(back);
+  assert.equal(backClicks, 1);
+});
 
 const cardTitles = (host) => cardsOf(host).map((card) => klass(card, 'computer-card-title').textContent);
 const bookmarkChips = (host) => klass(host, 'computer-book-bookmarks').children;

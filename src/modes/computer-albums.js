@@ -371,7 +371,8 @@ export function mountAlbumPage(host, album, {
   syncShuffle();
   const star = computerGroupStar(doc, album.tracks, 'album');
   actions.append(play, shuffle, star.button);
-  computerEqControl(hero, actions, containerTarget('music', album));
+  const dropRegion = onBack ? element(doc, 'div', 'computer-detail-drop-region') : hero;
+  computerEqControl(dropRegion, actions, containerTarget('music', album));
   const albumTitle = element(doc, 'h2', 'computer-detail-title', album.title);
   albumTitle.title = album.title;
   if (album.error) hero.title = album.error;
@@ -389,8 +390,8 @@ export function mountAlbumPage(host, album, {
     actions,
   );
   hero.append(tile, details);
-  if (onBack) page.append(back);
-  page.append(hero);
+  if (onBack) dropRegion.append(back, hero);
+  page.append(dropRegion);
   host.append(page);
 
   const table = mountComputerTable(page, {
