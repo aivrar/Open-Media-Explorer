@@ -54,6 +54,7 @@ export const ui = {
   searchCount:    null,
   windowBack:     null,
   detailPanel:    null,
+  detailEqHeader: null,
   showInComputer: null,
   chipsHost:      null,
   filterCount:    null,

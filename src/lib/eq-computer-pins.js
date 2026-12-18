@@ -7,7 +7,7 @@ import { getComputerFolderName, onComputerFolderNamesChange } from './computer-f
 import { computerLibrary, getComputerLibrary } from './computer-library.js';
 import { computerPlaybackEntry } from './computer-play.js';
 import {
-  cloneEqCurve, getEffectiveEq, getEqPreset, loadComputerEqPins, loadEqState, saveComputerEqPins,
+  cloneEqCurve, getEffectiveEq, getEqPreset, loadComputerEqPins, loadEqState, saveComputerEqPins, saveEqState,
 } from './eq-store.js';
 import { isComputerFavoriteId } from './profile-storage.js';
 import { emit, getState } from './state.js';
@@ -179,13 +179,16 @@ export function effectiveItemEq(eq, item, favorite, pin = currentComputerPin(ite
     : getEffectiveEq(eq, item?.id, favorite);
 }
 
-export function assignComputerPins(ids, presetId) {
+export function assignComputerPins(ids, presetId, { stationState, notify = true } = {}) {
   if (presetId && !getEqPreset(loadEqState(), presetId)) return false;
   try {
-    saveComputerEqPins(ids, presetId);
+    // A mixed Library drop must roll back both stores on a failed write.
+    if (stationState) saveEqState(stationState, undefined, error => { throw error; }, { ids, presetId });
+    else saveComputerEqPins(ids, presetId);
   } catch {
     return false;
   }
+  if (!notify) return true;
   emit('eq-change', { source: 'computer-pins', immediate: true });
   const item = getState().currentItem;
   if (isComputerFavoriteId(item?.id)) emit('eq-user-gesture', { item });

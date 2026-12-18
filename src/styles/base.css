@@ -3574,3 +3574,14 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .playlist-name-dialog input { width: 100%; }
 #playlist-name-error { margin: 0; color: var(--danger); }
 .playlist-name-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Keep native drag hit tests on the zone while crossing buttons and artwork. */
+.is-eq-preset-dragging [data-eq-drop-zone="true"] :not([data-eq-drop-zone="true"]) { pointer-events: none; }
+.is-eq-preset-dragging [data-eq-drop-zone="true"] { pointer-events: auto; }
+.is-eq-preset-dragging .is-eq-drop-target {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+@media (forced-colors: active) {
+  .is-eq-preset-dragging .is-eq-drop-target { outline-color: Highlight; }
+}

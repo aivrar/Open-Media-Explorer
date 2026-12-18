@@ -11,6 +11,8 @@
  * data we have).
  */
 
+import { retireStationEq, stationEqControl } from './eq-pins.js';
+import { isEqPresetDrag } from '../../lib/eq-quick-menu.js';
 import {
   getState, isFavorite, isLocalFileFavorite, addFavorite, removeFavorite, moveFavorite,
   favoriteGroupMoves, moveFavoriteGroup, moveFavoriteGroupTo,
@@ -571,6 +573,7 @@ export function renderResults() {
     thumbHydration.observer = null;
     thumbHydration.observerRoot = null;
     resetThumbnailHydrationScope();
+    for (const card of cards) retireStationEq(card);
     ui.resultsHost.innerHTML = '';
     renderedIds.clear();
   }
@@ -612,6 +615,7 @@ export function renderResults() {
       const key = `${slowSources.length > 0 ? `${title} ${message}` : message}${canClear ? '|clear' : ''}`;
       // An empty view left over from another tab keeps its own message; replace it.
       if (ui.resultsHost.querySelector('.empty-state')?.getAttribute('data-message') !== key) {
+        for (const card of ui.resultsHost.children) retireStationEq(card);
         ui.resultsHost.innerHTML = '';
         renderedIds.clear();
         const empty = el('div', { className: 'empty-state', attrs: { 'data-message': key } });
@@ -862,6 +866,7 @@ function refreshChangedCards(visible) {
     if (!entry) continue;
     if (card === favoriteDrag?.card || !canReplace || !cardIsStale(card, entry.item)) {
       card.__item = entry.item;
+      stationEqControl(card, card, entry.item);
       continue;
     }
     const fresh = renderCard(entry.item, { eagerArtwork: entry.index < THUMBNAIL_EAGER_CARD_COUNT });
@@ -881,6 +886,10 @@ function matchingControl(card, old) {
   if (direction) return card.__orderControls?.__buttons?.[direction] || null;
   if (old.className?.startsWith?.('card-star')) return card.__star || null;
   if (old.className?.startsWith?.('card-category')) return card.__categoryButton || null;
+  if (old.className?.startsWith?.('card-eq')) {
+    const badge = card.querySelector('.card-eq');
+    if (badge && !badge.hidden) return badge;
+  }
   return card.children?.[0] || null;
 }
 
@@ -1149,7 +1158,7 @@ function dragCardOf(target) {
 /** True while one of this page's favorite cards is being dragged. A drag
  *  that carries files (a playlist dropped on the window) never is. */
 function isFavoriteDrag(event) {
-  return Boolean(favoriteDrag) && !carriesFiles(event?.dataTransfer);
+  return Boolean(favoriteDrag) && !isEqPresetDrag() && !carriesFiles(event?.dataTransfer);
 }
 
 function clearDropMark() {
@@ -1203,6 +1212,7 @@ function extendFavoriteDrag(speed) {
 }
 
 function onFavoriteDragStart(event) {
+  if (isEqPresetDrag() || carriesFiles(event.dataTransfer)) return;
   const card = dragCardOf(event.target);
   if (!card || card.getAttribute('draggable') !== 'true' || !favoritesManualOrder()) return;
   const id = (card.__item?.id) || card.dataset.id;
@@ -1567,6 +1577,7 @@ export function onResultsWheel(event) {
 /* ============ Individual card ============ */
 
 function retireCardArtwork(card) {
+  retireStationEq(card);
   thumbHydration.observer?.unobserve?.(card);
   delete card.__thumbHydration;
   card.__artworkAbort?.abort();
@@ -1673,6 +1684,7 @@ function renderCard(item, opts = {}) {
   openButton.appendChild(body);
   card.appendChild(openButton);
   card.appendChild(star);
+  stationEqControl(card, card, item);
   // Favorites "My order" move buttons go in before the star (see
   // syncFavoriteOrderControls), so the tab order matches what is seen.
   card.__star = star;

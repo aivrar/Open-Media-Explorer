@@ -55,6 +55,7 @@ import { onStationImagesChange, warmPlaylistCoverKeys } from '../../lib/station-
 import { onDidNotPlayChange } from '../../lib/did-not-play.js';
 import { onPlayedStreamChange } from '../../lib/played-streams.js';
 import { mountFavoriteTitles } from './favorite-titles.js';
+import { bindCollectionEqMenus } from './eq-pins.js';
 
 const subs = [];
 
@@ -160,6 +161,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
   resetThumbnailHydrationScope();
   chooseLibraryStartTab();
   host.appendChild(buildShell());
+  subs.push(bindCollectionEqMenus(ui.root));
   subs.push(bindLibraryVideoClearance(ui.resultsHost.parentNode));
   const clearOnEscape = (event) => {
     if (event.key === 'Escape') clearFavoriteSelection();

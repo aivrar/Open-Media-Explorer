@@ -736,6 +736,50 @@
   line-height: var(--card-quality-line-height);
   font-variant-numeric: tabular-nums;
 }
+.card-eq, .btn.detail-eq {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--bg-elev-1);
+}
+.card-eq.is-pinned, .btn.detail-eq.is-pinned {
+  color: var(--bg-elev-1);
+  background: var(--text);
+}
+.card-eq {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 42px;
+}
+.library-root.is-personal-view .card-eq {
+  top: auto;
+  right: auto;
+  bottom: 4px;
+  left: 4px;
+}
+.library-root.is-personal-view .card:has(.content-rating-badge) .card-eq {
+  bottom: calc(50% - 12px);
+}
+.card-eq:focus-visible, .btn.detail-eq:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--bg-elev-1);
+}
+.category-chip.is-eq-pinned::after {
+  content: 'EQ';
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding-inline: 3px;
+}
+
 .card-star {
   position: absolute;
   top: 8px;
@@ -794,6 +838,8 @@
   line-height: 1.2;
   white-space: nowrap;
 }
+/* Keep the failover label clear of the star and EQ button on Browse cards. */
+.library-root:not(.is-personal-view) .card-backup { top: 40px; }
 
 .detail-address-status {
   align-self: center;
@@ -868,7 +914,13 @@
     scroll-padding-bottom: var(--video-clearance);
   }
 }
-.detail-panel .detail-close {
+.detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.detail-header .detail-close {
   align-self: flex-end;
   margin-bottom: -8px;
 }
@@ -1042,7 +1094,32 @@
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
-.url-match > div { flex: 1 1 8rem; min-width: 0; }
+.detail-playlist-matcher div.url-matches {
+  max-height: min(38vh, 22rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  color: var(--text);
+}
+.url-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  color: var(--text);
+}
+.url-selection span { flex: 1 0 100%; }
+.url-selection .btn:disabled { cursor: default; color: var(--text-dim); background: var(--bg-elev-2); }
+.url-selection .btn { font-size: 12px; white-space: normal; }
+.detail-playlist-matcher .url-match > label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  cursor: pointer;
+}
+.url-match input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.detail-playlist-matcher :is(input, button):focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.url-match-source { background: var(--bg-elev-2); padding: 1px 4px; border-radius: var(--radius-sm); }
+.url-match > label, .url-match > div { flex: 1 1 8rem; min-width: 0; }
 .url-match:last-child { padding-bottom: 0; }
 .url-match strong { display: block; color: var(--text); font-size: 13px; }
 .url-match-type {

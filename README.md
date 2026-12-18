@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.73 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.73/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.73/WorldMediaWindows-0.2.73-portable.zip)
-&middot; [What's new in v0.2.73](docs/RELEASE_NOTES_0.2.73.md)
+[**Download v0.2.74 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.74/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.74/WorldMediaWindows-0.2.74-portable.zip)
+&middot; [What's new in v0.2.74](docs/RELEASE_NOTES_0.2.74.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.73:** **Author, Artist & Genre EQ Pinning + Flicker-Free Drag-and-Drop**
-> (drop or pin EQ presets directly onto **Audiobook Authors**, **Audiobook Genres**, **Music Artists**, and **Music Genres** across cards, detail pages, docked panels, and `Stations & Library...`, and drag EQ presets smoothly over headers and buttons like `Back` with zero flashing rejection cursor).
-> See the [v0.2.73 Release Notes](docs/RELEASE_NOTES_0.2.73.md)
+> **New in v0.2.74:** **Multi-Select Backup URLs & Drag-and-Drop EQ Pins for IPTV Chips**
+> (check multiple playlist matches across searches and fill up to 5 backup stream slots in one click with **`Add selected (N)`**, and drag EQ presets directly from the player-bar **`EQ ^`** menu onto IPTV/Radio station cards, Favorites category chips, media-type chips, and the Library detail header with live **`EQ`** badges).
+> See the [v0.2.74 Release Notes](docs/RELEASE_NOTES_0.2.74.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

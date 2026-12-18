@@ -1929,9 +1929,6 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   color: var(--accent-strong);
   border: 1px dashed currentColor;
 }
-/* Keep native drag hit tests on the zone while crossing buttons and artwork. */
-.is-eq-preset-dragging [data-eq-drop-zone="true"] :not([data-eq-drop-zone="true"]) { pointer-events: none; }
-.is-eq-preset-dragging [data-eq-drop-zone="true"] { pointer-events: auto; }
 /* Chromium can hit the table itself when its cells ignore pointer events. */
 .is-eq-preset-dragging tr[data-eq-drop-zone="true"] { position: relative; }
 .is-eq-preset-dragging tr[data-eq-drop-zone="true"]::after {
@@ -1940,12 +1937,8 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   inset: 0;
   pointer-events: auto;
 }
-.computer-eq:focus-visible, .is-eq-drop-target {
-  outline: 3px solid var(--accent);
-  outline-offset: -2px;
-}
-.computer-eq:focus-visible { outline-color: var(--text); outline-offset: 1px; }
+.computer-eq:focus-visible { outline: 3px solid var(--text); outline-offset: 1px; }
 @media (forced-colors: active) {
   .btn.computer-eq.is-pinned, .btn.computer-eq.is-inherited { border-color: Highlight; }
-  .is-eq-drop-target, .computer-eq:focus-visible { outline-color: Highlight; }
+  .computer-eq:focus-visible { outline-color: Highlight; }
 }

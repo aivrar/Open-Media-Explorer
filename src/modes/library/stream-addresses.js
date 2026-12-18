@@ -164,27 +164,36 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
 
   function openMatcher() {
     if (matcher || find.disabled) return;
-    matcher = createPlaylistStreamMatcher(item, item.originalTitle || item.title, useBackup, usedStreams);
+    matcher = createPlaylistStreamMatcher(item, item.originalTitle || item.title, useBackups, {
+      usedStreams, availableSlots, addressKey, isBusy: () => Boolean(busy),
+    });
     panel.appendChild(matcher.node);
     panel.hidden = false;
     find.setAttribute('aria-expanded', 'true');
   }
 
-  function useBackup(url, channel) {
-    const key = addressKey(url);
-    if (busy || !matcher || usedStreams().has(key)) return;
-    const empty = inputs.find(input => !input.value.trim());
-    if (!empty && inputs.length >= MAX_BACKUP_STREAMS) return;
-    chosenSources.set(key, channel._extra.playlistName);
-    if (empty) {
-      empty.value = url;
-      notes[inputs.indexOf(empty)] = '';
-      syncDraft();
-      empty.focus();
-    } else {
-      renderBackups([...readBackups(), { url }]);
-      inputs.at(-1).focus();
+  function availableSlots() {
+    return MAX_BACKUP_STREAMS - inputs.filter(input => input.value.trim()).length;
+  }
+
+  function useBackups(choices) {
+    if (busy || !matcher) return;
+    const rows = readBackups();
+    const used = usedStreams();
+    let last = -1;
+    for (const { url, channel } of choices) {
+      const key = addressKey(url);
+      if (used.has(key)) continue;
+      const blank = rows.findIndex(row => !row.url.trim());
+      if (blank < 0 && rows.length >= MAX_BACKUP_STREAMS) break;
+      last = blank < 0 ? rows.length : blank;
+      rows[last] = { url };
+      used.add(key);
+      chosenSources.set(key, channel._extra.playlistName);
     }
+    if (last < 0) return;
+    renderBackups(rows);
+    (matcher?.search || inputs[last]).focus();
   }
 
   // Playback updates also refresh address badges, but never need a playlist search.
@@ -327,7 +336,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
   const cancel = button('Cancel', () => close());
   form.appendChild(el('div', { className: 'detail-rename-row' }, saveButton, cancel, restore));
   form.addEventListener('input', event => {
-    if (event.target !== matcher?.search) syncDraft();
+    if (event.target !== matcher?.search && event.target.getAttribute?.('type') !== 'checkbox') syncDraft();
   });
   form.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.isComposing) return;
@@ -349,6 +358,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
     add.disabled = find.disabled = true;
     fields.disabled = saveButton.disabled = restore.disabled = removeMain.disabled = true;
     for (const playBackup of playButtons) playBackup.disabled = true;
+    matcher?.syncSelection();
     message.hidden = true;
     cancel.focus();
     let changed;
@@ -408,9 +418,9 @@ function channelWords(title) {
 
 // Playlist refresh replaces channel objects. Reuse their normalized titles while typing.
 const channelTitles = new WeakMap();
-const MATCH_LIMIT = 6;
+const BACKUP_MATCH_LIMIT = 20;
 
-export function playlistMatches(query, type, excluded) {
+export function playlistMatches(query, type, excluded, limit = 6) {
   const terms = channelWords(query);
   const phrase = terms.join(' ');
   const matches = [];
@@ -428,7 +438,7 @@ export function playlistMatches(query, type, excluded) {
       const score = (title.phrase === phrase ? 4 : 0) + (channel.type === type ? 2 : 0)
         + (terms.every(term => title.words.includes(term)) ? 1 : 0);
       const index = matches.findIndex(match => match.score < score);
-      if (index < 0 && matches.length === MATCH_LIMIT) continue;
+      if (index < 0 && matches.length === limit) continue;
       const url = cleanStreamAddress(stationStreamAddresses(channel).main || channel.stream_url);
       if (!url) continue;
       const key = playlistStreamKey(url);
@@ -437,13 +447,13 @@ export function playlistMatches(query, type, excluded) {
       if (duplicate >= 0 && matches[duplicate].score >= score) continue;
       matches.splice(index < 0 ? matches.length : index, 0, { channel, url, score, key });
       if (duplicate >= 0) matches.splice(duplicate + 1, 1);
-      if (matches.length > MATCH_LIMIT) matches.pop();
+      if (matches.length > limit) matches.pop();
     }
   }
   return matches.map(({ channel, url, score }) => ({ channel, url, score }));
 }
 
-function createPlaylistStreamMatcher(item, query, choose, excluded) {
+function createPlaylistStreamMatcher(item, query, choose, backup) {
   const search = el('input', {
     className: 'detail-rename-input',
     attrs: { type: 'search', 'aria-label': 'Find in your playlists', autocomplete: 'off', maxlength: '300' },
@@ -452,23 +462,108 @@ function createPlaylistStreamMatcher(item, query, choose, excluded) {
   const results = el('div', { className: 'url-matches' });
   const status = el('p', { className: 'url-matches', attrs: { role: 'status' } });
   const node = el('div', { className: 'detail-playlist-matcher' },
-    el('label', {}, el('strong', { text: 'Find in your playlists' }), search), status, results);
+    el('label', {}, el('strong', { text: 'Find in your playlists' }), search), status);
   const lifetime = new AbortController();
 
-  function update() {
+  const selected = new Map();
+  const checkboxes = new Map();
+  const counter = el('span', { attrs: { role: 'status' } });
+  const addSelected = button('Add selected (0)', () => {
+    if (!lifetime.signal.aborted && !backup.isBusy() && selected.size) choose([...selected.values()]);
+  });
+  const clear = button('Clear', () => {
+    if (lifetime.signal.aborted || backup.isBusy()) return;
+    selected.clear();
+    syncSelection();
+    search.focus();
+  });
+  if (backup) {
+    addSelected.classList.add('btn-primary');
+    node.appendChild(el('div', { className: 'url-selection' }, counter, addSelected, clear));
+    syncSelection();
+  }
+  node.appendChild(results);
+
+  function syncSelection() {
+    const slots = backup.availableSlots();
+    const count = selected.size;
+    const busy = backup.isBusy();
+    counter.textContent = `${count} of ${slots} ${slots === 1 ? 'slot' : 'slots'} selected`;
+    addSelected.textContent = `Add selected (${count})`;
+    addSelected.disabled = clear.disabled = busy || count === 0;
+    for (const [key, input] of checkboxes) {
+      input.checked = selected.has(key);
+      input.disabled = busy || (!input.checked && count >= slots);
+    }
+    for (const row of results.children) {
+      row.children[1].disabled = busy;
+    }
+  }
+
+  function update({ refreshChoices = false } = {}) {
     if (lifetime.signal.aborted || !playlistsLoaded()) return;
     const moveFocus = results.contains?.(document.activeElement);
-    const rows = playlistMatches(search.value, item.type, excluded?.()).map(({ channel, url }) => {
+    const used = backup?.usedStreams();
+    if (backup) {
+      const settings = getState().settings;
+      if (refreshChoices && selected.size) {
+        // Re-resolve the checked URLs against the new playlist objects, even
+        // when none of them match the current search.
+        const current = new Map();
+        for (const { items } of getPlaylists()) {
+          for (const channel of items) {
+            if (!isContentAllowed(channel, settings)) continue;
+            const url = cleanStreamAddress(stationStreamAddresses(channel).main || channel.stream_url);
+            const key = backup.addressKey(url);
+            const previous = selected.get(key);
+            if (!previous) continue;
+            const samePlaylist = channel._extra.playlistId === previous.channel._extra.playlistId;
+            if (samePlaylist || !current.has(key)) current.set(key, { url, channel });
+          }
+        }
+        for (const key of selected.keys()) {
+          if (current.has(key)) selected.set(key, current.get(key));
+          else selected.delete(key);
+        }
+      }
+      const slots = backup.availableSlots();
+      let kept = 0;
+      for (const [key, choice] of selected) {
+        if (used.has(key) || !isContentAllowed(choice.channel, settings) || kept >= slots) selected.delete(key);
+        else kept++;
+      }
+      checkboxes.clear();
+    }
+    const matches = playlistMatches(search.value, item.type, used, backup ? BACKUP_MATCH_LIMIT : undefined);
+    const rows = matches.map(({ channel, url }) => {
       const name = channel._extra.playlistName;
+      const label = channel.title + ' from ' + name;
       const action = button('Use URL', () => {
-        if (!lifetime.signal.aborted && results.contains(action)) choose(url, channel);
-      }, { 'aria-label': 'Use URL for ' + channel.title + ' from ' + name });
-      return el('div', { className: 'url-match' },
-        el('div', {}, el('strong', { text: channel.title }),
-          el('span', { className: 'url-match-type', text: channel.type }), el('span', { text: name })),
-        action);
+        if (lifetime.signal.aborted || !results.contains(action)) return;
+        if (backup) {
+          if (!backup.isBusy()) choose([{ url, channel }]);
+        }
+        else choose(url);
+      }, { 'aria-label': 'Use URL for ' + label });
+      const info = el('span', {}, el('strong', { text: channel.title }),
+        el('span', { className: 'url-match-type', text: channel.type }),
+        el('span', { className: 'url-match-source', text: name }));
+      if (!backup) return el('div', { className: 'url-match' }, el('div', {}, info), action);
+      const key = backup.addressKey(url);
+      const input = el('input', { attrs: { type: 'checkbox', 'aria-label': 'Select ' + label } });
+      checkboxes.set(key, input);
+      input.addEventListener('change', () => {
+        if (lifetime.signal.aborted || checkboxes.get(key) !== input) return;
+        if (!backup.isBusy()) {
+          if (!input.checked) selected.delete(key);
+          else if (!selected.has(key) && selected.size < backup.availableSlots()) selected.set(key, { url, channel });
+        }
+        syncSelection();
+      });
+      return el('div', { className: 'url-match' }, el('label', {}, input, info), action);
     });
     results.replaceChildren(...rows);
+    if (backup) syncSelection();
     status.textContent = !rows.length ? 'No matching channels. Try a different title or paste a URL above.'
       : `Showing ${rows.length} ${rows.length === 1 ? 'match' : 'matches'}.`;
     if (moveFocus) search.focus();
@@ -480,7 +575,7 @@ function createPlaylistStreamMatcher(item, query, choose, excluded) {
     if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
   }, { signal: lifetime.signal });
   const stops = ['playlists-change', 'content-policy-change', 'content-rating-change']
-    .map(event => subscribe(event, update));
+    .map(event => subscribe(event, () => update({ refreshChoices: true })));
   if (playlistsLoaded()) update();
   else {
     status.textContent = 'Loading playlists...';
@@ -488,9 +583,11 @@ function createPlaylistStreamMatcher(item, query, choose, excluded) {
       if (!lifetime.signal.aborted && node.isConnected) status.textContent = 'Could not load playlists. Paste a URL above.';
     });
   }
-  return { node, search, update, destroy() {
+  return { node, search, update, syncSelection, destroy() {
     lifetime.abort();
     for (const stop of stops) stop();
+    selected.clear();
+    checkboxes.clear();
   } };
 }
 

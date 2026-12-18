@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.73. Learn to install the app, browse ten public sources,
+It covers version 0.2.74. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.73
+## New in 0.2.16 to 0.2.74
+
+- **Multi-Select Backup URLs & IPTV Chip EQ Pinning (v0.2.74):**
+  Select multiple playlist matches across searches to fill up to 5 backup
+  stream slots in one click with **`Add selected (N)`**, and drag EQ presets
+  straight from the player-bar **`EQ ^`** menu onto IPTV/Radio station cards,
+  Favorites category chips, media-type chips, and the Library detail header
+  with live **`EQ`** badges.
 
 - **Author, Artist & Genre EQ Pinning & Flicker-Free Drag-and-Drop (v0.2.73):**
   Pin or drag-and-drop EQ presets directly onto **Audiobook Authors**,

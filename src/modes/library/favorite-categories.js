@@ -10,6 +10,7 @@
  * textContent and attributes, never as HTML.
  */
 
+import { retireStationEq, syncCategoryPins } from './eq-pins.js';
 import {
   createFavoriteGroup, deleteFavoriteGroup, favoriteGroupCounts,
   favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, renameFavoriteGroup, UNCATEGORIZED,
@@ -221,12 +222,14 @@ export function syncFavoriteCategories() {
     const chips = [chip('', 'All categories', total, current === '', false)];
     for (const group of visibleGroups) chips.push(chip(group.id, group.name, counts.get(group.id) || 0, current === group.id));
     if (showUncategorized) chips.push(chip(UNCATEGORIZED, 'Uncategorized', none, current === UNCATEGORIZED));
+    for (const old of ui.categoryChips.children) retireStationEq(old);
     ui.categoryChips.replaceChildren(...chips);
     if (focusedValue != null) {
       const again = chips.find((node) => node.getAttribute('data-category') === focusedValue) || chips[0];
       again.focus?.({ preventScroll: true });
     }
   }
+  syncCategoryPins(scopedFavorites, groups);
   const named = groups.has(current);
   const name = named ? groups.nameOf(current) : '';
   ui.categoryRename.hidden = !named;

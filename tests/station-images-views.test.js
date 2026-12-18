@@ -101,10 +101,12 @@ test('Library detail panel: only its picture is swapped when the list changes', 
   try {
     openDetail({ id: 'fav:x', title: 'Station X', type: 'radio', source: '', thumbnail: '' });
     const panel = ui.detailPanel;
-    const thumbOf = () => panel.children.find((node) => node.className === 'detail-thumb');
+    const header = ui.detailEqHeader;
+    const thumbOf = () => header.children.find((node) => node.className === 'detail-thumb');
     const before = thumbOf();
-    const others = panel.children.filter((node) => node !== before);
-    const position = panel.children.indexOf(before);
+    const panelChildren = [...panel.children];
+    const others = header.children.filter((node) => node !== before);
+    const position = header.children.indexOf(before);
     assert.equal(before.style.display, 'none', 'no artwork of its own');
     assert.equal(refreshDetailArtwork(), false, 'nothing changed');
 
@@ -113,8 +115,9 @@ test('Library detail panel: only its picture is swapped when the list changes', 
     const shown = thumbOf();
     assert.notEqual(shown, before);
     assert.equal(before.parentNode, null);
-    assert.equal(panel.children.indexOf(shown), position);
-    assert.deepEqual(panel.children.filter((node) => node !== shown), others, 'the rest of the panel stays');
+    assert.equal(header.children.indexOf(shown), position);
+    assert.deepEqual(header.children.filter((node) => node !== shown), others, 'the rest of the header stays');
+    assert.deepEqual(panel.children, panelChildren, 'the rest of the panel stays');
     assert.equal(shown.style.display, '');
     assert.equal(refreshDetailArtwork(), false);
 

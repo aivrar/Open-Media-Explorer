@@ -1086,7 +1086,8 @@ test('detail open and close keep the card at its viewport y when the list top mo
       openDetail(card.__item, { focus: true, anchorCard: true });
       assert.equal(card.getBoundingClientRect().top, before);
       microtasks.at(-1)();
-      assert.deepEqual(ui.detailPanel.children[0].focusOptions, { preventScroll: true });
+      const close = ui.detailEqHeader.children.find(node => node.getAttribute('aria-label') === 'Close media details');
+      assert.deepEqual(close.focusOptions, { preventScroll: true });
       extraHeight = 5;
       layout.runFrame();
       assert.equal(card.getBoundingClientRect().top, before);

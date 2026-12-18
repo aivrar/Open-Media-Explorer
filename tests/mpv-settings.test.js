@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { assignComputerPins } from '../src/lib/eq-computer-pins.js';
+import { assignEqPin } from '../src/lib/eq-station-pins.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
@@ -973,7 +974,9 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   let finishStop;
   stopGate = new Promise(resolve => { finishStop = resolve; });
   saveEqState(setEqBypassed(loadEqState(), id, false, false));
-  emit('eq-change');
+  const favorites = { kind: 'stations', name: 'Videos', ids: ['tv:news', id] };
+  assert.ok(assignEqPin(favorites, 'night'));
+  assert.equal(loadEqState().assignments['tv:news'], 'night');
   await settle();
   assert.equal(controls().at(-1).body.action, 'stop');
   assert.equal(htmlOpens(), beforeHandoff, 'HTML5 waits for the native stop');
@@ -988,7 +991,8 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(elements['video-el'].currentTime, 123.5);
   await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
   assert.equal(loads().length, beforePin, 'a pinned video starts directly in the EQ-capable player');
-  assert.ok(assignComputerPins([id], ''));
+  assert.ok(assignEqPin(favorites, ''));
+  assert.ok(!Object.hasOwn(loadEqState().assignments, 'tv:news'));
   assert.equal(isMpvPlaybackActive(), false, 'clearing the active pin keeps HTML5 playing');
   await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
   assert.equal(isMpvPlaybackActive(), true, 'clearing the pin restores the MPV preference on next play');

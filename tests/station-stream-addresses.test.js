@@ -566,8 +566,8 @@ test('backup matcher fills a blank, appends choices, filters edited addresses an
   edit(blank, '');
   assert.equal(aria('Play backup 2').disabled, true);
   click(match('Two'));
-  assert.equal(blank.value, urls[0]);
-  assert.equal(document.activeElement, blank);
+  assert.equal(aria('Backup address 2').value, urls[0]);
+  assert.equal(document.activeElement, aria('Find in your playlists'));
   assert.equal(list.children.length, 2);
   assert.equal(list.children[1].children[3].textContent, 'Local');
   assert.equal(aria('Play backup 2').disabled, false);
@@ -593,6 +593,74 @@ test('backup matcher fills a blank, appends choices, filters edited addresses an
   assert.deepEqual(stationStreamAddresses(station).backups, [backup1, ...urls]);
 });
 
+test('backup checks survive searches, fill blanks first and follow the remaining slot count', async t => {
+  const urls = Array.from({ length: 7 }, (_, i) => 'https://mirror.example/' + i);
+  const { editor, find, aria, button, click } = await backupEditor(t, [
+    { id: 'a', name: 'Local', items: urls.slice(0, 3).map((url, i) => playlistChannel('East ' + i, url)) },
+    { id: 'b', name: 'West', items: urls.slice(3).map((url, i) => playlistChannel('West ' + (i + 3), url)) },
+  ]);
+  click(button('Add backup'));
+  click(button('Add backup'));
+  const search = aria('Find in your playlists');
+  const type = value => { search.value = value; search.dispatchEvent(new Event('input')); };
+  const box = i => aria('Select Test FM ' + (i < 3 ? 'East ' + i + ' from Local' : 'West ' + i + ' from West'));
+  const check = i => {
+    const input = box(i);
+    assert.equal(input.getAttribute('type'), 'checkbox');
+    input.checked = !input.checked;
+    input.dispatchEvent(new Event('change'));
+  };
+  assert.ok(button('Add selected (0)').disabled && button('Clear').disabled);
+  check(0);
+  check(1);
+  type('West');
+  check(3);
+  check(4);
+  assert.ok(box(5).disabled && !box(4).disabled);
+  check(5);
+  assert.equal(box(5).checked, false);
+  type('East');
+  assert.ok(box(0).checked && box(1).checked && box(2).disabled);
+  click(button('Clear'));
+  assert.ok(!box(0).checked && !box(2).disabled && button('Add selected (0)').disabled);
+  check(2);
+  type('West');
+  check(3);
+  click(button('Add selected (2)'));
+  assert.equal(document.activeElement, search);
+  assert.equal(aria('Backup address 2').value, urls[2]);
+  assert.equal(aria('Backup address 3').value, urls[3]);
+  assert.ok(button('Add selected (0)').disabled);
+  assert.ok(find(node => node.textContent === '0 of 2 slots selected'));
+  check(4);
+  check(5);
+  const main = find(node => node.getAttribute('id') === 'library-detail-main-stream-address');
+  main.value = 'https://MIRROR.example.:443/4#live';
+  editor.form.dispatchEvent(new Event('input'));
+  assert.ok(!box(4) && box(5).checked && !box(6).disabled);
+  check(6);
+  click(button('Add backup'));
+  aria('Backup address 4').value = replacement;
+  editor.form.dispatchEvent(new Event('input'));
+  assert.ok(box(5).checked && !box(6).checked && box(6).disabled);
+  aria('Backup address 4').value = urls[5];
+  editor.form.dispatchEvent(new Event('input'));
+  assert.ok(!box(5) && button('Add selected (0)').disabled);
+  aria('Backup address 4').value = '';
+  editor.form.dispatchEvent(new Event('input'));
+  check(6);
+  type('East');
+  check(0);
+  click(button('Add selected (2)'));
+  assert.equal(document.activeElement, aria('Backup address 5'));
+  assert.equal(aria('Backup address 4').value, urls[6]);
+  assert.equal(aria('Backup address 5').value, urls[0]);
+  assert.deepEqual(aria('Backup addresses').children.slice(1).map(row => row.children[3].textContent),
+    ['Local', 'West', 'West', 'Local']);
+  assert.equal(button('Find in playlists').disabled, true);
+  assert.ok(!aria('Find in your playlists'));
+});
+
 test('backup search toggles, tracks playlists and ratings across 5000 channels, and stops on close and destroy', async t => {
   const state = getState();
   const previous = state.settings.showExplicitContent;
@@ -616,7 +684,7 @@ test('backup search toggles, tracks playlists and ratings across 5000 channels, 
   assert.ok(aria('Use URL for Test FM City 4999 from World'));
   type('test fm city');
   const results = find(node => node.className === 'url-matches' && node.tagName === 'DIV');
-  assert.equal(results.children.length, 6);
+  assert.equal(results.children.length, 20);
   const explicit = () => aria('Use URL for Test FM City HD from World');
   assert.ok(!explicit());
   state.settings.showExplicitContent = true;
@@ -707,6 +775,61 @@ test('backup editing keeps the search open through row actions and restores focu
   assert.equal(document.activeElement, editor.button);
 });
 
+test('backup choices follow refreshed playlists and remain locked during a pending save', async t => {
+  const settings = getState().settings;
+  const previous = settings.showExplicitContent;
+  settings.showExplicitContent = true;
+  t.after(() => { settings.showExplicitContent = previous; });
+  let rejectSave;
+  const refresh = items => loadPlaylists(async () => ({
+    playlists: [{ id: 'local', name: 'Updated', items }],
+  }), { refresh: true });
+  const retained = playlistChannel('East', backup2);
+  const hidden = { ...playlistChannel('West', 'https://radio.example/west'), content_rating: 'explicit' };
+  const { editor, aria, button, click } = await backupEditor(t, [
+    { id: 'local', name: 'Before', items: [retained, hidden] },
+  ], { save: () => new Promise((_, reject) => { rejectSave = reject; }) });
+  click(button('Find in playlists'));
+  const search = aria('Find in your playlists');
+  const select = (query, name) => {
+    search.value = query;
+    search.dispatchEvent(new Event('input'));
+    const input = aria(name);
+    input.checked = true;
+    input.dispatchEvent(new Event('change'));
+  };
+  select('East', 'Select Test FM East from Before');
+  select('West', 'Select Test FM West from Before');
+  assert.ok(button('Add selected (2)'));
+  await refresh([{ ...retained, title: 'Test FM East HD' }, hidden]);
+  assert.ok(aria('Select Test FM West from Updated').checked);
+  assert.ok(button('Add selected (2)'));
+  settings.showExplicitContent = false;
+  emit('content-policy-change');
+  assert.ok(!aria('Select Test FM West from Updated'));
+  search.value = 'East';
+  search.dispatchEvent(new Event('input'));
+  const selected = aria('Select Test FM East HD from Updated');
+  const use = aria('Use URL for Test FM East HD from Updated');
+  assert.ok(selected.checked);
+  editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
+  assert.ok(selected.disabled && use.disabled && button('Clear').disabled && button('Add selected (1)').disabled);
+  selected.checked = false;
+  selected.dispatchEvent(new Event('change'));
+  click(button('Clear'));
+  click(button('Add selected (1)'));
+  click(use);
+  assert.ok(selected.checked);
+  assert.ok(!aria('Backup address 2'));
+  rejectSave(new Error('Try again'));
+  await new Promise(resolve => setImmediate(resolve));
+  const refreshed = aria('Select Test FM East HD from Updated');
+  assert.ok(refreshed.checked && !refreshed.disabled && !aria('Use URL for Test FM East HD from Updated').disabled);
+  click(button('Add selected (1)'));
+  assert.equal(aria('Backup address 2').value, backup2);
+  assert.equal(aria('Backup addresses').children[1].children[3].textContent, 'Updated');
+});
+
 test('placeholder matcher uses the original title, renders literal names and saves a selected URL', async t => {
   const title = '<img src=x onerror=bad()> Test FM';
   const source = '<script>bad()</script>';
@@ -725,6 +848,7 @@ test('placeholder matcher uses the original title, renders literal names and sav
   assert.ok(nodes.some(node => node.tagName === 'STRONG' && node.textContent === title));
   assert.ok(nodes.some(node => node.tagName === 'SPAN' && node.textContent === source));
   assert.ok(!nodes.some(node => ['IMG', 'SCRIPT'].includes(node.tagName)));
+  assert.ok(!nodes.some(node => node.getAttribute('type') === 'checkbox'));
   click(nodes.find(node => node.textContent === 'Use URL'));
   assert.equal(saved.stream_url, backup2);
   assert.equal(saved.needsUrl, false);

@@ -292,8 +292,8 @@ test('detail panel: a picture still on its way, or replaced by remote artwork, i
   try {
     applyStationImageList({ images: [picture('dkfm', '1')] });
     openDetail({ id: 'fav:dkfm', title: 'DKFM', type: 'radio', source: '', thumbnail: RELAY });
-    const panel = ui.detailPanel;
-    const thumbOf = () => panel.children.find((node) => node.className === 'detail-thumb');
+    const header = ui.detailEqHeader;
+    const thumbOf = () => header.children.find((node) => node.className === 'detail-thumb');
     const custom = thumbOf();
     // Its request never answers: nothing on screen yet, so not marked.
     assert.equal(custom.classList.contains(STATION_IMAGE_CLASS), false);

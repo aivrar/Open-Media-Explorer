@@ -6,8 +6,10 @@ import {
 } from './eq-store.js';
 import { BUILT_IN_EQ_PRESETS, customEqPresetId } from './eq-presets.js';
 import {
-  assignComputerPins, currentComputerPin, effectiveItemEq, resolveTargetPin, sectionTarget,
+  currentComputerPin, effectiveItemEq, sectionTarget,
 } from './eq-computer-pins.js';
+import { assignEqPin, hasStationEqPin, resolveEqPin } from './eq-station-pins.js';
+import { carriesFiles } from './playlist-drop.js';
 import { applyCurrentEq } from './player.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { emit, getState, isFavorite, subscribe } from './state.js';
@@ -107,7 +109,12 @@ export function closeEqQuickMenu({ restoreFocus = false } = {}) {
   if (restoreFocus) trigger?.focus?.();
 }
 
-export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurrentEq, target = null } = {}) {
+export function releaseEqControl(node) {
+  if (hovered === node) highlight(null);
+  if (nodeInside(node, activeMenu?.trigger)) closeEqQuickMenu();
+}
+
+export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurrentEq, target = null, resolveTarget = () => target } = {}) {
   if (!trigger || trigger.disabled || draggedPreset) return null;
   closeEqQuickMenu({ restoreFocus: false });
 
@@ -148,10 +155,17 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   }
 
   function pinPreset(destination, presetId) {
+    const currentTarget = destination === target ? resolveTarget() : destination;
+    if (!currentTarget) {
+      closeEqQuickMenu({ restoreFocus: true });
+      return;
+    }
     suppressingRefresh = true;
     try {
-      if (assignComputerPins([destination.id], presetId)) closeEqQuickMenu({ restoreFocus: true });
-      else showPinStatus('EQ pin could not be saved.');
+      if (assignEqPin(currentTarget, presetId)) {
+        closeEqQuickMenu({ restoreFocus: true });
+        if (trigger.hidden) trigger.parentElement?.querySelector('.card-open')?.focus();
+      } else showPinStatus('EQ pin could not be saved.');
     } finally {
       suppressingRefresh = false;
     }
@@ -225,7 +239,9 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     clearChildren(menu);
     state.items = [];
     const eq = loadEqState();
-    const pin = target && resolveTargetPin(target, loadComputerEqPins(), eq);
+    const pins = target && loadComputerEqPins();
+    const currentTarget = target && resolveTarget();
+    const pin = currentTarget && resolveEqPin(currentTarget, pins, eq);
     const ctx = target ? {
       scopeLabel: target.name, activePresetId: pin?.preset.id,
     } : currentContext(eq);
@@ -265,7 +281,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
       flatBtn.setAttribute('aria-current', 'true');
     }
     if (target) {
-      if (pin?.direct) {
+      if (pin?.direct || (currentTarget && hasStationEqPin(currentTarget, pins, eq))) {
         const clear = makeEl('button', ['eq-quick-flat'], { type: 'button', role: 'menuitem', tabindex: '-1' });
         clear.textContent = 'Clear EQ pin';
         clear.addEventListener('click', () => pinPreset(target, ''));
@@ -418,6 +434,11 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   const onStateRefresh = () => {
     if (draggedPreset || suppressingRefresh || activeMenu !== state) return;
     const hadFocus = nodeInside(menu, document.activeElement);
+    if (trigger.hidden || (target && trigger.isConnected === false)) {
+      closeEqQuickMenu();
+      if (hadFocus && trigger.hidden) trigger.parentElement?.querySelector('.card-open')?.focus();
+      return;
+    }
     render();
     if (hadFocus) focusItem('active');
   };
@@ -538,12 +559,13 @@ function finishPresetDrag(menu) {
   highlight(null);
   document.documentElement.classList.remove('is-eq-preset-dragging');
   menu.classList.remove('is-dragging-preset');
+  emit('eq-drag-end');
   closeEqQuickMenu();
 }
 
 function enablePresetDrag(button, id, menu) {
   button.setAttribute('draggable', 'true');
-  button.title = 'Drag to a Computer author, artist, genre, book, album, video, file or folder';
+  button.title = 'Drag to an IPTV or radio station, category or type chip, or a Computer author, artist, genre, book, album, video, file or folder';
   button.addEventListener('dragstart', event => {
     if (activeMenu?.element !== menu || event.defaultPrevented) return;
     draggedPreset = id;
@@ -554,21 +576,28 @@ function enablePresetDrag(button, id, menu) {
     // Keep the source mounted through dragend, but uncover cards beneath it.
     menu.classList.add('is-dragging-preset');
     document.documentElement.classList.add('is-eq-preset-dragging');
+    emit('eq-drag-start');
   });
   button.addEventListener('dragend', () => finishPresetDrag(menu));
 }
 
-export function bindEqDrop(node, getTarget) {
+export function isEqPresetDrag() {
+  return Boolean(draggedPreset);
+}
+
+export function bindEqDrop(node, getTarget, { assign = assignEqPin } = {}) {
   function syncTarget() {
     if (getTarget()) node.dataset.eqDropZone = 'true';
-    else delete node.dataset.eqDropZone;
-    if (hovered === node) highlight(null);
+    else {
+      delete node.dataset.eqDropZone;
+      if (hovered === node) highlight(null);
+    }
   }
   syncTarget();
   function acceptDrag(event) {
     // Chromium can deliver another drag event after Escape or dragend.
     // Only the active player menu can authorize an EQ drop.
-    if (!draggedPreset || !getTarget()) return;
+    if (!draggedPreset || carriesFiles(event.dataTransfer) || !getTarget()) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
@@ -580,8 +609,9 @@ export function bindEqDrop(node, getTarget) {
     if (hovered === node && !nodeInside(node, event.relatedTarget)) highlight(null);
   });
   node.addEventListener('drop', event => {
-    const target = getTarget();
-    if (!draggedPreset || !target) return;
+    if (!draggedPreset || carriesFiles(event.dataTransfer)) return;
+    const target = getTarget({ commit: true });
+    if (!target) return;
     event.preventDefault();
     event.stopPropagation();
     highlight(null);
@@ -589,8 +619,9 @@ export function bindEqDrop(node, getTarget) {
     finishPresetDrag(activeMenu?.element);
     const preset = id && getEqPreset(loadEqState(), id);
     if (!preset) return;
-    const ok = assignComputerPins([target.id], id);
-    showPinStatus(ok ? 'Pinned "' + preset.name + '" to "' + target.name + '"' : 'EQ pin could not be saved.');
+    const ok = assign(target, id);
+    const destination = target.description || '"' + target.name + '"';
+    showPinStatus(ok ? 'Pinned "' + preset.name + '" to ' + destination : 'EQ pin could not be saved.');
   });
   return syncTarget;
 }

@@ -1,6 +1,6 @@
 import { isEqStation, loadEqState, saveEqState } from './eq-store.js';
 import { favoriteNamesSnapshot } from './favorite-names.js';
-import { getPlaylists, loadPlaylists, playlistsLoaded } from './playlists.js';
+import { getPlaylistItems, getPlaylists, loadPlaylists, playlistsLoaded } from './playlists.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { emit, favoritesLoaded, getState, subscribe } from './state.js';
 
@@ -30,20 +30,30 @@ export function savedEqStations() {
 
 export function trackEqStations() {
   let active = true;
+  // A Browse pin need never have been in a saved list. Only remove IDs
+  // observed leaving their last collection, including audio and video.
+  function savedIds() {
+    const ids = new Set(getState().favorites.map(item => item.id));
+    for (const item of getPlaylistItems()) ids.add(item.id);
+    return ids;
+  }
+  let previous = savedIds();
   function prune() {
     if (!active || !favoritesLoaded() || !playlistsLoaded()) return;
     const eq = loadEqState();
-    const ids = Object.keys(eq.assignments);
-    if (!ids.length) return;
-    const stations = savedEqStations();
-    const removed = ids.filter((id) => !stations.has(id));
-    if (!removed.length) return;
+    const current = savedIds();
+    const removed = Object.keys(eq.assignments).filter(id => previous.has(id) && !current.has(id));
+    if (!removed.length) {
+      previous = current;
+      return;
+    }
     for (const id of removed) delete eq.assignments[id];
     let failed = false;
     saveEqState(eq, undefined, () => { failed = true; });
+    previous = failed ? new Set([...current, ...removed]) : current;
     if (failed) return;
     scheduleProfileHandoff();
-    emit('eq-change');
+    emit('eq-change', { immediate: removed.includes(getState().currentItem?.id) });
   }
   function reconcile() {
     if (playlistsLoaded()) prune();

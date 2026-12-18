@@ -25,14 +25,19 @@ export function loadComputerEqPins(storage) {
 
 export function saveComputerEqPins(ids, presetId, storage) {
   const target = resolveStorage(storage);
-  const pins = { ...loadComputerEqPins(target) };
+  const value = computerPinValue(loadComputerEqPins(target), ids, presetId);
+  if (value) target.setItem(COMPUTER_EQ_KEY, value);
+  else target.removeItem(COMPUTER_EQ_KEY);
+}
+
+function computerPinValue(previous, ids, presetId) {
+  const pins = { ...previous };
   for (const id of ids) {
     if (!isComputerFavoriteId(id)) continue;
     if (presetId) pins[id] = presetId;
     else delete pins[id];
   }
-  if (Object.keys(pins).length) target.setItem(COMPUTER_EQ_KEY, JSON.stringify(pins));
-  else target.removeItem(COMPUTER_EQ_KEY);
+  return Object.keys(pins).length ? JSON.stringify(pins) : null;
 }
 
 export const EQ_VERSION = 1;
@@ -341,7 +346,7 @@ function parseEqState(primaryRaw, extraRaw) {
       if (Array.isArray(q) && Object.hasOwn(state[scope], key)) state[scope][key].q = q;
     }
   }
-  return normalizeEqState({ ...state, assignments: extra.assignments });
+  return normalizeEqState({ ...state, assignments: extra.assignments ?? state.assignments });
 }
 
 export function loadEqState(storage) {
@@ -397,22 +402,23 @@ export function eqStorageEntries(eqState) {
   ];
 }
 
-export function saveEqState(eqState, storage, onError) {
+export function saveEqState(eqState, storage, onError, computerUpdate) {
   invalidateEqCache();
   const normalized = normalizeEqState(eqState);
   const written = [];
   let target;
   try {
     target = resolveStorage(storage);
-    if (!target) return normalized;
+    if (!target) throw new Error('Saved EQ storage is unavailable.');
     const writes = eqStorageEntries(normalized);
     checkProfileStorageBudget(target, writes);
     // Prune only when committing the updated preset library. Include the
     // device write in rollback, never in eqStorageEntries or profile size.
     const pins = loadComputerEqPins(target);
     const kept = Object.entries(pins).filter(([, id]) => getEqPreset(normalized, id));
-    if (kept.length !== Object.keys(pins).length) {
-      writes.push([COMPUTER_EQ_KEY, kept.length ? JSON.stringify(Object.fromEntries(kept)) : null]);
+    if (computerUpdate || kept.length !== Object.keys(pins).length) {
+      const { ids = [], presetId } = computerUpdate || {};
+      writes.push([COMPUTER_EQ_KEY, computerPinValue(Object.fromEntries(kept), ids, presetId)]);
     }
     for (const [key, value] of writes) {
       const previous = target.getItem(key);

@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.74 (2026-12-18)
+
+**Multi-Select Backup Stream URLs & Drag-and-Drop EQ Pins for IPTV Chips (Discussion #9):**
+Upgraded **Stream address... -> Find in playlists** to display up to 20 scrollable matches with checkboxes, cross-search and playlist-refresh selection persistence, live 5-slot cap and duplicate pruning, and one-click **`Add selected (N)`** to fill all 5 backup slots without diving back in. Also extended flicker-free EQ preset drag-and-drop from the player-bar **`EQ ^`** menu onto **IPTV / Radio station cards**, **Favorites category chips**, **personal & browse media-type chips**, and the **Library detail header** with live **`EQ`** badges, click and right-click/`Shift+F10` pin editing or clearing, atomic mixed online/local saves, and immediate playback EQ handoff.
+[Release notes](../RELEASE_NOTES_0.2.74.md)
+
 ## v0.2.73 (2026-12-18)
 
 **Browse-Grouping EQ Pinning (Authors, Artists & Genres) & Flicker-Free Drag-and-Drop (Issue #10):**

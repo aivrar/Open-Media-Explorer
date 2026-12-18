@@ -5,13 +5,15 @@ import { readFile } from 'node:fs/promises';
 import { getSourceLabel, loadAdapter } from '../src/lib/sources.js';
 import { validateItem } from '../src/lib/item-model.js';
 import { libraryExportSelection, syncFavoritesActions } from '../src/modes/library/personal-controls.js';
+import { closeEqQuickMenu, openEqQuickMenu } from '../src/lib/eq-quick-menu.js';
+import { loadComputerEqPins, loadEqState, removeCustomEqPreset, saveEqState, setCustomEqPreset } from '../src/lib/eq-store.js';
 import { FakeElement } from './helpers/fake-dom.js';
 import {
   assignFavoriteToGroup, createFavoriteGroup, deleteFavoriteGroup, FAVORITE_GROUPS_EVENT, favoriteGroupOf,
   getFavoriteGroups, UNCATEGORIZED,
 } from '../src/lib/favorite-groups.js';
 import {
-  addFavorite, getState, isFavorite, normalizeFavoriteItem, normalizeSettings, persistFavoriteMetadata,
+  addFavorite, emit, getState, isFavorite, normalizeFavoriteItem, normalizeSettings, persistFavoriteMetadata,
   removeFavorite, subscribe,
 } from '../src/lib/state.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
@@ -144,6 +146,7 @@ function withLibrary(favorites, fn, { stored, settings = {} } = {}) {
   const page = new EventTarget();
   globalThis.document = Object.assign(page, {
     body,
+    getElementById: id => all(body).find(node => node.id === id),
     activeElement: null,
     documentElement: new Node('', 'html'),
     createElement: (tag) => new Node('', tag),
@@ -1443,5 +1446,169 @@ test('Library card and detail stars add to and prune the same Removed history', 
     click(detailStar);
     assert.equal(ui.favoritesRemoved.textContent, 'Removed (1)');
     assert.equal(isFavorite(station.id), false);
+  });
+});
+
+const playable = (id, type = 'tv') => ({
+  id, type, title: id, source: type === 'tv' ? 'iptv-org' : 'radio-browser',
+  stream_url: 'https://example.test/' + id,
+});
+const dragEvent = (node, type, types = []) => {
+  const event = new Event(type, { cancelable: true });
+  event.dataTransfer = { types, setData() {} };
+  node.dispatchEvent(event);
+  return event;
+};
+const presetButton = (menu, id) => all(menu).find(node => node.dataset.eqQuickPreset === id);
+const eqMenu = () => document.body.children.find(node => node.dataset.eqQuickMenu);
+const typeChip = type => ui.personalType.children.find(button => button.getAttribute('data-type') === type);
+
+function dropEq(node, id, accepted = true) {
+  const menu = openEqQuickMenu(document.createElement('button'));
+  const preset = presetButton(menu, id);
+  dragEvent(preset, 'dragstart');
+  try {
+    for (const type of ['dragenter', 'dragover', 'dragover']) {
+      const event = dragEvent(node, type);
+      assert.equal(event.defaultPrevented, accepted);
+      if (accepted) assert.equal(event.dataTransfer.dropEffect, 'copy');
+      assert.equal(node.classList.contains('is-eq-drop-target'), accepted);
+    }
+    assert.equal(dragEvent(node, 'drop').defaultPrevented, accepted);
+  } finally {
+    dragEvent(preset, 'dragend');
+    closeEqQuickMenu();
+  }
+  assert.ok(!document.documentElement.classList.contains('is-eq-preset-dragging'));
+  assert.ok(!node.classList.contains('is-eq-drop-target'));
+  return document.getElementById('eq-pin-status')?.textContent;
+}
+
+test('Library station EQ drops, card menu and reused detail follow preset edits without playback', () => {
+  const tv = playable('News');
+  const radio = playable('FM', 'radio');
+  const web = { ...playable('Web'), source: 'browser', stream_kind: 'web' };
+  withLibrary([tv, radio, web], () => {
+    const tile = cardNode(tv.id);
+    const badge = tile.children.find(node => node.className === 'card-eq');
+    assert.ok(badge.hidden);
+    for (const types of [['Files'], ['text/plain'], ['application/x-worldmedia-eq-preset']]) {
+      for (const event of ['dragenter', 'dragover', 'drop']) assert.ok(!dragEvent(tile, event, types).defaultPrevented);
+    }
+    dropEq(cardNode(web.id), 'rock', false);
+    assert.equal(dropEq(tile, 'rock'), 'Pinned "Rock" to "News"');
+    assert.equal(badge.title, 'EQ: Rock');
+    assert.ok(!badge.hidden);
+    click(badge);
+    click(presetButton(eqMenu(), 'jazz'));
+    assert.equal(badge.title, 'EQ: Jazz');
+    assert.ok(!ui.detailPanel);
+    click(badge);
+    click(all(eqMenu()).find(node => node.textContent === 'Clear EQ pin'));
+    assert.ok(badge.hidden);
+    assert.deepEqual(loadEqState().assignments, {});
+    dropEq(cardNode(radio.id), 'rock');
+    openDetail(radio);
+    try {
+      const detail = () => all(ui.detailPanel).find(node => node.className === 'btn detail-eq');
+      assert.equal(detail().title, 'EQ: Rock');
+      openDetail(tv);
+      saveEqState(setCustomEqPreset(loadEqState(), 'one', 'First', { preamp: -3 }));
+      dropEq(ui.detailPanel, 'custom:one', false);
+      dropEq(ui.detailEqHeader, 'custom:one');
+      assert.equal(detail().title, 'EQ: First');
+      assert.equal(badge.title, 'EQ: First');
+      assert.equal(loadEqState().assignments.FM, 'rock');
+      saveEqState(setCustomEqPreset(loadEqState(), 'one', 'Second', { preamp: -3 }));
+      emit('eq-change');
+      assert.equal(badge.title, 'EQ: Second');
+      assert.equal(detail().title, badge.title);
+      saveEqState(removeCustomEqPreset(loadEqState(), 'one'));
+      emit('eq-change');
+      assert.ok(badge.hidden && !detail().hidden);
+      click(detail());
+      click(presetButton(eqMenu(), 'rock'));
+      assert.equal(badge.title, 'EQ: Rock');
+      click(detail());
+      click(all(eqMenu()).find(node => node.textContent === 'Clear EQ pin'));
+      assert.ok(badge.hidden);
+    } finally { closeDetail(); }
+  });
+});
+
+test('category and type EQ drops intersect Favorites filters and keep mixed pins local', () => {
+  const local = { ...playable('computer:track', 'audio'), source: 'computer' };
+  const web = { ...playable('Web'), source: 'browser', stream_kind: 'web' };
+  withLibrary([playable('TV'), playable('FM', 'radio'), playable('Other'), local, web], () => {
+    const news = createFavoriteGroup('News').group;
+    createFavoriteGroup('Empty');
+    for (const id of ['TV', 'FM', local.id, web.id]) assert.ok(assignFavoriteToGroup(id, news.id).ok);
+    dropEq(chipFor('Empty'), 'rock', false);
+    dropEq(typeChip('web'), 'rock', false);
+    assert.equal(dropEq(chipFor('News'), 'rock'), 'Pinned "Rock" to 3 stations in "News"');
+    assert.deepEqual(loadEqState().assignments, { TV: 'rock', FM: 'rock' });
+    assert.equal(loadComputerEqPins()[local.id], 'rock');
+    assert.ok(chipFor('News').classList.contains('is-eq-pinned'));
+    assert.match(chipFor('News').getAttribute('title'), /EQ: Rock/);
+    assert.equal(dropEq(chipFor('Uncategorized'), 'jazz'), 'Pinned "Jazz" to 1 station in "Uncategorized"');
+    click(chipFor('News'));
+    assert.equal(dropEq(typeChip('tv'), 'night'), 'Pinned "Night" to 1 TV channel in Favorites');
+    assert.ok(!chipFor('News').classList.contains('is-eq-pinned'));
+    dropEq(typeChip('radio'), 'jazz');
+    assert.deepEqual(loadEqState().assignments, { TV: 'night', FM: 'jazz', Other: 'jazz' });
+    dropEq(typeChip(''), 'night');
+    assert.equal(loadComputerEqPins()[local.id], 'night');
+    assert.equal(loadEqState().assignments.Other, 'jazz');
+    click(typeChip('radio'));
+    dropEq(chipFor('All categories'), 'rock');
+    assert.deepEqual(loadEqState().assignments, { TV: 'night', FM: 'rock', Other: 'jazz' });
+    assert.equal(loadComputerEqPins()[local.id], 'night');
+    openEqQuickMenu(typeChip(''), {
+      target: { kind: 'stations', name: 'News', ids: ['TV', 'FM', local.id] },
+    });
+    click(all(eqMenu()).find(node => node.textContent === 'Clear EQ pin'));
+    assert.deepEqual(loadEqState().assignments, { Other: 'jazz' });
+    assert.deepEqual(loadComputerEqPins(), {});
+  });
+});
+
+test('playlist EQ type drops use the selected playlist or all loaded playlists', async t => {
+  await resetPlaylistCacheForTests();
+  t.after(resetPlaylistCacheForTests);
+  await loadPlaylists(async () => ({ playlists: [
+    { id: 'a', name: 'City', items: [playable('TV'), playable('FM', 'radio')] },
+    { id: 'b', name: 'Regional', items: [playable('Other')] },
+  ] }));
+  withLibrary([], () => {
+    const previous = view.playlistId;
+    try {
+      selectSource('playlists');
+      view.playlistId = 'a';
+      assert.equal(dropEq(typeChip('tv'), 'rock'), 'Pinned "Rock" to 1 TV channel in "City"');
+      dropEq(typeChip('radio'), 'jazz');
+      assert.deepEqual(loadEqState().assignments, { TV: 'rock', FM: 'jazz' });
+      view.playlistId = '';
+      dropEq(typeChip(''), 'rock');
+      assert.deepEqual(loadEqState().assignments, { TV: 'rock', FM: 'rock', Other: 'rock' });
+    } finally { view.playlistId = previous; }
+  });
+});
+
+test('Browse type and iptv-org drops use loaded items, excluding bookmarks and hidden content', () => {
+  withLibrary([], () => {
+    view.items = [playable('TV'), playable('FM', 'radio'), playable('Clip', 'video'),
+      { ...playable('Hidden'), content_rating: 'explicit' }, { ...playable('Web'), stream_kind: 'web' }];
+    view.activeSource = 'all';
+    const rows = ['type:radio', 'iptv-org'].map(id => {
+      const row = document.createElement('li');
+      row.dataset.source = id;
+      row.querySelector = () => ({ textContent: id });
+      return row;
+    });
+    ui.sidebar.querySelectorAll = () => rows;
+    dropEq(rows[0], 'night');
+    dropEq(rows[1], 'rock');
+    dropEq(ui.browseType.children.find(button => button.getAttribute('data-type') === 'video'), 'jazz');
+    assert.deepEqual(loadEqState().assignments, { FM: 'night', TV: 'rock', Clip: 'jazz' });
   });
 });

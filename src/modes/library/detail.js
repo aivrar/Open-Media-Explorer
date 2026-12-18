@@ -5,6 +5,7 @@
  * when closed.
  */
 
+import { retireStationEq, stationEqControl } from './eq-pins.js';
 import { getState, isFavorite, isLocalFileFavorite, addFavorite, removeFavorite, subscribe } from '../../lib/state.js';
 import { playlistBadgeName } from '../../lib/playlists.js';
 import { getSourceLabel } from '../../lib/sources.js';
@@ -158,13 +159,13 @@ function detailArtwork(item) {
  *  Other streams) stays as it is. Returns true when the picture was swapped. */
 export function refreshDetailArtwork() {
   const shown = detailArtworkShown;
-  const panel = ui.detailPanel;
-  if (!panel || !shown || (stationImageSourceFor(shown.item) === shown.source
+  const header = ui.detailEqHeader;
+  if (!header || !shown || (stationImageSourceFor(shown.item) === shown.source
       && playlistCoverSourceFor(shown.item) === shown.cover)) return false;
-  const old = [...panel.children].find((node) => /(?:^|\s)(?:detail-picture-drop|detail-thumb)(?:\s|$)/.test(node.className));
+  const old = [...header.children].find((node) => /(?:^|\s)(?:detail-picture-drop|detail-thumb)(?:\s|$)/.test(node.className));
   if (!old) return false;
   const artwork = detailArtwork(shown.item);
-  panel.insertBefore(artwork.picture, old);
+  header.insertBefore(artwork.picture, old);
   old.remove();
   artwork.start();
   return true;
@@ -267,20 +268,23 @@ export function openDetail(item, options = {}) {
     detailReturnFocus = document.activeElement;
   }
   bindDetailKeys();
+  retireStationEq(ui.detailEqHeader);
   ui.detailPanel.innerHTML = '';
+  const header = ui.detailEqHeader = el('div', { className: 'detail-header' });
+  ui.detailPanel.appendChild(header);
   const closeBtn = el('button', {
     className: 'btn detail-close',
     attrs: { 'aria-label': 'Close media details' },
     on: { click: () => closeDetail() },
     text: 'Close',
   });
-  ui.detailPanel.appendChild(closeBtn);
+  header.appendChild(closeBtn);
 
   const artwork = detailArtwork(item);
-  ui.detailPanel.appendChild(artwork.picture);
+  header.appendChild(artwork.picture);
   artwork.start();
 
-  ui.detailPanel.appendChild(el('h2', {
+  header.appendChild(el('h2', {
     className: 'detail-title',
     text: item.title,
     attrs: { id: 'library-detail-title' },
@@ -304,7 +308,8 @@ export function openDetail(item, options = {}) {
     meta.appendChild(el('span', { className: 'content-rating-badge', text: ratingLabel }));
     shownMeta.push(ratingLabel);
   }
-  ui.detailPanel.appendChild(meta);
+  stationEqControl(header, meta, item, true);
+  header.appendChild(meta);
   // "Did not play last time" for the user's own stations (did-not-play.js).
   detailItem = item;
   detailTrouble = el('p', { className: 'detail-trouble', attrs: { role: 'note' } });
@@ -701,6 +706,8 @@ export function closeDetail({ preserveSelection = false } = {}) {
   detailPartsCleanup = null;
   detailListsCleanup?.();
   detailListsCleanup = null;
+  retireStationEq(ui.detailEqHeader);
+  ui.detailEqHeader = null;
   if (ui.detailPanel) {
     ui.detailPanel.remove();
     ui.detailPanel = null;

@@ -162,7 +162,7 @@ test('EQ drag keeps a row hit surface when its descendants ignore pointer events
   assert.match(row, /position:\s*absolute/);
   assert.match(row, /inset:\s*0/);
   assert.match(row, /pointer-events:\s*auto/);
-  assert.match(css, /\.is-eq-preset-dragging \[data-eq-drop-zone="true"\] :not\(\[data-eq-drop-zone="true"\]\)\s*\{\s*pointer-events:\s*none/);
+  assert.match(await read('src/styles/base.css'), /\.is-eq-preset-dragging \[data-eq-drop-zone="true"\] :not\(\[data-eq-drop-zone="true"\]\)\s*\{\s*pointer-events:\s*none/);
 });
 
 test('Computer is wired as a tab and removes its view when leaving', async (t) => {

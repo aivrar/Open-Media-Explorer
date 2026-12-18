@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.74 - 2026-12-18
+
+Favorites & Library ergonomics release adding multi-select backup stream picking (fill up to 5 backup slots in one pass across searches) inside **Stream address... -> Find in playlists**, and extending flicker-free EQ preset drag-and-drop and live **`EQ`** badges to IPTV / Radio station cards, Favorites category chips, media-type chips, and the Library detail panel (Discussion #9).
+
+### Multi-Select Backup URLs & Library / IPTV EQ Chip Pinning (Discussion #9)
+- **Multi-select backup stream matcher (`src/modes/library/stream-addresses.js`, `src/styles/library.css`):** Raised the backup matcher to 20 scrollable results with accessible checkboxes, cross-search and playlist-refresh selection persistence, live 5-slot cap & duplicate pruning, empty-slot-first insertion via **`Add selected (N)`** + **`Clear`**, and save-time locking while keeping **`Use URL`** and single-select placeholder URL prompts intact.
+- **Drag-and-drop EQ pins for IPTV chips & station cards (`src/lib/eq-station-pins.js`, `src/lib/eq-quick-menu.js`, `src/lib/eq-computer-pins.js`, `src/lib/eq-stations.js`, `src/lib/eq-store.js`, `src/modes/library/eq-pins.js`, `src/modes/library/render.js`, `src/modes/library/detail.js`, `src/modes/library/favorite-categories.js`, `src/styles/base.css`, `src/styles/library.css`, `src/styles/computer.css`):** Enabled zero-flicker EQ preset drops from the player-bar **`EQ ^`** menu onto IPTV/TV/Radio station cards, Favorites category chips, personal & browse media-type chips, IPTV-org, and the Library detail header with live **`EQ`** badges, click/context-menu pin editing & clearing, atomic mixed online/local save with rollback, immediate playback EQ / MPV-to-HTML5 handoff, non-interference with Favorites reorder and picture/playlist drops, portable profile round-tripping for online pins, and device-only isolation for Computer pins.
+
 ## 0.2.73 - 2026-12-18
 
 Computer EQ pinning follow-up release adding direct EQ preset pinning and drag-and-drop for **Audiobook Authors**, **Audiobook Genres**, **Music Artists**, and **Music Genres** groupings, and eliminating the flashing rejection cursor (circle with a slash) when dragging EQ presets across drop zones near buttons like `Back` (Issue #10).
