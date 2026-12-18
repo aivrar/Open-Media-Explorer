@@ -354,7 +354,7 @@ export function formatDetails(entry, { includeBitrate = true } = {}) {
     entry.sample_rate && `${khz(entry.sample_rate)} kHz`,
     entry.channels && (channels[entry.channels] || `${entry.channels} ch`),
     includeBitrate && bitrateText(entry),
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(' \u00b7 ');
 }
 
 export function durationText(seconds) {
@@ -405,7 +405,7 @@ export function videoTitle(entry, { titleSource = 'metadata' } = {}) {
   if (titleSource === 'filename') return videoFileNameTitle(entry) || entry.title || fileName(entry);
   if (!videoTitles.has(entry)) {
     const title = entry.title || fileName(entry);
-    videoTitles.set(entry, hasEpisode(entry) ? [showName(entry), episodeCode(entry)].join(' · ') : title);
+    videoTitles.set(entry, hasEpisode(entry) ? [showName(entry), episodeCode(entry)].join(' \u00b7 ') : title);
   }
   return videoTitles.get(entry);
 }
@@ -413,7 +413,7 @@ export function videoTitle(entry, { titleSource = 'metadata' } = {}) {
 export function videoQuality(entry, technical) {
   const height = entry.height;
   const quality = height >= 2160 ? '4K' : height >= 1080 ? '1080p' : height >= 720 ? '720p' : height > 0 ? 'SD' : '';
-  return [quality, technical && entry.vcodec?.toUpperCase()].filter(Boolean).join(' · ');
+  return [quality, technical && entry.vcodec?.toUpperCase()].filter(Boolean).join(' \u00b7 ');
 }
 
 export function sizeText(size) {
@@ -629,9 +629,12 @@ export function episodeCode(entry) {
   return `${entry.season == null ? '' : `S${pad(entry.season)}`}${entry.episode == null ? '' : `E${pad(entry.episode)}`}${last == null ? '' : `-E${pad(last)}`}`;
 }
 
+export function computerShowKey(entry, name = showName(entry)) {
+  return JSON.stringify([entry.folder, seriesDirectory(entry), normalize(name)]);
+}
+
 export function showsOf(videos) {
-  const shows = groupEntries(videos.filter(hasEpisode), (entry) => [showName(entry)],
-    (entry, name) => JSON.stringify([entry.folder, seriesDirectory(entry), normalize(name)]));
+  const shows = groupEntries(videos.filter(hasEpisode), (entry) => [showName(entry)], computerShowKey);
   for (const show of shows) {
     const entries = show.entries.sort((a, b) => (a.season ?? Infinity) - (b.season ?? Infinity)
       || (a.episode ?? Infinity) - (b.episode ?? Infinity) || collator.compare(a.rel, b.rel));
@@ -660,7 +663,7 @@ export function showsOf(videos) {
 const videoCodecNames = { h264: 'H.264', hevc: 'HEVC', eac3: 'E-AC-3', ac3: 'AC-3', truehd: 'TrueHD', dts: 'DTS' };
 export const movieCodec = (codec) => (Object.hasOwn(videoCodecNames, codec) && videoCodecNames[codec])
   || codec?.toUpperCase() || '';
-export const movieCodecs = (entry) => [movieCodec(entry.vcodec), movieCodec(entry.acodec)].filter(Boolean).join(' · ');
+export const movieCodecs = (entry) => [movieCodec(entry.vcodec), movieCodec(entry.acodec)].filter(Boolean).join(' \u00b7 ');
 export const audioLayout = (channels) => ({ 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' })[channels]
   || (channels > 0 ? `${channels} ch` : '');
 
@@ -722,6 +725,11 @@ function bookGroupInfo(entry) {
   return { title: album, key: JSON.stringify([albumKey, normalize(bookAuthor(entry))]) };
 }
 
+export function computerBookTitle(entry) {
+  return bookGroupInfo(entry)?.title || entry.title?.trim()
+    || (entry.ext?.toLowerCase() === 'm4b' && pathStem(entry.rel || '')) || fileName(entry) || 'Unknown book';
+}
+
 export function computerBookKey(entry) {
   return bookGroupInfo(entry)?.key || JSON.stringify([entry.id]);
 }
@@ -743,8 +751,7 @@ export function booksOf(entries) {
     const group = bookGroupInfo(entry);
     const key = group?.key || JSON.stringify([entry.id]);
     if (!books.has(key)) books.set(key, {
-      key, title: group?.title || entry.title?.trim()
-        || (entry.ext?.toLowerCase() === 'm4b' && pathStem(entry.rel || '')) || fileName(entry) || 'Unknown book',
+      key, title: group?.title || computerBookTitle(entry),
       author: bookAuthor(entry), entries: [], duration: 0, added: Number(entry.mtime) || 0,
     });
     const book = books.get(key);

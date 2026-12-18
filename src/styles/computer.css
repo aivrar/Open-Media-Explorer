@@ -1874,3 +1874,62 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 }
 
 .computer-playlist-header .btn { min-height: 34px; }
+
+/* Keep badge buttons beside the card button, outside the playback hit area. */
+.computer-rail-recent > li { position: relative; }
+.computer-album-actions:has(.computer-eq) { flex-wrap: wrap; }
+.btn.computer-eq {
+  flex: none;
+  font-weight: 700;
+  letter-spacing: .04em;
+  font-size: 12px;
+  padding-inline: 10px;
+}
+.btn.computer-eq-card, .btn.computer-eq-row {
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: 12px;
+  font-size: 11px;
+  background: var(--bg-elev-1);
+}
+.computer-eq-card {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: 6px;
+  box-shadow: 0 1px 5px #0007;
+}
+.computer-eq-row::before { content: 'EQ'; }
+.computer-table td:has(> .computer-eq-row) { position: relative; padding-inline-end: 46px; }
+.computer-table td > .computer-eq-row {
+  position: absolute;
+  inset-inline-end: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.computer-table td:has(> .computer-eq-row):has(> .computer-video-resume) { padding-inline-end: 185px; }
+.computer-table td:has(> .computer-video-resume) > .computer-eq-row { inset-inline-end: 145px; }
+@media (hover: hover) {
+  :is(.computer-file-card, .computer-rail-recent li, .computer-table tr):not(:hover):not(:focus-within)
+    :is(.computer-eq-row, .computer-eq-card):not(.is-pinned):not(.is-inherited) { opacity: 0; }
+}
+.btn.computer-eq.is-pinned {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.btn.computer-eq.is-inherited {
+  background: var(--bg-elev-1);
+  color: var(--accent-strong);
+  border: 1px dashed currentColor;
+}
+.computer-eq:focus-visible, .is-eq-drop-target {
+  outline: 3px solid var(--accent);
+  outline-offset: -2px;
+}
+.computer-eq:focus-visible { outline-color: var(--text); outline-offset: 1px; }
+@media (forced-colors: active) {
+  .btn.computer-eq.is-pinned, .btn.computer-eq.is-inherited { border-color: Highlight; }
+  .is-eq-drop-target, .computer-eq:focus-visible { outline-color: Highlight; }
+}

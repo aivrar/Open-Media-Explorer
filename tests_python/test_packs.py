@@ -17,8 +17,9 @@ import worldmedia_server as server
 from tests_python.test_artwork_icons import JPEG_1X1
 from tests_python.test_backup import BackupTestCase, favorite
 from tests_python.test_station_images import gif, png
+from worldmedia_backup import BackupError
 from worldmedia_playlists import PlaylistStore
-from worldmedia_runtime import save_profile_transfer
+from worldmedia_runtime import load_profile_transfer, save_profile_transfer
 from worldmedia_station_images import StationImages
 
 
@@ -57,6 +58,26 @@ class PackTests(BackupTestCase):
 
     def load(self, raw):
         return packs.import_pack(raw, self.store, self.images)
+
+    def test_device_eq_pins_are_rejected_by_profile_transfer_and_absent_from_media_packs(self):
+        key = 'worldmedia.eqcomputerpins.v1'
+        pins = json.dumps({'computer:folder:c:/private/blood meridian': 'spoken-word'})
+        with self.assertRaisesRegex(ValueError, 'unsupported key'):
+            save_profile_transfer({key: pins}, self.paths)
+        # A hand-edited handoff is filtered on restore and refused on export.
+        self.write_profile([self.row], **{key: pins})
+        self.assertNotIn(key, load_profile_transfer(self.paths))
+        for include_tokens in (False, True):
+            with self.assertRaisesRegex(BackupError, 'could not be read'):
+                self.export(include_tokens=include_tokens)
+        self.write_profile([self.row])
+        (self.state / key).write_text(pins, encoding='ascii')
+        for include_tokens in (False, True):
+            with zipfile.ZipFile(self.export(include_tokens=include_tokens)['path']) as out:
+                for member in out.namelist():
+                    raw = out.read(member)
+                    self.assertNotIn(key.encode(), raw)
+                    self.assertNotIn(b'c:/private/blood meridian', raw)
 
     def test_removed_favorites_and_their_addresses_never_enter_a_pack(self):
         private = 'https://history.example/live?token=removed-only-token'

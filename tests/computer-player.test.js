@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveObjectURL } from 'node:buffer';
 
+import { assignComputerPins, sectionTarget } from '../src/lib/eq-computer-pins.js';
 import { AudioEngine } from '../src/lib/audio-engine.js';
 import { addBookBookmark, listBookBookmarks, removeBookBookmark } from '../src/lib/book-bookmarks.js';
 import { booksOf } from '../src/lib/computer-catalog.js';
@@ -461,6 +462,29 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     assert.equal(source.textContent, 'Video');
     assert.equal(video.classList.contains('is-live-video'), false);
     assert.equal(broken.hidden, true);
+  });
+
+  await t.test('Computer EQ applies immediately to playing music, audiobook and video without editing Main EQ', async sub => {
+    const curves = sub.mock.method(AudioEngine.prototype, 'applyCurve');
+    const capture = initCaptureUi({
+      fetchImpl: (path, options) => path === '/api/v1/jobs' ? response({ jobs: [] }) : globals.fetch(path, options),
+    });
+    sub.after(() => capture.destroy());
+    for (const [section, fields] of [['music', {}], ['audiobooks', { ext: 'm4b' }], ['videos', { kind: 'video' }]]) {
+      const id = 'eq-' + section;
+      answers.set(id, () => response(media(id, fields.kind)));
+      await open(id, fields);
+      const before = curves.mock.calls.at(-1).arguments[0];
+      const key = sectionTarget(section).id;
+      for (const preset of ['rock', 'night', '']) {
+        assert.equal(assignComputerPins([key], preset), true);
+        const [applied, options] = curves.mock.calls.at(-1).arguments;
+        assert.equal(applied.presetId, preset || before.presetId);
+        assert.equal(options.immediate, true);
+        if (preset) assert.match(elements['player-eq'].title, /All (Music|Audiobooks|Videos)/);
+      }
+    }
+    player.stop();
   });
 
   await t.test('gapless playback reuses the album thumbnail and Media Session switches after decoding new art', async () => {

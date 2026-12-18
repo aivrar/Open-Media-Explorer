@@ -17,7 +17,8 @@ import {
 import { resolveMediaAction } from './media-capabilities.js';
 import { mountRecordingPopover } from './recording-popover.js';
 import { activeRecordings, captureJobMatches, deriveCaptureView, isEqCurveActive, RECORDING_LIMIT } from './capture-view.js';
-import { getEffectiveEq, isEqCurveBypassed, loadEqState } from './eq-store.js';
+import { currentComputerPin, effectiveItemEq } from './eq-computer-pins.js';
+import { isEqCurveBypassed, loadEqState } from './eq-store.js';
 import { emit, getState, isFavorite, subscribe } from './state.js';
 import { isContentAllowed } from './content-rating.js';
 
@@ -182,7 +183,7 @@ export function initCaptureUi({
     const item = currentItem();
     const key = item?.id || '';
     if (eqPreview?.itemId === key) return eqPreview.curve;
-    return getEffectiveEq(loadEqState(), key, item ? isFavorite(item.id) : false);
+    return effectiveItemEq(loadEqState(), item, item ? isFavorite(item.id) : false);
   }
 
   function clearEqSuspendedTimer() {
@@ -277,8 +278,10 @@ export function initCaptureUi({
           : browserDirect
             ? `Equalizer bypassed by site. ${directReason}`
             : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`;
-    setProp(elements.eq, 'title', title + ' (right-click to toggle on/off)');
-    setAttr(elements.eq, 'aria-label', title);
+    const pin = isComputerItem(item) && currentComputerPin(item, loadEqState());
+    const description = pin ? title + ' - ' + pin.preset.name + ' (' + pin.label + ')' : title;
+    setProp(elements.eq, 'title', description + ' (right-click to toggle on/off)');
+    setAttr(elements.eq, 'aria-label', description);
     if (eqQuick) {
       setProp(eqQuick, 'disabled', Boolean(elements.eq.disabled));
       eqQuick.classList.toggle('is-active', active);

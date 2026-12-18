@@ -1645,9 +1645,12 @@ test('Audiobooks search by title and author, show chapter and part lists, and hi
   searchFor(host, 'Search audiobooks', 'the author');
   assert.equal(cardsOf(host).length, 1);
   assert.ok(text(cardsOf(host)[0], '8 h 12 min'));
+  const badge = klass(cardsOf(host)[0].parentElement, 'computer-eq-card');
+  assert.equal(badge.title, 'Pin EQ to A Book');
   event(cardsOf(host)[0]);
   assert.equal(doc.activeElement.textContent, 'Back');
   assert.ok(text(host, 'Narrator The Narrator'));
+  assert.equal(klass(klass(host, 'computer-detail-header'), 'computer-eq').title, badge.title);
   assert.deepEqual(tableRows(host).map((row) => row.children.slice(0, 3).map((cell) => cell.textContent)), [
     ['1', 'First', '0:00'], ['2', 'Second', '3:00'],
   ]);

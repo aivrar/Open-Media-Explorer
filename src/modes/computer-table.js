@@ -1,3 +1,5 @@
+import { computerEqControl } from '../lib/eq-computer-controls.js';
+import { folderTarget, itemTarget } from '../lib/eq-computer-pins.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtworkTile } from '../lib/artwork.js';
 import {
@@ -364,6 +366,9 @@ export function mountComputerTable(host, {
       return { cell, label };
     });
 
+    const title = cells[columns.findIndex(column => column.name === 'Title')];
+    // Playlist editing reserves its row controls and drop zone for reordering.
+    const updateEq = title && !reorderDrop ? computerEqControl(node, title.cell, null, 'row') : null;
     let openOnClick;
     let lastClickAt = 0;
     let boundKey = null;
@@ -496,7 +501,7 @@ export function mountComputerTable(host, {
             cell.replaceChildren(title);
           } else if (label.parentElement !== cell) cell.replaceChildren(label);
         });
-        const title = cells[columns.findIndex(column => column.name === 'Title')];
+        updateEq?.(entry.id && ['audio', 'video'].includes(entry.kind) ? itemTarget(entry) : null);
         this.dispose = !error ? bindVideoResume(title?.cell, entry, play, { row: node }) : undefined;
         applyTreeDepth(node, item.depth || 0);
       },
@@ -547,6 +552,7 @@ export function mountComputerTable(host, {
     let action;
     let onToggle;
     let disconnected;
+    const updateEq = computerEqControl(node, name, null, 'row');
     let folderRef = null;
     attachCollectionDrag(node, () => folderRef);
     const drill = () => action?.();
@@ -585,6 +591,7 @@ export function mountComputerTable(host, {
         action = item.action;
         onToggle = item.onToggle;
         folderRef = item.folder || null;
+        updateEq(folderTarget(folder));
         this.key = item.key;
         const expanded = item.expanded === true;
         const classes = ['computer-directory-row'];

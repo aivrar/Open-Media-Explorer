@@ -1,3 +1,5 @@
+import { computerEqControl } from '../lib/eq-computer-controls.js';
+import { folderTarget } from '../lib/eq-computer-pins.js';
 import {
   addComputerFolder, listComputerFolders, pickComputerFolder, relocateComputerFolder, removeComputerFolder,
 } from '../lib/computer-client.js';
@@ -210,6 +212,7 @@ export function mountComputerFolders(host, {
         (error) => showError(error, 'The folder could not be removed.', remove),
       ));
       row.append(info, status);
+      computerEqControl(row, row, folderTarget({ path, title: custom || defaultTitle }));
       if (rescan) row.append(rescan);
       row.append(rename);
       let locate;

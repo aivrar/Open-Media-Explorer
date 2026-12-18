@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { assignComputerPins } from '../src/lib/eq-computer-pins.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
@@ -6,6 +7,7 @@ import { readFileSync } from 'node:fs';
 
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { clearComputerQueue, makeComputerItem } from '../src/lib/computer-play.js';
+import { loadEqState, saveEqState, setEqBypassed } from '../src/lib/eq-store.js';
 import {
   canUseEmbeddedMpv,
   getCachedMpvStatus,
@@ -535,6 +537,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   state.favorites = [];
   const calls = [];
   let dblclickSeq = 1;
+  let stopGate;
   let playerState = {
     playing: true, paused: false, buffering: false, eof: false, position: 12, duration: 1200,
     chapters: [{ start: 0, title: 'Embedded title' }, { start: 160, title: 'Embedded boundary' }],
@@ -579,7 +582,10 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
           dblclick_seq: dblclickSeq, click_seq: 0,
         });
       }
-      if (path === '/api/v1/mpv/player/control') return envelope(200, { active: true, visible: body.visible === true });
+      if (path === '/api/v1/mpv/player/control') {
+        if (body.action === 'stop') await stopGate;
+        return envelope(200, { active: true, visible: body.visible === true });
+      }
       if (path === '/api/v1/computer/play') {
         const kind = body.id === 'song' ? 'audio' : 'video';
         return envelope(200, { url: '/api/v1/computer/media/' + body.id, kind, duration: kind === 'audio' ? 180 : 1200 });
@@ -948,6 +954,44 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   Object.assign(playerState, { active: true, error: null, paused: false, playing: true });
   await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
   assert.equal(isMpvPlaybackActive(), true);
+  const id = 'computer:' + ID_A;
+  assert.ok(assignComputerPins([id], 'flat'));
+  assert.equal(isMpvPlaybackActive(), true, 'Flat pins leave native playback alone');
+  await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
+  assert.equal(isMpvPlaybackActive(), true, 'a Flat pin starts in MPV');
+  saveEqState(setEqBypassed(loadEqState(), id, false, true));
+  assert.ok(assignComputerPins([id], 'night'));
+  assert.equal(isMpvPlaybackActive(), true, 'bypassed pins leave native playback alone');
+  await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
+  assert.equal(isMpvPlaybackActive(), true, 'a bypassed pin starts in MPV');
+  playerState.position = 123.5;
+  t.mock.timers.tick(250);
+  await settle();
+  const beforePin = loads().length;
+  const htmlOpens = () => calls.filter(call => call.path === '/api/v1/computer/play').length;
+  const beforeHandoff = htmlOpens();
+  let finishStop;
+  stopGate = new Promise(resolve => { finishStop = resolve; });
+  saveEqState(setEqBypassed(loadEqState(), id, false, false));
+  emit('eq-change');
+  await settle();
+  assert.equal(controls().at(-1).body.action, 'stop');
+  assert.equal(htmlOpens(), beforeHandoff, 'HTML5 waits for the native stop');
+  finishStop();
+  await settle(40);
+  assert.equal(isMpvPlaybackActive(), false, 'pinning during MPV playback switches to Web Audio');
+  assert.equal(htmlOpens(), beforeHandoff + 1);
+  assert.equal(player.getCurrentItem()?.id, id);
+  assert.match(elements['video-el'].src, new RegExp(ID_A));
+  elements['video-el'].duration = 1200;
+  elements['video-el'].emit('loadedmetadata');
+  assert.equal(elements['video-el'].currentTime, 123.5);
+  await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
+  assert.equal(loads().length, beforePin, 'a pinned video starts directly in the EQ-capable player');
+  assert.ok(assignComputerPins([id], ''));
+  assert.equal(isMpvPlaybackActive(), false, 'clearing the active pin keeps HTML5 playing');
+  await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
+  assert.equal(isMpvPlaybackActive(), true, 'clearing the pin restores the MPV preference on next play');
   saveSettings({ useMpvForLocalVideo: false });
   await settle();
   assert.equal(isMpvPlaybackActive(), false);

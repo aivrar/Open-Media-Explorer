@@ -2,7 +2,7 @@
 
 import {
   canSaveFavoriteEq, cloneEqCurve, eqCurveHasGain, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
-  EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq, isEqCurveBypassed, isEqCurveFlat,
+  EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, loadComputerEqPins, getEqPreset, hasFavoriteEq, isEqCurveBypassed, isEqCurveFlat,
   loadEqState, normalizeEqCurve, removeCustomEqPreset, saveEqState, setCustomEqPreset,
   MAX_EQ_PRESET_NAME, roundEqDb, setEqBypassed, setHideBuiltInPresets, setScopedEq,
   setFavoriteEqScope, setStationEqPreset, uniqueEqPresetName,
@@ -12,6 +12,11 @@ import {
   BUILT_IN_EQ_PRESETS, createCustomEqPresetKey, customEqPresetId,
   customEqPresetKey, getBuiltInEqPreset, isBuiltInEqPreset,
 } from './eq-presets.js';
+import { getComputerLibrary, subscribeComputerLibrary } from './computer-library.js';
+import { onComputerFolderNamesChange } from './computer-folder-names.js';
+import {
+  assignComputerPins, computerEqIndex, currentComputerPin, effectiveItemEq, libraryFilters,
+} from './eq-computer-pins.js';
 import { savedEqStations, trackEqStations } from './eq-stations.js';
 import { getPlaylists, loadPlaylists, playlistsLoaded } from './playlists.js';
 import { getAudioFrequencyResponse, getAudioSampleRate, getDeEsserReductionDb, previewEqCurve } from './player.js';
@@ -304,6 +309,10 @@ function buildOverlay() {
       </div>
       <div class="eq-content">
       <p class="eq-station-message" data-eq-save-message role="status" hidden></p>
+      <div class="eq-assigned" data-eq-assigned hidden>
+        <span data-eq-assigned-name></span>
+        <button class="btn" type="button" data-eq-act="stop-preset">Stop using for this station</button>
+      </div>
       <div class="eq-deck">
       <div class="eq-toolbar">
         <div class="eq-scope-wrap">
@@ -344,20 +353,20 @@ function buildOverlay() {
         </label>
       </div>
       </div>
-      <div class="eq-assigned" data-eq-assigned hidden>
-        <span data-eq-assigned-name></span>
-        <button class="btn" type="button" data-eq-act="stop-preset">Stop using for this station</button>
-      </div>
       <details class="eq-stations" data-eq-stations>
-        <summary>Stations...</summary>
-        <div class="eq-station-filters" role="group" aria-label="Station filters">
-          ${['All', 'Favorites', 'TV', 'Radio'].map((label) => `<button type="button" class="btn"
+        <summary>Stations &amp; Library...</summary>
+        <div class="eq-station-filters">
+          <div class="eq-station-filter-pills" role="group" aria-label="Station and library filters">
+            ${['All', 'Favorites', 'TV', 'Radio', ...libraryFilters].map((label) => `<button type="button" class="btn"
             data-filter="${label}" aria-pressed="${label === 'All'}">${label}</button>`).join('')}
-          <label for="eq-playlist-filter">Playlist</label>
-          <select id="eq-playlist-filter"></select>
+          </div>
+          <div class="eq-station-playlist-filter">
+            <label for="eq-playlist-filter">Playlist</label>
+            <select id="eq-playlist-filter"></select>
+          </div>
         </div>
         <div class="eq-station-controls">
-          <label for="eq-station-filter">Filter stations</label>
+          <label for="eq-station-filter">Filter stations and library</label>
           <input id="eq-station-filter" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
           <label for="eq-station-preset">Use preset</label>
           <select id="eq-station-preset"></select>
@@ -366,7 +375,8 @@ function buildOverlay() {
         </div>
         <p class="eq-station-message" data-eq-station-message role="status" hidden></p>
         <button type="button" class="btn" data-eq-act="clear-filters" hidden>Reset filters</button>
-        <ul class="eq-station-list" aria-label="Saved stations"></ul>
+        <ul class="eq-station-list" aria-label="Stations and library"></ul>
+        <button type="button" class="btn" data-eq-act="more-targets" hidden>Show more</button>
       </details>
       <div class="eq-response" role="group" aria-label="Equalizer frequency response" data-eq-response-wrap>
         <svg viewBox="0 0 640 116" preserveAspectRatio="none" aria-hidden="true">
@@ -510,6 +520,10 @@ function buildOverlay() {
   let favoritesOnly = false;
   let mediaType = '';
   let matchCount = 0;
+  const pageSize = 100;
+  let limit = pageSize;
+  let lastQuery = '';
+  const moreTargets = action('more-targets');
   const stationPreset = root.querySelector('#eq-station-preset');
   const stationList = root.querySelector('.eq-station-list');
   const stationCount = root.querySelector('[data-eq-station-count]');
@@ -520,7 +534,9 @@ function buildOverlay() {
 
   function announce(message) { announcement.textContent = message; }
 
-  function assignedPreset(eq) { return getEqPreset(eq, eq.assignments[item()?.id]); }
+  function assignedPreset(eq) {
+    return currentComputerPin(item(), eq)?.preset || getEqPreset(eq, eq.assignments[item()?.id]);
+  }
 
   function save(eq) {
     let message = '';
@@ -741,7 +757,10 @@ function buildOverlay() {
     nameInput.value = custom?.name || '';
     syncPresetNameButtons(eq);
     assignedRow.hidden = !assigned;
-    assignedName.textContent = assigned ? `Using preset ${assigned.name} for this station` : '';
+    const pin = currentComputerPin(item(), eq);
+    action('stop-preset').textContent = pin ? 'Clear EQ pin' : 'Stop using for this station';
+    assignedName.textContent = pin ? 'Using preset "' + pin.preset.name + '" for ' + pin.label
+      : assigned ? `Using preset ${assigned.name} for this station` : '';
   }
 
   const meter = root.querySelector('[data-eq-gr]');
@@ -862,9 +881,19 @@ function buildOverlay() {
 
   function renderStations(eq = loadEqState()) {
     if (!stations.open) return;
-    const saved = savedEqStations();
+    const libraryOnly = libraryFilters.includes(mediaType);
+    const saved = libraryOnly ? new Map() : savedEqStations();
+    const filter = stationFilter.value.trim().toLocaleLowerCase();
+    const catalog = getComputerLibrary();
+    const includeLibrary = libraryOnly || (!mediaType && !favoritesOnly && !playlistFilter.value
+      && (catalog.items.length || catalog.folders.length));
+    const library = includeLibrary ? computerEqIndex(catalog) : null;
+    const pins = library && loadComputerEqPins();
+    const query = JSON.stringify([mediaType, filter, favoritesOnly, playlistFilter.value]);
+    if (query !== lastQuery) limit = pageSize;
+    lastQuery = query;
     for (const id of checked) {
-      if (!saved.has(id)) checked.delete(id);
+      if (id.startsWith('computer:') ? library && !library.has(id) : !libraryOnly && !saved.has(id)) checked.delete(id);
     }
     const selectedPreset = stationPreset.value;
     stationPreset.replaceChildren(...presetGroups(eq, true));
@@ -881,19 +910,14 @@ function buildOverlay() {
       return option;
     }));
     playlistFilter.value = playlistId;
-    playlistFilter.disabled = !lists.length;
+    playlistFilter.disabled = libraryOnly || !lists.length;
     for (const button of filterButtons) {
       const label = button.dataset.filter;
       button.setAttribute('aria-pressed', String(label === 'All' ? !favoritesOnly && !mediaType
         : label === 'Favorites' ? favoritesOnly : mediaType === label));
     }
-    const filter = stationFilter.value.trim().toLocaleLowerCase();
     const fragment = document.createDocumentFragment();
-    for (const station of saved.values()) {
-      if ((favoritesOnly && !station.favorite) || (mediaType && station.type !== mediaType)
-          || (playlistId && !station.playlistIds.has(playlistId))) continue;
-      const lists = [...station.lists].join(', ');
-      if (filter && !`${station.name} ${station.original} ${station.type} ${lists}`.toLocaleLowerCase().includes(filter)) continue;
+    function appendRow(station, description, presetName) {
       const row = document.createElement('li');
       const label = document.createElement('label');
       const checkbox = document.createElement('input');
@@ -902,19 +926,37 @@ function buildOverlay() {
       checkbox.checked = checked.has(station.id);
       if (station.id === focusedId) replacementFocus = checkbox;
       const name = document.createElement('span');
-      name.textContent = `${station.name} (${station.type}, ${lists})`;
+      name.textContent = description;
       const assignment = document.createElement('span');
-      assignment.textContent = getEqPreset(eq, eq.assignments[station.id])?.name
-        || (hasFavoriteEq(eq, station.id, station.favorite) ? 'Saved station curve' : 'No preset');
+      assignment.textContent = presetName || 'No preset';
       assignment.className = 'eq-station-assignment';
       label.append(checkbox, name, assignment);
       row.appendChild(label);
       fragment.appendChild(row);
     }
+    for (const station of saved.values()) {
+      if ((favoritesOnly && !station.favorite) || (mediaType && station.type !== mediaType)
+          || (playlistId && !station.playlistIds.has(playlistId))) continue;
+      const lists = [...station.lists].join(', ');
+      if (filter && !`${station.name} ${station.original} ${station.type} ${lists}`.toLocaleLowerCase().includes(filter)) continue;
+      appendRow(station, `${station.name} (${station.type}, ${lists})`, getEqPreset(eq, eq.assignments[station.id])?.name
+        || (hasFavoriteEq(eq, station.id, station.favorite) ? 'Saved station curve' : ''));
+    }
     matchCount = fragment.childNodes.length;
+    let matches = 0;
+    if (library) for (const target of library.values()) {
+      if ((mediaType && target.type !== mediaType) || (filter && !target.search.includes(filter))) continue;
+      if (++matches > limit) continue;
+      const detail = [target.type, target.detail].filter(Boolean).join(', ');
+      appendRow(target, target.name + ' (' + detail + ')', getEqPreset(eq, pins[target.id])?.name);
+    }
+    moreTargets.hidden = matches <= limit;
+    matchCount += matches;
     clearFilters.hidden = matchCount > 0 || !(filter || mediaType || favoritesOnly || playlistId);
-    stationMessage.textContent = stationLoadFailed ? 'My Playlists could not be loaded.'
-      : (!playlistsLoaded() ? 'Loading My Playlists...' : (!matchCount ? 'No stations match these filters.' : ''));
+    const noMatches = library ? 'No stations or library items match these filters.' : 'No stations match these filters.';
+    stationMessage.textContent = libraryOnly ? (matches ? '' : 'No library items match these filters.')
+      : stationLoadFailed ? 'My Playlists could not be loaded.'
+      : (!playlistsLoaded() ? 'Loading My Playlists...' : (!matchCount ? noMatches : ''));
     stationMessage.hidden = !stationMessage.textContent;
     stationList.replaceChildren(fragment);
     if (focusedId) (replacementFocus || stationFilter).focus();
@@ -922,7 +964,7 @@ function buildOverlay() {
   }
 
   function savedCurve(eq, current = item()) {
-    return getEffectiveEq(eq, current?.id, isFavorite(current?.id));
+    return effectiveItemEq(eq, current, isFavorite(current?.id));
   }
 
   function applyPreview(value, eq) {
@@ -1305,7 +1347,7 @@ function buildOverlay() {
     persistNow();
     editKey = editKey ? '' : customEqPresetKey(curve.presetId);
     refreshFromStorage();
-    announce(editKey ? 'Changes update this preset for every station using it.' : 'Finished editing preset.');
+    announce(editKey ? 'Changes update this preset for every station and Computer pin using it.' : 'Finished editing preset.');
   });
 
   action('new-preset').addEventListener('click', () => {
@@ -1375,10 +1417,14 @@ function buildOverlay() {
 
   action('stop-preset').addEventListener('click', () => {
     persistNow();
-    if (!save(setStationEqPreset(loadEqState(), [item()?.id]))) return;
+    const eq = loadEqState();
+    const pin = currentComputerPin(item(), eq);
+    if (pin) {
+      if (!assignComputerPins([pin.source.id], '')) return announce('EQ pin could not be cleared.');
+    } else if (!save(setStationEqPreset(eq, [item()?.id]))) return;
     editKey = '';
     refreshFromStorage();
-    select.focus();
+    (select.disabled && !assignedRow.hidden ? action('stop-preset') : select).focus();
     announce('Preset assignment cleared.');
   });
 
@@ -1405,14 +1451,34 @@ function buildOverlay() {
   for (const button of filterButtons) button.addEventListener('click', () => {
     const label = button.dataset.filter;
     if (label === 'All') { favoritesOnly = false; mediaType = ''; }
-    else if (label === 'Favorites') favoritesOnly = !favoritesOnly;
-    else mediaType = mediaType === label ? '' : label;
+    else if (label === 'Favorites') {
+      if (libraryFilters.includes(mediaType)) mediaType = '';
+      favoritesOnly = !favoritesOnly;
+    } else {
+      if (libraryFilters.includes(label)) {
+        favoritesOnly = false;
+        playlistFilter.value = '';
+      }
+      mediaType = mediaType === label ? '' : label;
+    }
     renderStations();
   });
   clearFilters.addEventListener('click', () => { resetFilters(); stationFilter.focus(); });
   playlistFilter.addEventListener('change', () => renderStations());
   stationFilter.addEventListener('input', () => renderStations());
   stationPreset.addEventListener('change', updateSelection);
+  moreTargets.addEventListener('click', () => {
+    const next = stationList.children.length;
+    limit += pageSize;
+    renderStations();
+    stationList.children[next]?.querySelector('input')?.focus();
+  });
+  stationList.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target.type === 'checkbox') {
+      event.preventDefault();
+      event.target.click();
+    }
+  });
   stationList.addEventListener('change', (event) => {
     const checkbox = event.target;
     if (checkbox.checked) checked.add(checkbox.value);
@@ -1422,15 +1488,23 @@ function buildOverlay() {
   applyStations.addEventListener('click', () => {
     persistNow();
     const saved = savedEqStations();
-    const ids = [...checked].filter((id) => saved.has(id));
-    const preset = stationPreset.value;
-    if (!ids.length || !preset || !save(setStationEqPreset(loadEqState(), ids, preset === 'none' ? '' : preset))) return;
-    if (ids.includes(item()?.id)) editKey = '';
+    const local = [...checked].filter(id => id.startsWith('computer:') && computerEqIndex().has(id));
+    const ids = [...checked].filter(id => !id.startsWith('computer:') && saved.has(id));
+    const count = ids.length + local.length;
+    if (!count || !stationPreset.value) return;
+    const preset = stationPreset.value === 'none' ? '' : stationPreset.value;
+    if (ids.length && !save(setStationEqPreset(loadEqState(), ids, preset))) return;
+    if (local.length && !assignComputerPins(local, preset)) {
+      for (const id of ids) checked.delete(id);
+      renderStations();
+      return announce('Computer pins could not be saved.');
+    }
+    if (local.length || ids.includes(item()?.id)) editKey = '';
     stationPreset.value = '';
     checked.clear();
     refreshFromStorage();
     stationFilter.focus();
-    announce(`Updated ${ids.length} ${ids.length === 1 ? 'station' : 'stations'}.`);
+    announce(`Updated ${count} ${count === 1 ? 'assignment' : 'assignments'}.`);
   });
 
   const onKeyDown = (event) => {
@@ -1500,9 +1574,19 @@ function buildOverlay() {
     if (!assignedRow.hidden && !assignedPreset(eq)) loadCurrent();
     else renderStations(eq);
   }));
+  let { items: catalogItems, folders: catalogFolders } = getComputerLibrary();
+  unsubscribers.push(subscribeComputerLibrary(({ items, folders }) => {
+    if (items === catalogItems && folders === catalogFolders) return;
+    catalogItems = items;
+    catalogFolders = folders;
+    if (item()?.id?.startsWith('computer:')) refreshFromStorage();
+    else renderStations();
+  }));
+  unsubscribers.push(onComputerFolderNamesChange(() => renderStations()));
   unsubscribers.push(subscribe('eq-scope-change', loadCurrent));
   unsubscribers.push(subscribe('eq-change', (change) => {
-    if (change?.source === 'eq-bypass') {
+    if (change?.source === 'eq-bypass' || change?.source === 'computer-pins') {
+      if (change.source === 'computer-pins') persistNow();
       refreshFromStorage();
       return;
     }
@@ -1549,7 +1633,7 @@ function toggleEqBypass(event) {
   const itemId = item?.id || '';
   const favorite = isFavorite(itemId);
   const eq = loadEqState();
-  const curve = getEffectiveEq(eq, itemId, favorite);
+  const curve = effectiveItemEq(eq, item, favorite);
   if (!eqCurveHasGain(curve)) return;
   const next = setEqBypassed(eq, itemId, favorite, !curve.bypassed);
   let failed = false;

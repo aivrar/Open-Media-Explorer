@@ -56,7 +56,8 @@ import {
 import { FAVORITE_GROUPS_EVENT } from './favorite-groups.js';
 import { toggleCategoryMenu } from '../modes/library/card-category.js';
 import { bindVolumeStepper, clampVolume, elementVolumeChange } from './volume-stepper.js';
-import { getEffectiveEq, loadEqState } from './eq-store.js';
+import { currentComputerPin, effectiveItemEq } from './eq-computer-pins.js';
+import { getEffectiveEq, isEqCurveActive, loadEqState } from './eq-store.js';
 import { createDashPlayback } from './dash-player.js';
 import {
   createHlsVideoQuality, createVideoQuality, observePictureSize, videoQualityLevel,
@@ -258,7 +259,7 @@ export function getAudioSignal() { return audioSignal; }
 
 function effectiveEqCurve(item = currentItem) {
   if (!item?.id) return getEffectiveEq(loadEqState(), '', false);
-  return getEffectiveEq(loadEqState(), item.id, isFavorite(item.id));
+  return effectiveItemEq(loadEqState(), item, isFavorite(item.id));
 }
 
 // Survives a page reload so the next page can release a leftover registration.
@@ -2956,14 +2957,20 @@ function silenceHtmlForMpv() {
   computerTracks?.reset();
 }
 
+function needsPinnedVideoEq(item, eq = loadEqState()) {
+  const pin = currentComputerPin(item, eq);
+  return Boolean(pin && isEqCurveActive(effectiveItemEq(eq, item, false, pin)));
+}
+
 function mpvWouldHandle(item) {
   if (!isComputerItem(item) || item?.type !== 'video' || !computerMpvId(item)) return false;
-  return embeddedMpvDecision(getState().settings) !== 'no';
+  return embeddedMpvDecision(getState().settings) !== 'no' && !needsPinnedVideoEq(item);
 }
 
 async function routeComputerVideoToMpv(item, options, selection) {
   const ready = await decideEmbeddedMpv(getState().settings);
   if (selection !== selectionSequence) return 'handled';
+  if (needsPinnedVideoEq(item)) return 'skip';
   const itemId = ready && getState().settings.useMpvForLocalVideo !== false ? computerMpvId(item) : '';
   if (!itemId || !elements) {
     releaseMpvPlayback();
@@ -2995,6 +3002,9 @@ async function routeComputerVideoToMpv(item, options, selection) {
     still: () => playToken === myToken && selection === selectionSequence,
     adopt: (snapshot) => adoptMpvItem(item, options, start, snapshot),
   });
+  if (result === 'started' && selection === selectionSequence && !getMpvSnapshot()?.paused && needsPinnedVideoEq(item)) {
+    await switchToPinnedVideo();
+  }
   return result === 'fallback' ? 'fallback' : 'handled';
 }
 
@@ -3021,9 +3031,10 @@ export async function playItem(item, options = {}) {
       && item._extra?.computer?.cueStart == null && !options.computerRowError) {
     const mpvRoute = await routeComputerVideoToMpv(item, options, selection);
     if (mpvRoute === 'handled' || selection !== selectionSequence) return;
-  } else if (mpvLoadIsLive()) {
-    releaseMpvPlayback();
   }
+  const stoppingMpv = releaseMpvPlayback();
+  if (stoppingMpv) await stoppingMpv;
+  if (selection !== selectionSequence) return;
   claimAudioFocusForNative();
   playbackActions++;
   if (isComputerItem(item) && item.type === 'video' && !options.automatic && options.startAt == null
@@ -3547,6 +3558,10 @@ async function playActive() {
  *  so a broken, reconnecting or given-up stream is rebuilt the same way. */
 async function playFromUser() {
   if (isMpvPlaybackActive()) {
+    if (needsPinnedVideoEq(currentItem)) {
+      await switchToPinnedVideo();
+      return true;
+    }
     playSession.sleepExpired = false;
     claimAudioFocusForNative();
     playbackActions++;
@@ -3937,11 +3952,21 @@ export function getAudioSampleRate() {
 export function getAudioFrequencyResponse(frequencies) {
   return audioEngine.getFrequencyResponse(frequencies);
 }
+function switchToPinnedVideo() {
+  return playItem(currentItem, {
+    computerQueue: computerQueueState(), startAt: getMpvSnapshot()?.position, skipMpv: true,
+  });
+}
+
 export function applyCurrentEq({ immediate = false } = {}) {
-  const mainCurve = getEffectiveEq(loadEqState(), '', false);
+  const eq = loadEqState();
+  if (isMpvPlaybackActive() && !getMpvSnapshot()?.paused && needsPinnedVideoEq(currentItem, eq)) {
+    void switchToPinnedVideo().catch(() => {});
+  }
+  const mainCurve = getEffectiveEq(eq, '', false);
   syncBrowserEq(mainCurve);
   if (!currentItem) return audioEngine.getStatus();
-  const curve = effectiveEqCurve(currentItem);
+  const curve = effectiveItemEq(eq, currentItem, isFavorite(currentItem.id));
   return audioEngine.applyCurve(curve, { immediate });
 }
 export function previewEqCurve(curve, { immediate = false, mainEq = false } = {}) {

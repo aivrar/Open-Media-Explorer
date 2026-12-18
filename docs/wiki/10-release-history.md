@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.72 (2026-12-18)
+
+**Pin EQ Presets to Audiobooks, Albums, Videos & Folders + Visual EQ Badges & Drag-and-Drop (Discussion #9):**
+Added local-device Computer EQ preset pinning with deterministic `Item -> Container -> Deepest folder -> Ancestor folders -> Section -> Main EQ` precedence (strictly excluded from portable transfers and Media Packs, seamlessly handing pinned MPV videos to the EQ-capable player at the current playhead). Added inline **`EQ`** header buttons and visual cue badges on Audiobook, Album, Video, and Folder cards/rows with quick-pick popovers, drag-and-drop pinning straight from the player-bar **`EQ ^`** menu onto books/albums/videos/folders, and searchable **Audiobooks / Videos / Music / Folders** filters inside Equalizer's **`Stations & Library...`** picker.
+[Release notes](../RELEASE_NOTES_0.2.72.md)
+
 ## v0.2.71 (2026-12-17)
 
 **Floating Video Dock Uniform Sizing & Backdrop Fix (Issue #10) + Persistent Removed Favorites Log (Discussion #9):**

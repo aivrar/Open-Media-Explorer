@@ -1,3 +1,5 @@
+import { computerEqControl } from '../lib/eq-computer-controls.js';
+import { containerTarget } from '../lib/eq-computer-pins.js';
 import {
   computerArtSource, computerArtToken, computerArtworkTile, loadArtworkImage, peekComputerArtUrl,
 } from '../lib/artwork.js';
@@ -128,7 +130,7 @@ function sameAlbum(a, b) {
 
 export function mountAlbumGrid(host, options) {
   return mountComputerCards(host, {
-    ...options, label: 'Albums', sameItem: options.sameItem || sameAlbum,
+    ...options, label: 'Albums', eqTarget: album => containerTarget('music', album), sameItem: options.sameItem || sameAlbum,
     describe(album) {
       const facts = [album.year, songCount(album.tracks.length), totalLengthText(album)].filter(Boolean);
       return {
@@ -143,7 +145,7 @@ export function mountAlbumGrid(host, options) {
 }
 
 export function mountComputerCards(host, {
-  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, cardAction, offline, coverSource,
+  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, eqTarget, cardAction, offline, coverSource,
   poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded, sameItem,
 }) {
   const doc = host.ownerDocument;
@@ -255,6 +257,7 @@ export function mountComputerCards(host, {
           else onPlay(at.item);
         });
       }
+      let updateEq;
       const reindex = function (next) {
         at.index = next;
         at.item = this.item = items[next];
@@ -262,12 +265,14 @@ export function mountComputerCards(host, {
         this.artToken = computerCoverToken(nextPicture, { coverSource });
         cover.update(nextPicture);
         mark(card, at.item);
+        updateEq?.(eqTarget(at.item));
       };
       const entry = fileEntry?.(item);
       if (entry) {
         const wrapper = element(doc, 'div', 'computer-file-card');
         const star = computerFileStar(card, entry, item.title);
         wrapper.append(card, star.button);
+        if (eqTarget) updateEq = computerEqControl(wrapper, wrapper, eqTarget(item), 'card');
         const release = !disconnected && onPlay
           ? bindVideoResume(wrapper, entry, options => onPlay(at.item, options), { focus: card }) : null;
         return {
@@ -277,9 +282,11 @@ export function mountComputerCards(host, {
         };
       }
       const action = cardAction?.(at, doc);
-      if (!action) return { node: card, key: item.key, item, artToken, takeCover, dispose, reindex };
-      const wrapper = element(doc, 'div', 'computer-file-card computer-folder-card');
-      wrapper.append(card, action);
+      if (!action && !eqTarget) return { node: card, key: item.key, item, artToken, takeCover, dispose, reindex };
+      const wrapper = element(doc, 'div', 'computer-file-card' + (action ? ' computer-folder-card' : ''));
+      wrapper.append(card);
+      if (action) wrapper.append(action);
+      if (eqTarget) updateEq = computerEqControl(wrapper, wrapper, eqTarget(item), 'card');
       return { node: wrapper, focusNode: card, key: item.key, item, artToken, takeCover, dispose, reindex };
     },
   });
@@ -364,6 +371,7 @@ export function mountAlbumPage(host, album, {
   syncShuffle();
   const star = computerGroupStar(doc, album.tracks, 'album');
   actions.append(play, shuffle, star.button);
+  computerEqControl(hero, actions, containerTarget('music', album));
   const albumTitle = element(doc, 'h2', 'computer-detail-title', album.title);
   albumTitle.title = album.title;
   if (album.error) hero.title = album.error;

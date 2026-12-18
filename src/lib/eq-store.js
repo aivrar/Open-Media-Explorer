@@ -4,6 +4,37 @@ import { checkProfileStorageBudget, EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY, isComp
 
 export * from './eq-curve.js';
 
+// Device-only. These IDs may contain disk paths and book titles. Keep them
+// outside both the EQ profile and the profile transfer allowlist.
+export const COMPUTER_EQ_KEY = 'worldmedia.eqcomputerpins.v1';
+let pinCache;
+export function loadComputerEqPins(storage) {
+  try {
+    const raw = resolveStorage(storage)?.getItem(COMPUTER_EQ_KEY);
+    if (pinCache && raw === pinCache.raw) return pinCache.pins;
+    const data = JSON.parse(raw || '{}');
+    const entries = data && typeof data === 'object' && !Array.isArray(data) ? Object.entries(data) : [];
+    const pins = Object.freeze(Object.fromEntries(entries.filter(([id, value]) =>
+      isComputerFavoriteId(id) && typeof value === 'string' && value)));
+    pinCache = { raw, pins };
+    return pins;
+  } catch {
+    return {};
+  }
+}
+
+export function saveComputerEqPins(ids, presetId, storage) {
+  const target = resolveStorage(storage);
+  const pins = { ...loadComputerEqPins(target) };
+  for (const id of ids) {
+    if (!isComputerFavoriteId(id)) continue;
+    if (presetId) pins[id] = presetId;
+    else delete pins[id];
+  }
+  if (Object.keys(pins).length) target.setItem(COMPUTER_EQ_KEY, JSON.stringify(pins));
+  else target.removeItem(COMPUTER_EQ_KEY);
+}
+
 export const EQ_VERSION = 1;
 export const MAX_EQ_PRESET_NAME = 80;
 export { EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY } from './profile-storage.js';
@@ -376,6 +407,13 @@ export function saveEqState(eqState, storage, onError) {
     if (!target) return normalized;
     const writes = eqStorageEntries(normalized);
     checkProfileStorageBudget(target, writes);
+    // Prune only when committing the updated preset library. Include the
+    // device write in rollback, never in eqStorageEntries or profile size.
+    const pins = loadComputerEqPins(target);
+    const kept = Object.entries(pins).filter(([, id]) => getEqPreset(normalized, id));
+    if (kept.length !== Object.keys(pins).length) {
+      writes.push([COMPUTER_EQ_KEY, kept.length ? JSON.stringify(Object.fromEntries(kept)) : null]);
+    }
     for (const [key, value] of writes) {
       const previous = target.getItem(key);
       if (previous === value) continue;
@@ -405,7 +443,7 @@ export function deleteFavoriteEq(itemId, storage) {
 
 export function clearEqState(storage) {
   invalidateEqCache();
-  for (const key of [EQ_STORAGE_KEY, EQ_EXTRA_STORAGE_KEY]) {
+  for (const key of [EQ_STORAGE_KEY, EQ_EXTRA_STORAGE_KEY, COMPUTER_EQ_KEY]) {
     try { resolveStorage(storage)?.removeItem(key); } catch (_) {}
   }
 }

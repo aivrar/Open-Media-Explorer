@@ -267,6 +267,10 @@ function computerVideoFormat(entry) {
   return [resolution, video, audioFormat].filter(Boolean).join(' \u00b7 ');
 }
 
+// Keep catalog metadata available for playback without serializing it into favorites.
+const playbackEntries = new WeakMap();
+export const computerPlaybackEntry = item => playbackEntries.get(item?._extra?.computer);
+
 export function makeComputerItem(entry, { videoTitleSource } = {}) {
   const type = entry.kind === 'video' ? 'video' : 'audio';
   const titleSource = type === 'video'
@@ -275,7 +279,7 @@ export function makeComputerItem(entry, { videoTitleSource } = {}) {
   const chapters = normalizeChapters(entry.chapters);
   const kind = computerFileKind(entry);
   const format = (type === 'video' && computerVideoFormat(entry)) || computerFileFormat(entry);
-  return makeItem({
+  const item = makeItem({
     id: computerItemId(entry), source: 'computer', type, stream_kind: type,
     delivery: 'on-demand', title: type === 'video' ? videoTitle(entry, { titleSource }) : entry.title || fileName(entry), year: entry.year,
     description: type === 'video' ? '' : [artist, album].filter(Boolean).join(' \u00B7 '),
@@ -307,6 +311,8 @@ export function makeComputerItem(entry, { videoTitleSource } = {}) {
       ...(cueTimingFields(entry) || {}),
     } },
   });
+  playbackEntries.set(item._extra.computer, entry);
+  return item;
 }
 
 export function computerSubtitle(item) {

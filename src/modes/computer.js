@@ -1275,8 +1275,8 @@ export function renderComputer(host, {
   function onDocPointerDown(event) {
     const target = event.target;
     if (!foldersFloating() || folders.contains(target) || folderButton.contains(target)) return;
-    // Dialogs and pickers opened from the panel are not outside clicks.
-    if (overlayOpen(target)) return;
+    // The player EQ menu supplies presets to this panel's drop targets.
+    if (overlayOpen(target) || target?.closest?.('.eq-quick-menu, #player-eq-quick')) return;
     closeFolders(false);
   }
   function onWinMouseUp(event) {

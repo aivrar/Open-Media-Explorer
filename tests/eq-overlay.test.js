@@ -6,6 +6,9 @@ import {
   curveAfterEqInput, cutoffHzFromRatio, cutoffRatioFromHz, eqKnobAngle, eqKnobValue,
   flushEqPersistence, formatCutoffHz, initEqOverlay, openEqOverlay, stepCutoffHz,
 } from '../src/lib/eq-overlay.js';
+import { computerLibrary } from '../src/lib/computer-library.js';
+import { makeComputerItem } from '../src/lib/computer-play.js';
+import { loadComputerEqPins, saveComputerEqPins } from '../src/lib/eq-store.js';
 import { closeEqQuickMenu, initEqQuickMenu } from '../src/lib/eq-quick-menu.js';
 import { initCaptureUi } from '../src/lib/capture-ui.js';
 import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
@@ -109,9 +112,9 @@ test('a Q edit changes only one width and Reset can restore the preset defaults'
 
 test('station and Q controls use labelled inputs and default to closed', () => {
   const overlay = readFileSync(new URL('../src/lib/eq-overlay.js', import.meta.url), 'utf8');
-  assert.match(overlay, /<details class="eq-stations" data-eq-stations>\s*<summary>Stations\.\.\.<\/summary>/);
+  assert.match(overlay, /<details class="eq-stations" data-eq-stations>\s*<summary>Stations &amp; Library\.\.\.<\/summary>/);
   assert.match(overlay, /<details class="eq-advanced">\s*<summary>Advanced<\/summary>/);
-  assert.match(overlay, /<label for="eq-station-filter">Filter stations<\/label>/);
+  assert.match(overlay, /<label for="eq-station-filter">Filter stations and library<\/label>/);
   assert.match(overlay, /<label for="eq-station-preset">Use preset<\/label>/);
   assert.match(overlay, /Stop using for this station/);
 });
@@ -181,7 +184,7 @@ function withOverlay(run) {
   op('band-label').querySelector = (selector) => selector === 'input[data-kind]' ? slider : op('band-value');
   const root = new Element();
   root.querySelector = op;
-  const pills = ['All', 'Favorites', 'TV', 'Radio'].map((label) => {
+  const pills = ['All', 'Favorites', 'TV', 'Radio', 'Audiobooks', 'Videos', 'Music', 'Folders'].map((label) => {
     const pill = op(label);
     pill.dataset.filter = label;
     return pill;
@@ -1267,7 +1270,8 @@ test('Quick EQ preset menu portals streamlined popover with header Flat reset, r
     assert.ok(flatPill, 'header has Flat reset button');
     assert.equal(flatPill.textContent, 'Flat');
     assert.equal(flatPill.getAttribute('role'), 'menuitem');
-    assert.equal(flatPill.disabled, true);
+    assert.equal(flatPill.getAttribute('aria-disabled'), 'true');
+    assert.equal(flatPill.getAttribute('draggable'), 'true');
     assert.equal(flatPill.getAttribute('aria-current'), 'true');
     assert.equal(flatPill.classList.contains('is-flat'), true);
 
@@ -1748,5 +1752,71 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
     assert.equal(frames.size, 1);
     overlay.destroy();
     assert.equal(frames.size, 0);
+  });
+});
+
+test('Stations & Library finds Blood Meridian in All, bulk pins a section and book, then clears the override', t => {
+  const book = { id: 'chapter', title: 'Chapter 2', kind: 'audio', album: 'Blood Meridian', ext: 'm4b', rel: 'Books/2.m4b' };
+  const items = [book, ...Array.from({ length: 500 }, (_, i) => ({
+    kind: 'video', title: 'Movie ' + i, rel: 'Movies/' + i + '.mp4', id: String(i),
+  }))];
+  const library = computerLibrary.getComputerLibrary();
+  const previous = { ...library };
+  Object.assign(library, { items, folders: [] });
+  t.after(() => Object.assign(library, previous));
+  withOverlay(({ action, op }) => {
+    setCurrentItem(makeComputerItem(book));
+    openEqOverlay();
+    op('[data-eq-stations]').open = true;
+    const list = op('.eq-station-list');
+    const search = op('#eq-station-filter');
+    const select = op('#eq-station-preset');
+    const click = node => node.dispatchEvent(new Event('click'));
+    click(op('All'));
+    assert.match(list.children[0].children[0].children[1].textContent, /All Audiobooks/);
+    search.value = 'blood meridian';
+    search.dispatchEvent(new Event('input'));
+    assert.equal(list.children.length, 1);
+    assert.match(list.children[0].children[0].children[1].textContent, /Blood Meridian/);
+    search.value = '';
+    click(op('Videos'));
+    assert.equal(list.children.length, 100);
+    click(op('Audiobooks'));
+    assert.equal(list.children.length, 2);
+    for (const row of list.children) {
+      const check = row.children[0].children[0];
+      check.checked = true;
+      const event = new Event('change');
+      Object.defineProperty(event, 'target', { value: check });
+      list.dispatchEvent(event);
+    }
+    select.value = 'spoken-word';
+    click(action('apply-stations'));
+    assert.equal(Object.keys(loadComputerEqPins()).length, 2);
+    assert.deepEqual(loadEqState().assignments, {});
+    assert.match(op('[data-eq-assigned-name]').textContent, /Spoken Word.*Blood Meridian/);
+    click(action('stop-preset'));
+    assert.match(op('[data-eq-assigned-name]').textContent, /All Audiobooks/);
+    click(action('stop-preset'));
+    assert.deepEqual(loadComputerEqPins(), {});
+  });
+});
+
+test('renaming and deleting the active Computer preset refreshes the open Equalizer', () => {
+  const book = { id: 'book-file', title: 'Blood Meridian', kind: 'audio', ext: 'm4b', rel: 'Blood Meridian.m4b' };
+  withOverlay(({ action, op }) => {
+    saveEqState(setCustomEqPreset(loadEqState(), 'book', 'Book curve', { preamp: -5 }));
+    saveComputerEqPins(['computer:book-file'], 'custom:book');
+    setCurrentItem(makeComputerItem(book));
+    openEqOverlay();
+    const banner = op('[data-eq-assigned-name]');
+    assert.match(banner.textContent, /Book curve.*Blood Meridian/);
+    op('[data-eq-preset-name]').value = 'Renamed book curve';
+    action('rename-preset').dispatchEvent(new Event('click'));
+    assert.match(banner.textContent, /Renamed book curve/);
+    assert.equal(loadComputerEqPins()['computer:book-file'], 'custom:book');
+    action('delete-preset').dispatchEvent(new Event('click'));
+    assert.equal(banner.textContent, '');
+    assert.deepEqual(loadComputerEqPins(), {});
   });
 });

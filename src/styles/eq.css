@@ -750,12 +750,31 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  column-gap: 12px;
+  row-gap: 6px;
   margin-block: 8px;
 }
+.eq-station-filter-pills {
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+}
+.eq-station-filter-pills .btn { flex: none; white-space: nowrap; }
+.eq-station-playlist-filter { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .eq-station-filters .btn { padding: 3px 10px; border-radius: 999px; }
-.eq-station-filters [aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
-.eq-station-filters select { max-width: min(18rem, 100%); }
+.eq-station-filters [aria-pressed="true"] { color: var(--accent-strong); border-color: currentColor; }
+.eq-station-filters select { min-width: 0; max-width: 18rem; }
+@container (max-width: 560px) {
+  .eq-station-filter-pills {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(max-content, 1fr));
+    width: 100%;
+  }
+  .eq-station-filters .btn { padding-inline: 4px; }
+}
+@container (max-width: 300px) {
+  .eq-station-filter-pills { grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
+}
 .is-centered .eq-knob-rotor line { stroke: var(--accent); }
 
 /* ---- Bottom-bar Quick EQ preset button and portaled popover menu ---- */
@@ -977,3 +996,19 @@
   color: var(--text-mute);
   font-style: italic;
 }
+
+.eq-quick-menu [draggable="true"]:enabled { cursor: grab; }
+.eq-quick-menu.is-dragging-preset { pointer-events: none; opacity: .16; }
+.eq-quick-menu[data-pin] .eq-quick-scope { color: var(--text); font-size: 13px; }
+.eq-quick-menu[data-pin] { max-height: min(440px, calc(100dvh - 16px)); }
+.eq-quick-menu[data-pin] .eq-quick-header { overflow: hidden; }
+.eq-pin-source {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eq-pin-status { pointer-events: none; overflow-wrap: anywhere; }
+.eq-station-list label:focus-within { background: var(--accent-soft); }
+.eq-station-list input:focus-visible { outline: 2px solid var(--accent); }

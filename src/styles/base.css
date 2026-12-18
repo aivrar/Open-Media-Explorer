@@ -2611,6 +2611,7 @@ button.duration-toggle:focus-visible {
   gap: 8px;
 }
 .eq-assigned {
+  overflow-wrap: anywhere;
   padding: 8px 18px;
   border-bottom: 1px solid var(--border);
 }
@@ -2698,7 +2699,7 @@ button.duration-toggle:focus-visible {
 }
 .eq-station-list label {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(7rem, 30%);
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 30%);
   align-items: center;
   gap: 8px;
   padding: 5px 3px;

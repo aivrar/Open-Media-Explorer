@@ -179,6 +179,7 @@ export function createComputerLibrary({
     }
   }
 
+  let entriesById = new Map();
   function publish(update, moves = []) {
     const prevItems = state.items;
     const prevArtGen = state.artGeneration;
@@ -201,6 +202,7 @@ export function createComputerLibrary({
     if (state.items !== prevItems && hasBookBookmarks()) reconcileBookBookmarks(booksOf(audiobooksOf(state.items)));
     if (state.items !== prevItems || state.artGeneration !== prevArtGen) {
       byId ||= new Map(state.items.map((entry) => [entry.id, entry]));
+      entriesById = byId;
       syncComputerPlaybackLibrary(byId, state.artGeneration);
     }
     for (const listener of listeners) {
@@ -478,6 +480,7 @@ export function createComputerLibrary({
 
   return {
     getComputerLibrary: () => state,
+    entryById: id => entriesById.get(id),
     ensureComputerLibrary() {
       if (state.loaded && !staleOnClose) return;
       if (session) return fetchLibrary(session);

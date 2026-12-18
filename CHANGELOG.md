@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.72 - 2026-12-18
+
+Major Equalizer + Computer library upgrade allowing EQ presets to be pinned to **Audiobooks**, **Music Albums**, **Videos / Series**, **Folders**, individual files, or entire Computer sections - with inline **`EQ`** cue buttons and card badges, drag-and-drop from the player-bar EQ quick-pick menu, and searchable Computer filters inside Equalizer's **Stations & Library...** picker (Discussion #9).
+
+### Computer EQ Preset Pinning, Inline Badges & Drag-and-Drop (Discussion #9)
+- **Local-device Computer EQ pin engine & playback handoff (`src/lib/eq-computer-pins.js`, `src/lib/eq-store.js`, `src/lib/player.js`, `src/lib/mpv-playback.js`, `src/lib/capture-ui.js`, `src/lib/computer-catalog.js`, `src/lib/computer-library.js`, `src/lib/computer-play.js`):** Added deterministic `Item -> Container -> Deepest folder -> Ancestor folders -> Section -> Main EQ` EQ preset resolution stored locally in `worldmedia.eqcomputerpins.v1` (strictly excluded from portable profiles and Media Packs), hardened Windows/UNC/sibling path matching, propagated custom preset renames/deletes live, and cleanly handed pinned MPV videos over to the EQ-capable player at the current playhead.
+- **Inline `EQ` controls, visual cue badges, drag-and-drop & `Stations & Library...` (`src/lib/eq-computer-controls.js`, `src/lib/eq-quick-menu.js`, `src/lib/eq-overlay.js`, `src/modes/computer*.js`, `src/styles/base.css`, `src/styles/computer.css`, `src/styles/eq.css`):** Added header **`EQ`** pin buttons and card/row visual cue badges (showing direct and inherited pins with quick-pick popovers), enabled dragging presets directly from the player-bar **`EQ ^`** menu onto Audiobooks, Albums, Videos, and Folders with drop highlights and confirmation, and expanded the Equalizer's picker to **`Stations & Library...`** with `Audiobooks`, `Videos`, `Music`, and `Folders` filters (31 ms warm search across 25,000+ local tracks).
+
 ## 0.2.71 - 2026-12-17
 
 Floating video dock polish and Favorites recovery release keeping all 3 floating dock positions uniform in size without resizing the sidebar or showing a dark backdrop (Issue #10), and adding a persistent, searchable **Removed Favorites** log with custom artwork thumbnails, original category pills, and one-click restore (Discussion #9).

@@ -24,6 +24,7 @@ let nativeSnapshot = null;
 let observedPosition = null;
 let resume = null;
 let pollTimer = 0;
+let pendingStop;
 let pendingSeek = null;
 let scrub = null;
 let eofSeen = false;
@@ -411,7 +412,7 @@ export async function beginMpvPlayback(spec) {
 }
 
 export function releaseMpvPlayback() {
-  if (!live && !sessionActive) return;
+  if (!live && !sessionActive) return pendingStop;
   flushMpvResume();
   generation += 1;
   lastBounds = null;
@@ -429,7 +430,12 @@ export function releaseMpvPlayback() {
   bridge?.hideStage?.();
   bridge?.clearTracks?.();
   notify();
-  void stopMpv().catch(() => {});
+  // HTML playback waits here, even if a second selection arrives while MPV stops.
+  const stopping = stopMpv().catch(() => {}).finally(() => {
+    if (pendingStop === stopping) pendingStop = null;
+  });
+  pendingStop = stopping;
+  return stopping;
 }
 
 export function resetMpvPlaybackForTests() {
@@ -444,6 +450,7 @@ export function resetMpvPlaybackForTests() {
   nativeSnapshot = null;
   observedPosition = null;
   resume = null;
+  pendingStop = null;
   pendingSeek = null;
   scrub = null;
   eofSeen = false;

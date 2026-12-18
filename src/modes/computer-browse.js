@@ -1,3 +1,5 @@
+import { computerEqControl } from '../lib/eq-computer-controls.js';
+import { containerTarget, folderTarget, itemTarget } from '../lib/eq-computer-pins.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtSource } from '../lib/artwork.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
@@ -235,6 +237,8 @@ export function mountGroupCards(host, type, entries, {
     label, describe, poster, width: poster ? 144 : undefined, height: poster ? 290 : undefined,
     onOpen: (item, index) => open(detail, item.key, remember(cards, item, index)),
     loadImage, windowOptions, ...tileActions,
+    eqTarget: type === 'audiobooks' ? book => containerTarget('audiobooks', book)
+      : type === 'shows' ? show => containerTarget('videos', show) : null,
     fileEntry: type === 'audiobooks' ? bookFileEntry : undefined,
     sameItem: sameGroup,
   });
@@ -271,7 +275,7 @@ export function mountBookGroupPage(host, group, {
   const cards = mountComputerCards(page, {
     label: type === 'book-genre' ? 'Genre audiobooks' : 'Author audiobooks', describe: describeBook,
     onOpen: (book, index) => open('book', book.key, remember(cards, book, index)),
-    loadImage, windowOptions, fileEntry: bookFileEntry,
+    loadImage, windowOptions, fileEntry: bookFileEntry, eqTarget: book => containerTarget('audiobooks', book),
   });
   const screen = {
     ...cards, focus,
@@ -530,6 +534,7 @@ export function mountFolderBrowser(host, tree, folder, {
     shuffleFolder.hidden = isBooks;
     syncShuffle();
     header.append(back, crumbs, playFolder, shuffleFolder);
+    computerEqControl(header, header, folderTarget(currentFolder));
     if (onRenameFolder) {
       const renameBtn = button(doc, 'Rename', (event) => {
         event.stopPropagation();
@@ -570,7 +575,7 @@ export function mountFolderBrowser(host, tree, folder, {
 
   const grid = mountComputerCards(page, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
-    cardAction: renameCardAction, sameItem: sameFolder,
+    eqTarget: folderTarget, cardAction: renameCardAction, sameItem: sameFolder,
     describe: (directory) => ({
       subtitle: searchingFolders ? directory.parent?.path : undefined,
       facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
@@ -692,6 +697,7 @@ function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions
   if (actions.length) {
     const controls = element(doc, 'div', 'computer-album-actions');
     controls.append(...actions);
+    if (item.path) computerEqControl(hero, controls, folderTarget(item));
     details.append(controls);
   }
   hero.append(tile, details);
@@ -914,6 +920,7 @@ export function mountShowPage(host, show, {
     shuffleBtn,
     star.button,
   );
+  computerEqControl(header, header, containerTarget('videos', show));
 
   const table = mountComputerTable(page, {
     columns: [
@@ -1137,6 +1144,7 @@ export function mountBookPage(host, book, {
   page.append(hero);
   const star = single && chapterList ? computerFileStar(header, first, book.title) : null;
   if (star) header.append(star.button);
+  computerEqControl(header, header, containerTarget('audiobooks', book));
 
   function isPlayingThisBook() {
     const activeId = currentId?.();
@@ -1435,6 +1443,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     }),
     selected: (movie) => movie.key === selected?.key,
     fileEntry: (movie) => movie.entry,
+    eqTarget: movie => itemTarget(movie.entry, movie.title),
     sameItem: (a, b) => a.entry === b.entry && a.title === b.title,
     onOpen(movie, index) {
       if (selected?.key === movie.key) return;
@@ -1559,6 +1568,7 @@ function movieOverview(host, data, { loadImage, pick, play }) {
         element(doc, 'span', 'computer-rail-card-artist', facts(movie.entry.year, totalLengthText(movie.entry))));
       attachCollectionDrag(card, () => movie);
       entry.append(card);
+      computerEqControl(entry, entry, itemTarget(movie.entry, movie.title), 'card');
       const release = bindVideoResume(entry, movie.entry, options => play([movie.entry], 0, options), { focus: card });
       if (release) disposers.push(release);
       list.append(entry);
@@ -1577,6 +1587,7 @@ function movieDetails(host, movie, { loadImage, cover, close, play, offline }) {
   const back = button(doc, 'Back', close);
   const header = element(doc, 'div', 'computer-detail-header');
   header.append(back, heading);
+  computerEqControl(header, header, itemTarget(entry, movie.title));
   if (movie.error) header.title = movie.error;
   cover ??= computerCover(doc, movie, { loadImage, poster: true, large: true, priority: 30 });
   cover.update(movie);

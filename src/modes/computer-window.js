@@ -118,11 +118,14 @@ export function mountComputerWindow(viewport, list, {
             setTabStops();
           };
           (row.focusNode || row.node).addEventListener('focus', activate);
+          row.eq = row.node.querySelector?.('.computer-eq');
+          row.eq?.addEventListener('focus', activate);
           row.star?.addEventListener('focus', activate);
           row.folderToggle?.addEventListener('focus', activate);
           row.folderOpen?.addEventListener('focus', activate);
         }
         row.node.dataset.index = index;
+        if (row.focusNode) row.focusNode.dataset.index = index;
         nodes.set(index, row);
       }
       if (row.node.parentElement !== list || row.node.nextElementSibling !== next) {
@@ -150,6 +153,7 @@ export function mountComputerWindow(viewport, list, {
       const tabIndex = index === active ? 0 : -1;
       (row.focusNode || row.node).tabIndex = tabIndex;
       if (row.star) row.star.tabIndex = tabIndex;
+      if (row.eq) row.eq.tabIndex = tabIndex;
       if (row.folderToggle) row.folderToggle.tabIndex = tabIndex;
       if (row.folderOpen) row.folderOpen.tabIndex = tabIndex;
       const listsBtn = row.node?.querySelector?.('.computer-row-lists');
@@ -235,7 +239,7 @@ export function mountComputerWindow(viewport, list, {
     const row = nodes.get(active);
     const rowNode = row?.focusNode || row?.node;
     // Arrow keys still move when focus is on the folder icon or its name.
-    if (event.target !== viewport && event.target !== rowNode && event.target !== row?.star
+    if (event.target !== viewport && event.target !== rowNode && event.target !== row?.star && event.target !== row?.eq
       && event.target !== row?.folderToggle && event.target !== row?.folderOpen) return;
     if (active < 0) return;
     const page = Math.max(1, Math.floor(extent / step)) * columns;
@@ -330,6 +334,7 @@ export function mountComputerWindow(viewport, list, {
         if (next < 0) remove(index, row);
         else {
           row.node.dataset.index = next;
+          if (row.focusNode) row.focusNode.dataset.index = next;
           row.reindex?.(next);
           reused.push([next, row]);
         }

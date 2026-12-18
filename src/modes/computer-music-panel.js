@@ -1,3 +1,5 @@
+import { computerEqControl } from '../lib/eq-computer-controls.js';
+import { containerTarget } from '../lib/eq-computer-pins.js';
 import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
 import { attachCollectionDrag } from '../lib/computer-selection.js';
 import { computerCover, computerCoverToken, mountAlbumPage } from './computer-albums.js';
@@ -590,6 +592,7 @@ export function mountComputerMusicPanel(layout, {
         card.append(tile, name, artist);
         attachCollectionDrag(card, () => album);
         entry.append(card);
+        computerEqControl(entry, entry, containerTarget('music', album), 'card');
         list.append(entry);
       }
       page.append(heading, list);

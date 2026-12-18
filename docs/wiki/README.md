@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.71. Learn to install the app, browse ten public sources,
+It covers version 0.2.72. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.71
+## New in 0.2.16 to 0.2.72
+
+- **Computer EQ Preset Pinning, Visual Badges & Drag-and-Drop (v0.2.72):**
+  Pin built-in or custom EQ presets directly to Audiobooks, Music Albums,
+  Videos, Folders, individual files, or whole sections via inline **`EQ`**
+  buttons and card badges, drag presets from the player-bar **`EQ ^`** menu
+  onto books or folders, or search local libraries inside Equalizer's
+  **`Stations & Library...`** picker.
 
 - **Persistent Removed Favorites Log & Uniform Floating Video Dock (v0.2.71):**
   Recover accidentally removed Favorites anytime via the searchable **Removed**
