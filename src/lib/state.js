@@ -1,3 +1,4 @@
+import { normalizeComputerTableColumns } from './computer-table-settings.js';
 import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js';
 /**
  * Central app state. The only place mutable globals live.
@@ -278,6 +279,7 @@ function freshDefaultSettings() {
     ...DEFAULT_SETTINGS,
     tabsShown: normalizeTabsShown(),
     enabledSources: { ...DEFAULT_SETTINGS.enabledSources },
+    computerTableColumns: {},
   };
 }
 
@@ -364,6 +366,7 @@ export function normalizeSettings(value) {
     computerAudiobookView: ['books', 'authors', 'genres', 'folders'].includes(source.computerAudiobookView)
       ? source.computerAudiobookView
       : DEFAULT_SETTINGS.computerAudiobookView,
+    computerTableColumns: normalizeComputerTableColumns(source.computerTableColumns),
     computerSessionPlaylists: normalizeLockedComputerPlaylists(source.computerSessionPlaylists),
     computerFavoritesOrder: normalizeComputerFavoritesOrder(source.computerFavoritesOrder),
     computerFoldersExpandLock: source.computerFoldersExpandLock === true,
@@ -498,6 +501,7 @@ const state = {
   currentItem: null,
   currentStream: null,
   isPlaying: false,
+  startingVideoId: null,
   loudnessAvailable: false,
   loudnessEffective: false,
   favorites: [],
@@ -549,6 +553,13 @@ export function setCurrentItem(item, stream = null) {
   state.currentItem = item;
   state.currentStream = stream;
   emit('current-item', item);
+}
+
+// Selection can precede current-item while a file or the native backend opens.
+export function setStartingVideo(id) {
+  if (state.startingVideoId === id) return;
+  state.startingVideoId = id;
+  emit('starting-video', id);
 }
 
 export function setPlaying(playing) {

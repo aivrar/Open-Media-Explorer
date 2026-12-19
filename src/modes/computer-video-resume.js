@@ -1,5 +1,6 @@
 import { computerItemId, durationText, videoTitle } from '../lib/computer-catalog.js';
 import { computerVideoResume } from '../lib/computer-play.js';
+import { getState, subscribe } from '../lib/state.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
 
 // A sibling of the poster button, or inside the title cell of a virtual row.
@@ -11,6 +12,7 @@ export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
   const hint = 'Play from the beginning';
   let button;
   let mark;
+  let watching;
   function remove() {
     if (!button) return;
     if (doc.activeElement === button) focus?.focus?.({ preventScroll: true });
@@ -21,8 +23,17 @@ export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
       row.removeAttribute('aria-description');
     }
   }
+  // Avoid reading storage for every other mounted film on transport changes.
+  function refresh() {
+    const state = getState();
+    const active = state.startingVideoId === id || (state.isPlaying && state.currentItem?.id === id);
+    if (active === watching) return;
+    watching = active;
+    if (watching) remove();
+    else sync();
+  }
   function sync(changed) {
-    if (changed && changed !== id) return;
+    if (watching || (changed && changed !== id)) return;
     mark = computerVideoResume(entry);
     if (!mark) return remove();
     if (!button) {
@@ -49,7 +60,12 @@ export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
     button.title = `${label} - ${videoTitle(entry)}`;
     button.setAttribute('aria-label', button.title);
   }
-  sync();
-  const unsubscribe = onPartResumeChange(sync);
-  return () => { unsubscribe(); remove(); };
+  refresh();
+  const stops = [
+    onPartResumeChange(sync),
+    subscribe('current-item', refresh),
+    subscribe('playing-change', refresh),
+    subscribe('starting-video', refresh),
+  ];
+  return () => { for (const stop of stops) stop(); remove(); };
 }

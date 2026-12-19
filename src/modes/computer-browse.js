@@ -246,6 +246,7 @@ export function mountGroupCards(host, type, entries, {
       artists: item => groupTarget('music', 'artist', item),
       genres: item => groupTarget('music', 'genre', item),
     }[type],
+    shuffleScope: { artists: artistScope, shows: showScope }[type],
     groupStar: item => item.entries,
     fileEntry: type === 'audiobooks' ? bookFileEntry : undefined,
     sameItem: sameGroup,
@@ -617,6 +618,7 @@ export function mountFolderBrowser(host, tree, folder, {
 
   const grid = mountComputerCards(page, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
+    shuffleScope: folderScope,
     groupStar: folderFavoriteEntries,
     eqTarget: folderTarget, cardAction: renameCardAction, sameItem: sameFolder,
     describe: (directory) => ({
@@ -843,7 +845,7 @@ export function mountFolderSongs(host, folder, {
   });
   const list = mountComputerTable(page, {
     columns, onSort: sort.onSort, label: 'Folder songs', layout: 'panel-songs', tree: true,
-    folderEntries: folderFavoriteEntries,
+    folderEntries: folderFavoriteEntries, folderScope,
     currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
     onPlay: (index, entry, options) => playFolderRow(play, entries, index, folder, options, sort),
   });

@@ -182,29 +182,37 @@ export function playlistStreamKey(value) {
 }
 
 let indexedPlaylists;
-let sourceNames;
-export function playlistForStream(value) {
+let streamsByAddress;
+function playlistStream(value) {
   const key = playlistStreamKey(value);
-  if (!key) return '';
+  if (!key) return undefined;
   if (indexedPlaylists !== playlists) {
-    sourceNames = new Map();
+    streamsByAddress = new Map();
     for (const entry of playlists) {
       for (const item of entry.items) {
         const backups = item._extra?.backupStreamUrls;
         if (!Array.isArray(backups)) continue;
         for (const url of backups) {
           const address = playlistStreamKey(url);
-          if (!sourceNames.has(address)) sourceNames.set(address, entry.name);
+          if (!streamsByAddress.has(address)) streamsByAddress.set(address, item);
         }
       }
     }
     // A playlist listing this as a main stream is the more specific source.
     for (const entry of playlists) {
-      for (const item of entry.items) sourceNames.set(playlistStreamKey(item.stream_url), entry.name);
+      for (const item of entry.items) streamsByAddress.set(playlistStreamKey(item.stream_url), item);
     }
     indexedPlaylists = playlists;
   }
-  return sourceNames.get(key) || '';
+  return streamsByAddress.get(key);
+}
+
+export function playlistForStream(value) {
+  return playlistStream(value)?._extra.playlistName || '';
+}
+
+export function savedPlaylistStation(item) {
+  return itemsById.get(item.id) || playlistStream(item.stream_url);
 }
 
 export function playlistBadgeName(item) {

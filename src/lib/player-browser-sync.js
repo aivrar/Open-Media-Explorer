@@ -255,6 +255,7 @@ export function createPlayerBrowserSync(ctx) {
     }
     bar.classList.toggle('is-idle', !browserLeading);
     bar.classList.toggle('is-browser-playing', browserLeading);
+    ctx.applyBarVisibility?.();
     syncFavButton();
     if (elements.source) {
       elements.source.classList?.remove?.('is-song');

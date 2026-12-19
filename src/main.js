@@ -5,10 +5,11 @@ import { catalogScheduler } from './lib/catalog-scheduler.js';
 import { computerLibrary } from './lib/computer-library.js';
 import { setArtworkPlaybackPriority } from './lib/artwork.js';
 import { SOURCE_IDS } from './lib/sources.js';
-import { initPlayer, getCurrentItem, getAudioSignal, getNowPlaying, isMediaAdvancing } from './lib/player.js';
+import { initPlayer, getCurrentItem, getAudioSignal, getNowPlaying, isBrowserLeadingBar, isMediaAdvancing } from './lib/player.js';
 import { refreshMpvStatus } from './lib/mpv-client.js';
 import { bindPlayerBarFit } from './lib/player-bar-fit.js';
-import { bindPlayerLocate } from './lib/player-locate.js';
+import { loadPlaylists, playlistsLoaded } from './lib/playlists.js';
+import { bindPlayerLocate, stationLocation } from './lib/player-locate.js';
 import { initPlayerMeter } from './lib/player-meter.js';
 import { startSongLog } from './lib/song-log.js';
 import { starredSongs } from './lib/starred-songs.js';
@@ -20,7 +21,7 @@ import { initEqOverlay } from './lib/eq-overlay.js';
 import { initSleepTimer } from './lib/sleep-timer.js';
 import { initShutdownButton } from './lib/shutdown.js';
 import {
-  renderLibrary, showFavorites, showMyPlaylists, importLocalPlaylist, dropStationPicture, pictureDropTarget,
+  locateStation, renderLibrary, showFavorites, showMyPlaylists, importLocalPlaylist, dropStationPicture, pictureDropTarget,
 } from './modes/library.js';
 import { renderVisualizer } from './modes/visualizer.js';
 import { holdVisualizerHandoff } from './lib/visualizer-slot.js';
@@ -129,6 +130,24 @@ function syncMediaPriority(active) {
   setArtworkPlaybackPriority(enabled);
 }
 
+async function locatePlaying(item) {
+  if (item.source === 'computer') {
+    if (getState().mode === 'computer' && document.querySelector('#view-host .computer-root')) emit('computer-locate-playing');
+    else setMode('computer', { locate: item.id });
+    return;
+  }
+  if (!isFavorite(item.id) && !playlistsLoaded()) {
+    const generation = modeGeneration;
+    await loadPlaylists().catch(() => {});
+    if (generation !== modeGeneration || getCurrentItem()?.id !== item.id) return;
+  }
+  if (isBrowserLeadingBar()) return;
+  const location = stationLocation(item);
+  if (!location) return;
+  if (getState().mode !== 'library') setMode('library');
+  locateStation(location);
+}
+
 function setMode(mode, options) {
   if (!Object.hasOwn(MODES, mode)) mode = 'library';
   // An explicit file drop can open Computer for this visit even if its tab
@@ -151,7 +170,7 @@ function setMode(mode, options) {
       : mode === 'browser'
         ? { ...(options || {}), openFavorites: (groupId = '') => { showFavorites(groupId); setMode('library'); } }
         : options;
-    pending = MODES[mode](host, modeOptions);
+    pending = MODES[mode](host, mode === 'now-playing' ? { ...modeOptions, locatePlaying } : modeOptions);
   } catch (err) {
     renderModeError(host, err);
   }
@@ -333,16 +352,12 @@ async function boot() {
     syncMediaPriority(false);
     unbindMediaPriority = subscribe('media-priority-change', syncMediaPriority);
   }
-  // Issue #6: the player bar's picture and title show the playing file in
-  // the Computer tab (in place when that tab is already open).
+  // Both controls and Now Playing share the same destination resolver.
   playerLocate?.destroy();
   playerLocate = bindPlayerLocate({
-    getCurrentItem, subscribe, library: computerLibrary,
+    getCurrentItem, subscribe, library: computerLibrary, browserLeading: isBrowserLeadingBar,
     canLocate: () => isTabShown('computer', getState().settings),
-    onLocate(item) {
-      if (getState().mode === 'computer' && document.querySelector('#view-host .computer-root')) emit('computer-locate-playing');
-      else setMode('computer', { locate: item.id });
-    },
+    onLocate: locatePlaying,
   });
   setMode(startMode);
   prefetchTabs();

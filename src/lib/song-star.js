@@ -7,7 +7,7 @@
  */
 
 import { NOW_PLAYING_EVENT } from './now-playing.js';
-import { songStarBlock } from './starred-songs.js';
+import { stationSongBlock } from './starred-songs.js';
 
 /**
  * @param {object} options
@@ -18,7 +18,7 @@ import { songStarBlock } from './starred-songs.js';
  * @param {(event: string, fn: Function) => Function} options.subscribe state.js's
  * @returns {{ sync: () => void, song: () => object|null, destroy: () => void }}
  */
-export function bindSongStar({ button, starred, getNowPlaying, getCurrentItem, subscribe }) {
+export function bindSongStar({ button, starred, getNowPlaying, getCurrentItem, subscribe, songLabels = false }) {
   if (!button) return { sync() {}, song: () => null, destroy() {} };
 
   /** The song playing now as { title, station, stationId, source }, or null. */
@@ -27,9 +27,7 @@ export function bindSongStar({ button, starred, getNowPlaying, getCurrentItem, s
     const item = getCurrentItem?.() || null;
     if (!playing?.title || !item || playing.itemId !== item.id) return null;
     const station = typeof item.title === 'string' ? item.title : '';
-    if (songStarBlock(playing.title, station)) return null;
-    // A renamed favorite: the station's own name is not a song either.
-    if (item.__favoriteName === true && songStarBlock(playing.title, item.originalTitle || '')) return null;
+    if (stationSongBlock(playing.title, item)) return null;
     return {
       title: playing.title,
       station,
@@ -45,6 +43,11 @@ export function bindSongStar({ button, starred, getNowPlaying, getCurrentItem, s
     const on = Boolean(starred.starredFor(current));
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
     button.classList?.toggle?.('is-starred', on);
+    if (songLabels) {
+      button.title = on ? 'Remove this song from your Song log' : 'Save this song to your Song log';
+      button.setAttribute('aria-label', on ? 'Song starred' : 'Star song');
+      return;
+    }
     button.title = on ? `Unstar "${current.title}"` : `Star "${current.title}"`;
     button.setAttribute('aria-label', button.title);
   }
@@ -58,6 +61,7 @@ export function bindSongStar({ button, starred, getNowPlaying, getCurrentItem, s
   button.addEventListener('click', onClick);
   const unbind = [
     subscribe?.(NOW_PLAYING_EVENT, sync),
+    subscribe?.('favorites-change', sync),
     starred.onChange(sync),
   ];
   sync();

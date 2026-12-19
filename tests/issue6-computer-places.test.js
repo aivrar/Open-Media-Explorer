@@ -238,7 +238,7 @@ test('the player bar picture and title show a playing local file in the Computer
   assert.equal(art.getAttribute('tabindex'), '0');
   assert.equal(art.getAttribute('aria-label'), PLAYER_LOCATE_LABEL);
   assert.equal(art.getAttribute('title'), 'Show in Computer');
-  assert.equal(title.getAttribute('title'), null, 'the title keeps its own full-text tooltip');
+  assert.equal(title.getAttribute('title'), PLAYER_LOCATE_LABEL);
   art.dispatchEvent(new Event('click'));
   title.dispatchEvent(new Event('click'));
   assert.equal(located.length, 2);
@@ -249,7 +249,7 @@ test('the player bar picture and title show a playing local file in the Computer
   key(art, 'a');
   assert.equal(located.length, 4, 'Enter and Space once each; a held key and other keys do nothing');
 
-  // A radio station: the picture and title are plain again.
+  // An incomplete reference with no media type or delivery is not a station.
   state.item = { id: 'radio:station', source: 'radio-browser' };
   listeners.get('current-item')();
   assert.equal(art.classList.contains('is-locatable'), false);
@@ -441,7 +441,7 @@ test('while the Browser leads the bar its title opens the Browser tab, not Show 
     assert.deepEqual(located, ['computer:song', 'computer:song', 'computer:song']);
     assert.equal(opened.length, 3);
 
-    // Browser to a radio station: plain text.
+    // Browser to a radio station: ownership passes to Library.
     player.stop();
     await browserTakesOver();
     await player.playItem({
@@ -450,12 +450,11 @@ test('while the Browser leads the bar its title opens the Browser tab, not Show 
     });
     assert.equal(player.getCurrentItem()?.id, 'radio-browser:station');
     assert.equal(player.isBrowserLeadingBar(), false);
-    assert.equal(title.classList.contains('is-locatable'), false);
-    assert.equal(title.getAttribute('role'), null);
-    assert.equal(title.getAttribute('tabindex'), null);
-    assert.deepEqual(activate(), [false, false]);
+    assert.equal(title.classList.contains('is-locatable'), true);
+    assert.equal(title.getAttribute('aria-description'), 'Show in Library');
+    assert.deepEqual(activate(), [true, true]);
     assert.equal(opened.length, 3);
-    assert.equal(located.length, 3);
+    assert.deepEqual(located.slice(3), Array(3).fill('radio-browser:station'));
   } finally {
     binding?.destroy();
     player?.stop();
@@ -463,4 +462,29 @@ test('while the Browser leads the bar its title opens the Browser tab, not Show 
     setOpenBrowserHandler(null);
     for (const [name, value] of previous) globalThis[name] = value;
   }
+});
+
+test('both bar controls follow the favorite, saved playlist and catalog destinations', async t => {
+  const { getState } = await import('../src/lib/state.js');
+  const { resetPlaylistCacheForTests, loadPlaylists } = await import('../src/lib/playlists.js');
+  const item = { source: 'iptv-org', type: 'tv', id: 'iptv-org:news', stream_url: 'https://news.example/live' };
+  const favorites = getState().favorites;
+  const { title, art, located, listeners, binding } = playerBar(item);
+  t.after(() => { binding.destroy(); getState().favorites = favorites; return resetPlaylistCacheForTests(); });
+  const check = label => {
+    for (const node of [art, title]) {
+      assert.equal(node.getAttribute('title'), label);
+      assert.equal(node.getAttribute(node === title ? 'aria-description' : 'aria-label'), label);
+      node.dispatchEvent(new Event('click'));
+      assert.equal(located.at(-1), item);
+    }
+  };
+  check('Show in Library');
+  await loadPlaylists(async () => ({ playlists: [{ id: 'news', name: 'News', items: [{ ...item, id: 'playlist:n' }] }] }));
+  listeners.get('playlists-change')();
+  check('Show in My Playlists');
+  getState().favorites = [item];
+  listeners.get('favorites-change')();
+  check('Show in Favorites');
+  assert.equal(located.length, 6);
 });

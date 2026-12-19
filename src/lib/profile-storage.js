@@ -1,3 +1,5 @@
+import { normalizeComputerTableColumns } from './computer-table-settings.js';
+
 export const EQ_STORAGE_KEY = 'worldmedia.eq.v1';
 export const EQ_EXTRA_STORAGE_KEY = 'worldmedia.eq-extra.v1';
 export const EXTRA_SETTINGS_STORAGE_KEY = 'worldmedia.settings-extra.v1';
@@ -64,9 +66,14 @@ export function portableProfileValue(key, raw) {
     const entries = parseRemovedEntries(raw, entry => !isComputerFavoriteId(entry?.item?.id));
     return entries.length ? JSON.stringify(entries) : undefined;
   }
-  if (typeof raw !== 'string' || (key !== PICTURE_STORAGE_KEY && !raw.includes('computer:'))) return raw;
+  const settings = key === 'worldmedia.settings.v1' || key === EXTRA_SETTINGS_STORAGE_KEY;
+  if (typeof raw !== 'string' || (!settings && key !== PICTURE_STORAGE_KEY && !raw.includes('computer:'))) return raw;
   try {
     const value = JSON.parse(raw);
+    if (settings && value && Object.hasOwn(value, 'computerTableColumns')) {
+      value.computerTableColumns = normalizeComputerTableColumns(value.computerTableColumns);
+      return JSON.stringify(value);
+    }
     if (key === 'worldmedia.favorites.v1' && Array.isArray(value)) {
       const kept = value.filter((item) => !isComputerFavoriteId(item?.id));
       return kept.length === value.length ? raw : JSON.stringify(kept);

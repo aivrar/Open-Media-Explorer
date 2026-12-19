@@ -24,6 +24,8 @@ let nativeSnapshot = null;
 let observedPosition = null;
 let resume = null;
 let pollTimer = 0;
+let transportRevision = 0;
+let pendingTransport = 0;
 let pendingStop;
 let pendingSeek = null;
 let scrub = null;
@@ -79,7 +81,7 @@ export function bindMpvPlayback(next) {
   let bound = true;
   const stops = [];
   const onImmediate = () => { if (bound) void syncMpvSurface({ immediate: true }); };
-  const onCoalesced = () => { void syncMpvSurface({ immediate: false }); };
+  const onCoalesced = () => { if (bound) void syncMpvSurface({ immediate: false }); };
   stops.push(subscribe('mode-change', (mode) => {
     if (mode === 'browser' || mode === 'settings') onImmediate();
     else queueMicrotask(onImmediate);
@@ -136,6 +138,16 @@ export function bindMpvPlayback(next) {
       observer.observe(dock);
       const stage = doc.getElementById('video-el');
       if (stage) observer.observe(stage);
+      // The drawer moves the dock even when its own dimensions stay fixed.
+      const view = doc.getElementById('view-host');
+      if (view) {
+        const clearance = new ResizeObs(onCoalesced);
+        clearance.observe(view);
+        stops.push(() => clearance.disconnect());
+      }
+      add(doc.getElementById('app'), 'transitionend', event => {
+        if (event.propertyName === '--player-h') onImmediate();
+      });
     } catch (_) { /* measuring is optional when resize observation is missing */ }
   }
   unbindSurface = () => {
@@ -212,16 +224,22 @@ export function updateMpvPicture(picture) {
 
 export function controlMpvPlayback(payload) {
   if (!sessionActive) return Promise.resolve();
+  const changesTransport = payload?.action === 'pause' || payload?.action === 'play';
+  const revision = changesTransport ? ++transportRevision : 0;
+  if (revision) pendingTransport = revision;
   if (payload?.action === 'pause') {
-    patchSnapshot({ paused: true, playing: false });
+    snapshot = { ...snapshot, paused: true, playing: false };
     flushMpvResume();
+    notify();
   } else if (payload?.action === 'play') patchSnapshot({ paused: false, playing: true, eof: false, buffering: false });
   else if (payload?.action === 'volume' && payload.value != null) patchSnapshot({ volume: payload.value });
   else if (payload?.action === 'mute') patchSnapshot({ muted: payload.muted === true });
   else if (payload?.action === 'audio_track') patchSnapshot({ current_audio: payload.id });
   else if (payload?.action === 'sub_track') patchSnapshot({ current_subtitle: payload.id === false ? null : payload.id });
   bridge?.syncTransport?.();
-  return controlMpv(payload).catch(() => {});
+  return controlMpv(payload).catch(() => {}).finally(() => {
+    if (revision && pendingTransport === revision) pendingTransport = 0;
+  });
 }
 
 export function seekMpvByKey(event) {
@@ -316,12 +334,18 @@ export function flushMpvResume() {
 
 function startPoll(token) {
   stopPoll();
+  const schedule = () => {
+    if (token === generation && sessionActive) pollTimer = setTimeout(tick, MPV_POLL_MS);
+  };
   const tick = async () => {
     if (token !== generation || !sessionActive) return;
+    if (pendingTransport) return schedule();
     try {
+      const revision = transportRevision;
       const polledSeek = pendingSeek?.acknowledged != null ? pendingSeek : null;
       const next = await getMpvPlayerStatus();
       if (token !== generation || !sessionActive) return;
+      if (revision !== transportRevision) return schedule();
       if (!next) throw new Error('MPV status is unavailable');
       if (next.running === false || (!next.active && next.error) || (next.active === false && next.item_id === null)) {
         bridge?.onDisconnect?.(next);
@@ -354,14 +378,15 @@ function startPoll(token) {
       bridge?.syncTracks?.(snapshot);
       notify();
     } catch (_) { /* the next poll retries a dropped status */ }
-    if (token === generation && sessionActive) pollTimer = setTimeout(tick, MPV_POLL_MS);
+    schedule();
   };
-  pollTimer = setTimeout(tick, MPV_POLL_MS);
+  schedule();
 }
 
 export async function beginMpvPlayback(spec) {
   flushMpvResume();
   const token = ++generation;
+  pendingTransport = 0;
   lastBounds = null;
   live = true;
   sessionActive = false;

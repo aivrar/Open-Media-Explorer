@@ -533,3 +533,87 @@ test('local files drop on add, pill, open view and via Computer navigation witho
   assert.equal(fileRows(ui.host).length, 1);
   assert.match(klass(ui.host, 'computer-playlist-status').textContent, /Created Playlist B/);
 });
+
+test('empty playlist offers live smart filters, creates tracks, toggles and appends without duplicates', t => {
+  const { host, app } = setup(t, [
+    song('A', { genre: 'Rock' }), song('B', { genre: 'Jazz' }),
+    song('C', { artist: 'Other', genre: 'Rock' }), song('D', { missing: true }),
+  ]);
+  event(klass(host, 'computer-playlist-add'));
+  const builder = () => klass(host, 'computer-smart-playlist');
+  const toggle = klass(host, 'computer-smart-toggle');
+  const summary = () => klass(builder(), 'computer-smart-summary').textContent;
+  const choose = (name, checked) => {
+    const box = labelled(builder(), name);
+    box.checked = checked;
+    event(box, 'change');
+  };
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.match(summary(), /3 matching songs .*9 min/);
+  choose('Artist', true);
+  assert.match(summary(), /2 matching songs/);
+  choose('Rock', true);
+  assert.match(summary(), /1 matching song /);
+  choose('Favorites only', true);
+  assert.equal(textOf(builder(), 'Create playlist').disabled, true);
+  choose('Favorites only', false);
+  event(textOf(builder(), 'Hours'));
+  const slider = labelled(builder(), 'Playlist length');
+  assert.equal(slider.step, '0.25');
+  assert.match(summary(), /Target 3 min from 1 with known duration/);
+  slider.value = '1.5';
+  event(slider, 'input');
+  assert.equal(labelled(builder(), 'Target hours').value, '1.5');
+  event(textOf(builder(), 'Songs'));
+  assert.equal(slider.value, '25');
+  event(textOf(builder(), 'Create playlist'));
+  assert.equal(builder(), undefined);
+  assert.equal(fileRows(host).length, 1);
+  assert.equal(computerSessionPlaylists()[0].items[0].ref, 'A');
+  assert.equal(klass(host, 'computer-playlist-status').textContent, 'Added 1 song (3 min)');
+  event(toggle);
+  assert.match(summary(), /2 matching songs/);
+  event(toggle);
+  assert.equal(builder(), undefined);
+  event(toggle);
+  event(textOf(builder(), 'Add smart tracks'));
+  assert.equal(fileRows(host).length, 3);
+  assert.equal(builder(), undefined);
+  assert.deepEqual(computerSessionPlaylists()[0].items.map(item => item.ref).sort(), ['A', 'B', 'C']);
+  assert.deepEqual(app.settings, {});
+  event(toggle);
+  assert.equal(textOf(builder(), 'Add smart tracks').disabled, true);
+  choose('Replace existing tracks', true);
+  choose('Jazz', true);
+  event(textOf(builder(), 'Replace tracks'));
+  assert.deepEqual(computerSessionPlaylists()[0].items.map(item => item.ref), ['B']);
+  assert.equal(builder(), undefined);
+});
+
+test('replacing tracks is atomic if locked playlist persistence fails', () => {
+  resetComputerSessionPlaylistsForTests();
+  let writable = true;
+  ensureComputerSessionPlaylists([], () => writable);
+  const playlist = createComputerSessionPlaylist({ items: [{ ref: 'original' }] });
+  setComputerSessionPlaylistLocked(playlist.id, true);
+  writable = false;
+  const result = addComputerSessionPlaylistItems(playlist.id, [{ ref: 'new' }], { replace: true });
+  assert.equal(result, null);
+  assert.equal(playlist.items[0].ref, 'original');
+  resetComputerSessionPlaylistsForTests();
+});
+
+test('dropping a local file on the empty smart workspace opens the track list and stays session-only', t => {
+  const { host, app } = setup(t, []);
+  event(klass(host, 'computer-playlist-add'));
+  const local = Object.assign(new File(['sample'], 'Local.wav'), { pywebviewFullPath: 'D:\\Private\\Local.wav' });
+  const builder = klass(host, 'computer-smart-playlist');
+  const dataTransfer = { types: ['Files'], files: [local] };
+  assert.ok(event(builder, 'dragover', { dataTransfer }).defaultPrevented);
+  assert.ok(event(builder, 'drop', { dataTransfer }).defaultPrevented);
+  assert.equal(klass(host, 'computer-smart-playlist'), undefined);
+  assert.equal(fileRows(host).length, 1);
+  event(textOf(host, 'Lock'));
+  assert.deepEqual(app.settings.computerSessionPlaylists[0].items, []);
+  assert.doesNotMatch(JSON.stringify(app.settings), /dropped:|Private|Local.wav/);
+});

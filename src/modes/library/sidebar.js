@@ -3,7 +3,7 @@
  * markup once; `selectSource` mutates state + re-renders on click.
  *
  * `selectSource` is the only place that handles sidebar-tab transitions.
- * It normally does NOT trigger a fresh fetch — the chain runs from
+ * It normally does NOT trigger a fresh fetch. The chain runs from
  * all enabled sources regardless of the active tab, and refetching on
  * tab click was the cause of a rapid-click race that wiped the pool.
  * Public tabs resume an unsubmitted query or start an empty pool. Personal
@@ -153,6 +153,7 @@ export function syncSidebarSources(enabledSources, list = ui.sidebar?.querySelec
 }
 
 export function selectSource(sourceId) {
+  view.locatedStation = null;
   const sourceOff = getState().settings.enabledSources[sourceId] === false;
   if (view.activeSource !== sourceId) resetFavoriteReorder();
   view.activeSource = sourceId;
@@ -168,7 +169,7 @@ export function selectSource(sourceId) {
   markSelectedSource(sourceId);
   closeDetail();
 
-  // Just re-render with the new filter. No refetch — the chain keeps going
+  // Just re-render with the new filter. No refetch. The chain keeps going
   // regardless of which tab is active. Edge case: if we've never started
   // the chain (view.items is empty AND we're not entering favorites where
   // the pool is irrelevant), kick off a fresh runSearch. An empty pool while

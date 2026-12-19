@@ -86,10 +86,12 @@ test('embedded MPV dock and native surface', async t => {
   let nativeVisible = true;
   let loadFails = false;
   let stopGate = null;
+  let statusGate = null;
   const fetch = async (path, options = {}) => {
     const ok = data => Response.json({ ok: true, data });
     if (path === '/api/v1/session') return ok({ token: 'test' });
     if (path === '/api/v1/mpv/status') return ok({ state: 'ready', embedded_supported: true });
+    if (path === '/api/v1/mpv/player/status' && statusGate) return ok(await statusGate.promise);
     if (path === '/api/v1/mpv/player/load') {
       await load.promise;
       if (loadFails) return Response.json({ ok: false }, { status: 409 });
@@ -134,7 +136,9 @@ test('embedded MPV dock and native surface', async t => {
   };
 
   await t.test('catalog shape and logo survive file-loaded, provisional geometry and delayed bounds', async () => {
-    const opening = player.playItem(movie('a', { width: 800, height: 600 }));
+    const film = movie('a', { width: 800, height: 600 });
+    const opening = player.playItem(film);
+    assert.equal(getState().startingVideoId, film.id);
     await settle();
     loading();
     assert.equal(ratio(), 4 / 3);
@@ -159,6 +163,22 @@ test('embedded MPV dock and native surface', async t => {
     assert.equal(veil.dataset.veil, undefined);
     assert.equal(app.classList.contains('video-switching'), false);
     assert.deepEqual(ratios, [4 / 3]);
+    assert.equal(getState().isPlaying, true);
+    assert.equal(elements['player-bar'].inert, false);
+    const stale = { active: true, running: true, position: 5, ...status };
+    statusGate = Promise.withResolvers();
+    await poll();
+    await player.togglePlay();
+    assert.equal(getState().isPlaying, false);
+    statusGate.resolve(stale);
+    statusGate = null;
+    await settle();
+    assert.equal(getState().isPlaying, false, 'a status request made before Pause cannot resume playback');
+    status = { ...status, playing: false, paused: true };
+    await poll();
+    assert.equal(getState().isPlaying, false);
+    assert.equal(getState().startingVideoId, null);
+    assert.equal(elements['player-bar'].inert, false);
     status = { video_ready: false, width: 720, height: 576 };
     await poll();
     assert.deepEqual(ratios, [4 / 3], 'temporary loss of output does not resize the dock');

@@ -1,48 +1,73 @@
-// Reveal an indexed local file from either player-bar control. The library
-// can still be loading when a file starts playing from a saved playlist.
 import { isComputerItem } from './item-model.js';
+import { isFavorite } from './state.js';
+import { savedPlaylistStation } from './playlists.js';
+import { SOURCE_IDS } from './sources.js';
+
+export function stationLocation(item, favorite = isFavorite) {
+  if (!item?.id || isComputerItem(item) || item.source === 'browser' || item.stream_kind === 'web'
+      || item.delivery === 'browser' || item._extra?.computer?.ephemeral
+      || !(item.delivery === 'live' || item.source === 'playlist' || ['radio', 'tv'].includes(item.type)
+        || (['audio', 'video'].includes(item.type) && item.delivery !== 'on-demand'))) return null;
+  if (favorite(item.id)) return { source: 'favorites', label: 'Show in Favorites', item };
+  const saved = savedPlaylistStation(item);
+  if (saved) return {
+    source: 'playlists', label: 'Show in My Playlists', item: saved, playlistId: saved._extra.playlistId,
+  };
+  return { source: SOURCE_IDS.includes(item.source) ? item.source : 'all', label: 'Show in Library', item };
+}
 
 export const PLAYER_LOCATE_LABEL = 'Show in Computer';
 
 export function bindPlayerLocate({
-  doc = document, getCurrentItem, subscribe, library, canLocate = () => true, onLocate,
+  doc = document, getCurrentItem, subscribe, library, canLocate = () => true, browserLeading, onLocate,
 } = {}) {
   const art = doc.querySelector?.('#player-bar .player-art-box');
   const title = doc.getElementById?.('player-title');
   if (!art || !title || typeof onLocate !== 'function') return { sync() {}, destroy() {} };
-  let on = false;
+  let on = '';
   let snapshot = library?.getComputerLibrary();
 
   function setEnabled(next) {
     if (next === on) return;
     on = next;
     for (const node of [art, title]) {
-      node.classList.toggle('is-locatable', on);
+      node.classList.toggle('is-locatable', Boolean(on));
       if (on) {
         node.setAttribute('role', 'button');
         node.setAttribute('tabindex', '0');
-        // The title's visible text supplies its accessible name.
-        node.setAttribute(node === art ? 'aria-label' : 'aria-description', PLAYER_LOCATE_LABEL);
-      } else if (node === title && title.closest?.('#player-bar')?.classList?.contains?.('is-browser-playing')) {
+        if (node === title) {
+          node.setAttribute('aria-description', on);
+          node.setAttribute('title', title.textContent ? `${title.textContent} (${on})` : on);
+        } else {
+          node.setAttribute('aria-label', on);
+          node.setAttribute('title', on);
+        }
+      } else if (node === title && browserOwnsBar()) {
         // The Browser leads the bar: its title is a button of its own.
         node.removeAttribute('aria-description');
+        node.removeAttribute('aria-label');
       } else {
-        for (const name of ['role', 'tabindex', node === art ? 'aria-label' : 'aria-description']) node.removeAttribute(name);
+        for (const name of ['role', 'tabindex', 'aria-label', 'aria-description', 'title']) node.removeAttribute(name);
+        if (node === title && title.textContent) title.title = title.textContent;
       }
     }
-    if (on) art.setAttribute('title', PLAYER_LOCATE_LABEL);
-    else art.removeAttribute('title');
   }
 
   function sync() {
+    if (browserOwnsBar()) return setEnabled('');
     const item = getCurrentItem?.();
-    const id = isComputerItem(item) && !item._extra?.computer?.ephemeral
+    if (!isComputerItem(item)) return setEnabled(stationLocation(item)?.label || '');
+    const id = !item._extra?.computer?.ephemeral
       && typeof item.id === 'string' && item.id.startsWith('computer:')
       ? item.id.slice('computer:'.length) : '';
     setEnabled(Boolean(id) && canLocate() === true
-      && (!snapshot?.loaded || snapshot.items.some((entry) => entry.id === id)));
+      && (!snapshot?.loaded || snapshot.items.some((entry) => entry.id === id)) ? PLAYER_LOCATE_LABEL : '');
   }
 
+  // A current-item event can precede the Browser handing its title back.
+  // Recheck ownership at activation without changing the Browser's controls.
+  const browserOwnsBar = () => browserLeading?.()
+    ?? title.closest?.('#player-bar')?.classList?.contains?.('is-browser-playing');
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
   for (const node of [art, title]) {
@@ -61,13 +86,13 @@ export function bindPlayerLocate({
       const afterDrag = event.detail > 0 && (dragged || moved(event));
       press = null;
       sync();
-      if (on && !event.defaultPrevented && !afterDrag) onLocate(getCurrentItem());
+      if (on && !browserOwnsBar() && !event.defaultPrevented && !afterDrag) onLocate(getCurrentItem());
     }, options);
     node.addEventListener('keydown', (event) => {
       if (event.defaultPrevented || event.target !== node || event.altKey || event.ctrlKey || event.metaKey
           || event.shiftKey || (event.key !== 'Enter' && event.key !== ' ')) return;
       sync();
-      if (!on) return;
+      if (!on || browserOwnsBar()) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) onLocate(getCurrentItem());
@@ -76,6 +101,9 @@ export function bindPlayerLocate({
   const unsubscribe = [
     subscribe?.('current-item', sync),
     subscribe?.('settings-change', sync),
+    subscribe?.('favorites-change', sync),
+    subscribe?.('playlists-change', sync),
+    subscribe?.('browser-bar-change', sync),
     library?.subscribeComputerLibrary((next) => {
       const changed = next.items !== snapshot?.items || next.loaded !== snapshot?.loaded;
       snapshot = next;
@@ -87,7 +115,7 @@ export function bindPlayerLocate({
     sync,
     destroy() {
       listeners.abort();
-      setEnabled(false);
+      setEnabled('');
       for (const off of unsubscribe) off?.();
     },
   };

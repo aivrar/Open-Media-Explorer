@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.77. Learn to install the app, browse ten public sources,
+It covers version 0.2.78. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,15 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.77
+## New in 0.2.16 to 0.2.78
+
+- **Smart Playlists, Custom Columns, Sliding Player Drawer & Radio Locate (v0.2.78):**
+  Build randomized **Smart Playlists** by artist, genre, song count, or hours
+  right inside new Computer playlists, customize table columns with horizontal
+  wheel scrolling and zero dead space on resize, slide the player bar smoothly
+  on Play/Stop, see live shuffle badges on active subfolders, click web radio
+  artwork to jump straight to its card, and enjoy clearer `Star song` /
+  `Copy song` controls and fixed film `Resume` visibility.
 
 - **Local Video Picture Controls, EQ Undo Toast & Collection Stars (v0.2.77):**
   Adjust Picture brightness, contrast, saturation, hue, and fit on local HTML5

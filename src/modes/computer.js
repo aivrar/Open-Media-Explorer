@@ -1,7 +1,7 @@
 import {
   albumsOf, artistsOf, audiobooksOf, bookAuthorsOf, bookGenresOf, booksOf, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
   computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, pluralCount, prepareEntrySearch, showsOf,
-  computerSearchHits, computerSortName, searchGroups, sortBy, totalLengthText, videoFileNameTitle, videosOf,
+  computerSearchHits, computerSortName, searchGroups, sortBy, totalDurationText, totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
 import { droppedPlaylistItems, indexedDropRefs, mediaFiles, skippedDropMessage } from '../lib/computer-dropped-files.js';
 import { pickPlaylistFile } from '../lib/playlist-drop.js';
@@ -43,7 +43,7 @@ import { mountComputerFolders } from './computer-folders.js';
 import { mountComputerMusicPanel } from './computer-music-panel.js';
 import { toggleFocusedComputerFavorite } from './computer-star.js';
 import { mountComputerPlaylist } from './computer-playlist-view.js';
-import { mountComputerTable, SONG_COLUMNS, videoColumns } from './computer-table.js';
+import { mountComputerTable, SONG_COLUMNS, tableColumnRegistry, videoColumns } from './computer-table.js';
 
 const albumSorts = [
   ['Album A-Z', 'title', false], ['Artist A-Z', 'artist', false],
@@ -123,7 +123,7 @@ export function renderComputer(host, {
   unmount?.();
   const controller = new AbortController();
   const options = { signal: controller.signal };
-  const geometry = { doc, win, ...windowOptions };
+  const geometry = { doc, win, appState, ...windowOptions };
   let snapshot = library.getComputerLibrary();
   let source;
   let music = [];
@@ -194,6 +194,7 @@ export function renderComputer(host, {
   const unbindSelection = bindComputerSelection(selection);
   const videoTitleOf = () => preferences.videoTitles;
   const videoTableColumns = videoColumns(videoTitleOf);
+  const sortColumns = { songs: tableColumnRegistry(SONG_COLUMNS), videos: tableColumnRegistry(videoTableColumns, true) };
 
   function element(tag, className = '', text = '') {
     const node = doc.createElement(tag);
@@ -1142,6 +1143,19 @@ export function renderComputer(host, {
 
   function playlistHandlers() {
     return {
+      smartSource() {
+        return {
+          items: snapshot.items, offline, missingFiles: snapshot.missingFiles,
+          favorites: new Set(favorites.map(item => item._extra?.computer?.id)),
+        };
+      },
+      onSmart(playlist, picked, duration, type, replace) {
+        const added = addComputerSessionPlaylistItems(playlist.id, picked.map(entry => ({ ref: entry.id })), { replace });
+        if (!added) return false;
+        const noun = type === 'music' ? 'song' : type === 'videos' ? 'video' : 'track';
+        toast((replace ? 'Replaced playlist with ' : 'Added ') + picked.length + ' ' + noun + (picked.length === 1 ? '' : 's') + ' (' + totalDurationText(duration) + ')');
+        return true;
+      },
       selectionBar,
       windowOptions: geometry,
       currentId,
@@ -1856,7 +1870,7 @@ export function renderComputer(host, {
       case 'songs':
       case 'videos': {
         const choice = preferences[screenType];
-        const column = (screenType === 'songs' ? SONG_COLUMNS : videoTableColumns)[choice.column];
+        const column = sortColumns[screenType][choice.column];
         if (!column || column.numeric || choice.descending) return null;
         return { label: columnSortName(column), total: (screenType === 'songs' ? music : videos).length };
       }
@@ -2103,8 +2117,8 @@ export function renderComputer(host, {
     if (type === 'songs' || type === 'videos') {
       const columns = type === 'songs' ? SONG_COLUMNS : videoTableColumns;
       const choice = preferences[type];
-      const column = columns[choice.column];
-      const list = filteredList(type === 'songs' ? music : videos, choice, column.key, column.numeric);
+      const column = sortColumns[type][choice.column];
+      const list = filteredList(type === 'songs' ? music : videos, choice, column.sortKey || column.key, column.numeric);
       const { entries } = list;
       if (!screen) {
         screen = mountComputerTable(results, {
@@ -2281,6 +2295,7 @@ export function renderComputer(host, {
     const artChanged = !artChange && next.artGeneration !== previous.artGeneration;
     if (artChanged || artChange || next.items !== previous.items || next.folders !== previous.folders
         || next.loaded !== previous.loaded
+        || (screenType === 'playlist' && next.missingFiles !== previous.missingFiles)
         || (screenType === 'favorites' && (next.revision !== previous.revision
           || next.moved !== previous.moved || next.missingFiles !== previous.missingFiles))) {
       render(false, undefined, artChanged, artChange);

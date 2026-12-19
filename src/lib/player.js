@@ -4,7 +4,7 @@
  */
 
 import {
-  getState, setCurrentItem, setPlaying, emit, subscribe, loadVolume, saveVolume, addFavorite, removeFavorite,
+  getState, setCurrentItem, setPlaying, setStartingVideo, emit, subscribe, loadVolume, saveVolume, addFavorite, removeFavorite,
   isFavorite, persistFavoriteMetadata, saveSettings, withComputerStars,
 } from './state.js';
 import { bindVideoPosition } from './video-position.js';
@@ -1171,6 +1171,10 @@ function syncPlaybackUi(reason = 'sync') {
   );
 
   if (getState().isPlaying !== isPlaying) setPlaying(isPlaying);
+  if (currentItem?.id === getState().startingVideoId
+      && (isPlaying || playbackProblem || playSession.userPaused || playSession.videoAutoplayBlocked)) {
+    setStartingVideo(null);
+  }
   if (getState().mode === 'tuner') {
     const status = tunerPlaybackStatus();
     if (status !== lastTunerStatus) {
@@ -1504,6 +1508,7 @@ function pauseVideoStartup() {
   // Invalidate the selection, stream token and element generation before
   // tearing down either backend. Keep the item and queue for a fresh Play.
   selectionSequence++;
+  setStartingVideo(null);
   playAttemptToken++;
   playSession.userPaused = true;
   playSession.pausedBeforeLoad = true;
@@ -2949,6 +2954,10 @@ function syncMpvPlaybackUi() {
   if (metadata && (!metadata.chapters?.length || metadata.chapters === embeddedChapters)) {
     embeddedChapters = updateComputerChapters(normalizeChapters(snap.chapters, hasDuration ? duration : Infinity));
   }
+  // Buffering can drop the playing flag before the next native frame.
+  // An outgoing poll must not overwrite a newer selection's opening state.
+  const starting = getState().startingVideoId;
+  if (!starting || starting === currentItem?.id) syncStartingVideo(snap);
   if (getState().isPlaying !== playing) setPlaying(playing);
   setMediaAdvancing(playing);
   syncPartControls();
@@ -3079,7 +3088,25 @@ async function routeComputerVideoToMpv(item, options, selection) {
 // Choosing a station that's waiting to reconnect tries it in the same episode.
 export async function playItem(item, options = {}) {
   if (isPlaceholderFavorite(item)) return;
+  const video = isComputerItem(item) && item.type === 'video';
+  if (video && getState().startingVideoId === item.id && !options.automatic && options.startAt == null
+      && !options.convertComputer && !options.skipMpv) return;
   const selection = ++selectionSequence;
+  setStartingVideo(video ? item.id : null);
+  try {
+    return await playSelection(item, options, selection);
+  } finally {
+    if (video && selection === selectionSequence) syncStartingVideo();
+  }
+}
+
+function syncStartingVideo(snap = isMpvPlaybackActive() && getMpvSnapshot()) {
+  const video = isComputerItem(currentItem) && currentItem.type === 'video';
+  const waiting = snap ? (mpvOpening || snap.buffering) && !snap.paused && !snap.eof : playSession.videoStarting;
+  setStartingVideo(video && waiting && !playSession.userPaused && !playbackProblem ? currentItem.id : null);
+}
+
+async function playSelection(item, options, selection) {
   if (isWebBookmarkItem(item)) {
     if (mpvLoadIsLive()) stop();
     const targetUrl = item.stream_url || item.source_url;
@@ -3719,7 +3746,14 @@ async function playFromUser() {
   playSession.sleepExpired = false;
   if (local || active === elements.video) playSession.userPaused = false;
   if (finishComputerBufferedEnd(active)) return false;
-  return duringAudioStart(playActive);
+  if (!local || active !== elements.video) return duringAudioStart(playActive);
+  const selection = selectionSequence;
+  setStartingVideo(currentItem.id);
+  try {
+    return await duringAudioStart(playActive);
+  } finally {
+    if (selection === selectionSequence) syncStartingVideo();
+  }
 }
 
 export async function togglePlay() {
@@ -3751,6 +3785,7 @@ export async function togglePlay() {
 export function stop() {
   cancelReconnect();
   selectionSequence++;
+  setStartingVideo(null);
   releaseMpvPlayback();
   if (streamFailoverStatus()) publishStreamStatus(null);
   clearComputerVideoStart();
@@ -3800,7 +3835,6 @@ export function stop() {
   activePlaybackRelayed = false;
   invalidateArtwork();
   hideBrokenState();
-  applyBarVisibility();
   showVideo(false, {
     onHidden: () => {
       if (getActiveEl() !== elements.video) {
@@ -4767,6 +4801,7 @@ const {
 
 const browserSync = createPlayerBrowserSync({
   shared,
+  applyBarVisibility,
   setStationImageShown: ui.setStationImageShown,
   isSilent,
   setMeta: ui.setMeta,

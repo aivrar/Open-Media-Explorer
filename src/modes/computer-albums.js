@@ -1,3 +1,4 @@
+import { bindShuffleIndicator } from './computer-shuffle-indicator.js';
 import { computerEqControl } from '../lib/eq-computer-controls.js';
 import { containerTarget } from '../lib/eq-computer-pins.js';
 import {
@@ -130,6 +131,7 @@ function sameAlbum(a, b) {
 
 export function mountAlbumGrid(host, options) {
   return mountComputerCards(host, {
+    shuffleScope: album => ({ kind: 'album', key: `album:${album.key}` }),
     groupStar: album => album.tracks,
     ...options, label: 'Albums', eqTarget: album => containerTarget('music', album), sameItem: options.sameItem || sameAlbum,
     describe(album) {
@@ -146,7 +148,7 @@ export function mountAlbumGrid(host, options) {
 }
 
 export function mountComputerCards(host, {
-  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, groupStar, eqTarget, cardAction, offline, coverSource,
+  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, groupStar, shuffleScope, eqTarget, cardAction, offline, coverSource,
   poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded, sameItem,
 }) {
   const doc = host.ownerDocument;
@@ -214,7 +216,11 @@ export function mountComputerCards(host, {
       cover.update(picture);
       const { tile } = cover;
       let ownsCover = true;
-      const dispose = () => { if (ownsCover) cover.dispose(); };
+      let indicator;
+      const dispose = () => {
+        indicator?.dispose();
+        if (ownsCover) cover.dispose();
+      };
       const takeCover = () => {
         ownsCover = false;
         return cover;
@@ -243,6 +249,7 @@ export function mountComputerCards(host, {
       }
       body.append(foot);
       card.append(tile, body);
+      if (shuffleScope) indicator = bindShuffleIndicator(body, card, shuffleScope, () => at.item);
       mark(card, item);
       if (controls) card.setAttribute('aria-controls', controls);
       card.addEventListener('click', (event) => {
@@ -268,6 +275,7 @@ export function mountComputerCards(host, {
         this.artToken = computerCoverToken(nextPicture, { coverSource });
         cover.update(nextPicture);
         mark(card, at.item);
+        indicator?.sync();
         updateEq?.(eqTarget(at.item));
         star?.update(entry ? fileEntry(at.item) : groupStar(at.item), at.item.title);
       };

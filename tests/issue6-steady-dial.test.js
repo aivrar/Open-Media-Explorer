@@ -39,13 +39,12 @@ test('the dial is still sized from its stage, which the other rows no longer cha
   assert.match(base, /#app\.has-player \{\s+grid-template-rows: auto minmax\(0, 1fr\) var\(--player-h\);/);
 });
 
-test('the dial keeps its size when the player bar appears on the first play', async () => {
+test('the Tuner uses the animated grid clearance once, including during Stop', async () => {
   const css = await read('src/styles/tuner.css');
-  // Without a player bar the Tuner leaves the bar's room free, so the stage
-  // (and the dial sized from it) is as tall before the first play as after.
-  const idle = block(css, '#app:not(.has-player) .tuner-root');
-  assert.match(idle, /box-sizing: border-box;/);
-  assert.match(idle, /padding-bottom: var\(--player-h\);/);
+  assert.doesNotMatch(css, /padding-bottom: var\(--player-h\);/);
+  const dock = block(css, "#view-host[data-mode='tuner'] ~ .video-dock:not(:fullscreen)");
+  assert.match(dock, /bottom: calc\(var\(--player-h\) \+ var\(--tuner-picture-bottom\)\);/);
+  assert.doesNotMatch(dock, /transition:[^;]*\bbottom\b/);
 });
 
 test('loading and empty states have the same measured viewport as station rows', async () => {

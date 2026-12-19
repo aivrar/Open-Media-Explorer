@@ -10,7 +10,8 @@
   max-width: none;
   bottom: calc(var(--player-h) + var(--tuner-picture-bottom));
   width: var(--tuner-picture-width);
-  transition: left 180ms ease, bottom 180ms ease, width 180ms ease, opacity 240ms ease, transform 240ms ease;
+  /* The app grid already interpolates the vertical position. */
+  transition: left 180ms ease, width 180ms ease, opacity 240ms ease, transform 240ms ease;
 }
 :where(#view-host[data-mode='tuner']) ~ .video-dock:where(:not(:fullscreen)) video {
   height: var(--tuner-picture-height);
@@ -70,13 +71,6 @@
     linear-gradient(180deg, var(--bg-elev-1), var(--bg));
   color: var(--text);
 }
-/* Before anything has played there is no player bar. Keep its room free, so
-   the dial does not jump smaller when the bar appears on the first play. */
-#app:not(.has-player) .tuner-root {
-  box-sizing: border-box;
-  padding-bottom: var(--player-h);
-}
-
 .tuner-controls {
   --tuner-control-height: 34px;
   --tuner-control-gap: 8px;

@@ -107,7 +107,7 @@ function itemSnapshot(item) {
 }
 
 function persistentItem(item) {
-  return !/^(?:dropped:|blob:|file:)/i.test(item.ref) && !/[\\/]/.test(item.ref);
+  return !/^(?:dropped:|blob:|file:|[a-z]:)/i.test(item.ref) && !/[\\/]/.test(item.ref);
 }
 
 function savedPlaylist(playlist) {
@@ -259,14 +259,21 @@ export function deleteComputerSessionPlaylist(id) {
   return commit(playlist.locked, () => lists.splice(index, 0, playlist));
 }
 
-export function addComputerSessionPlaylistItems(id, items) {
+export function addComputerSessionPlaylistItems(id, items, { replace = false } = {}) {
   const playlist = computerSessionPlaylist(id);
   if (!playlist) {
     releaseUnusedDrops(lists);
     return null;
   }
+  const additions = takeItems(items, playlist.items);
+  if (replace) {
+    if (!additions.length) return null;
+    const previous = playlist.items;
+    playlist.items = additions;
+    return commit(playlist.locked, () => { playlist.items = previous; }) ? playlist : null;
+  }
   const size = playlist.items.length;
-  for (const item of takeItems(items, playlist.items)) playlist.items.push(item);
+  for (const item of additions) playlist.items.push(item);
   return commit(playlist.locked, () => { playlist.items.length = size; }) ? playlist : null;
 }
 

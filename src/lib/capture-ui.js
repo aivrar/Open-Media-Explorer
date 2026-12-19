@@ -1,3 +1,4 @@
+import { syncPlayerDrawer } from './player-drawer.js';
 /** Player-bar download/record controls and backend job synchronization. */
 
 import { getCaptureJobs, isDefinitiveRejection } from './capture-client.js';
@@ -403,8 +404,8 @@ export function initCaptureUi({
     elements.app.classList.toggle('has-capture-only', captureOnly);
     if (captureOnly && !elements.bar.classList.contains('is-collapsed')) {
       setProp(elements.bar, 'hidden', false);
-      elements.app.classList.add('has-player');
     }
+    syncPlayerDrawer(elements.app, elements.bar);
     elements.bar.classList.toggle('was-capture-only', captureOnly);
     setData(elements.primary, 'state', view.state);
     setData(elements.primary, 'action', view.action || '');

@@ -165,7 +165,7 @@ export function mountComputerFavorites(host, {
   }
 
   const table = mountComputerTable(host, {
-    columns, layout: 'songs', label: 'Favorites', currentId, technical, windowOptions, onOffline,
+    columns, layout: 'songs', columnGroup: 'favorites', label: 'Favorites', currentId, technical, windowOptions, onOffline,
     selectionListId: FAVORITES_LIST,
     selectionStarTitle: 'Remove only this item from Favorites (F)',
     dragSource: () => ({

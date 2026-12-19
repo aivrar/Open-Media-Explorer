@@ -6,5 +6,7 @@
 
 export const COPY_LABEL = 'Copy';
 export const COPIED_LABEL = 'Copied';
+export const COPY_SONG_LABEL = 'Copy song';
+export const COPIED_SONG_LABEL = 'Copied song';
 export const COPIED_MS = 1500;
 export const COPY_FAILED = 'The song could not be copied: the clipboard is not available.';

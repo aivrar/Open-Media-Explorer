@@ -409,14 +409,23 @@ html, body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* The grid and all dock offsets read the same interpolated clearance. */
+@property --player-h {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 74px;
+}
+
 #app {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
   width: 100vw;
 }
 
+#app:not(.has-player):not(.player-collapsed) { --player-h: 0px; }
+
+#app:not(.has-player),
 #app.has-player {
   grid-template-rows: auto minmax(0, 1fr) var(--player-h);
 }
@@ -801,6 +810,25 @@ html, body {
 
 /* ============ Player bar ============ */
 
+/* End alignment keeps the full drawer anchored while its grid track shrinks. */
+#player-bar {
+  align-self: end;
+  height: 74px;
+  opacity: 1;
+}
+#player-bar[data-fit="stack"] { height: 120px; }
+#player-bar.is-capture-only { height: 72px; }
+#app:not(.has-player) #player-bar {
+  transform: translateY(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #app { transition: --player-h 380ms cubic-bezier(0.2, 0, 0, 1); }
+  #player-bar {
+    transition: transform 380ms cubic-bezier(0.2, 0, 0, 1), opacity 320ms ease-out;
+  }
+}
 /* Live titles use all remaining room. Recorded media shares it with the seek bar. */
 .player-bar {
   display: grid;

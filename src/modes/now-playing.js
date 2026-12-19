@@ -44,11 +44,12 @@ import {
 import { closeBookNotes, openBookNotes } from './book-notes.js';
 import { openBookReader } from './book-reader.js';
 import { chapterIndexAt, chapterSubtitle, normalizeChapters } from './computer-chapters.js';
+import { stationLocation, PLAYER_LOCATE_LABEL } from '../lib/player-locate.js';
 import { isComputerItem } from '../lib/item-model.js';
 import { partLabel } from '../lib/media-parts.js';
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
 import { bindSongStar as appBindSongStar } from '../lib/song-star.js';
-import { songStarBlock, starredSongs } from '../lib/starred-songs.js';
+import { stationSongBlock, starredSongs } from '../lib/starred-songs.js';
 import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from '../lib/favorite-groups.js';
 import { closeCategoryMenu, toggleCategoryMenu } from './library/card-category.js';
@@ -69,7 +70,7 @@ import {
 import { createPlayerWaveform, interactiveSeekLimit } from '../lib/player-waveform.js';
 import { bindDurationToggle, fmtTime, seekArrowKey, updateDuration } from '../lib/player-ui.js';
 import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-clock.js';
-import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/copy-labels.js';
+import { COPIED_SONG_LABEL, COPIED_MS, COPY_FAILED, COPY_SONG_LABEL } from '../lib/copy-labels.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
 import { isTabShown } from '../lib/top-tabs.js';
 import { checkWikipediaTarget, fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';
@@ -275,9 +276,7 @@ export function songView(item, nowPlaying) {
  *  tab names it (withFavoriteName). */
 export function announceable(title, shown) {
   if (!title || !shown) return false;
-  if (songStarBlock(title, typeof shown.title === 'string' ? shown.title : '')) return false;
-  if (shown.__favoriteName === true && songStarBlock(title, shown.originalTitle || '')) return false;
-  return true;
+  return !stationSongBlock(title, shown);
 }
 
 function playedFormat(item, stream) {
@@ -546,24 +545,50 @@ export function mountNowPlaying(host, options = {}) {
     append(make('div', 'np-empty-actions'), libraryBtn, tunerBtn));
 
   const layout = make('div', 'np-layout');
-  const art = make('div', 'np-art');
+  const art = make('div', 'np-art', { id: 'np-art' });
   const artInitials = make('span', 'np-art-initials', { 'aria-hidden': 'true' });
   const artImg = make('img', 'np-art-img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
   // Shown only for a file with more than one embedded picture: quiet arrows and a counter
   // that appear on hover or keyboard focus.
   const artPrev = make('button', 'np-art-nav np-art-prev', {
-    type: 'button', 'aria-label': NOW_PLAYING_ART_TEXT.previous, title: NOW_PLAYING_ART_TEXT.previous,
+    id: 'np-art-prev', type: 'button', 'aria-label': NOW_PLAYING_ART_TEXT.previous, title: NOW_PLAYING_ART_TEXT.previous,
   });
   artPrev.innerHTML = chevronSvg('15 5 8 12 15 19');
   const artNext = make('button', 'np-art-nav np-art-next', {
-    type: 'button', 'aria-label': NOW_PLAYING_ART_TEXT.next, title: NOW_PLAYING_ART_TEXT.next,
+    id: 'np-art-next', type: 'button', 'aria-label': NOW_PLAYING_ART_TEXT.next, title: NOW_PLAYING_ART_TEXT.next,
   });
   artNext.innerHTML = chevronSvg('9 5 16 12 9 19');
   const artCounter = make('span', 'np-art-counter', { 'aria-live': 'polite' });
   artPrev.hidden = true;
   artNext.hidden = true;
   artCounter.hidden = true;
-  append(art, artInitials, artImg, artPrev, artNext, artCounter);
+  const artLocate = make('button', 'np-art-locate', { type: 'button' });
+  append(art, artInitials, artImg, artLocate, artPrev, artNext, artCounter);
+
+  function syncArtLocate() {
+    const item = deps.getCurrentItem();
+    const label = deps.isBrowserLeadingBar?.() ? '' : isComputerItem(item)
+      ? (!item._extra?.computer?.ephemeral && isTabShown('computer', deps.getSettings()) ? PLAYER_LOCATE_LABEL : '')
+      : stationLocation(item, deps.isFavorite)?.label;
+    artLocate.hidden = !label || !deps.locatePlaying;
+    artLocate.title = label || '';
+    artLocate.setAttribute('aria-label', label || '');
+  }
+  let artPress;
+  let artDragged;
+  listen(artLocate, 'pointerdown', event => {
+    artPress = [event.clientX, event.clientY];
+    artDragged = false;
+  });
+  const movedArt = event => artPress && Math.hypot(event.clientX - artPress[0], event.clientY - artPress[1]) > 5;
+  listen(artLocate, 'pointermove', event => { if (event.buttons && movedArt(event)) artDragged = true; });
+  listen(artLocate, 'click', event => {
+    const dragged = event.detail > 0 && (artDragged || movedArt(event));
+    artPress = null;
+    if (dragged || event.defaultPrevented) return;
+    syncArtLocate();
+    if (!artLocate.hidden) deps.locatePlaying(deps.getCurrentItem());
+  });
 
   const info = make('div', 'np-info');
   const kind = make('p', 'np-kind');
@@ -581,10 +606,11 @@ export function mountNowPlaying(host, options = {}) {
   const song = make('section', 'np-song', { 'aria-labelledby': 'np-song-heading' });
   const songText = make('p', 'np-song-title');
   const songStarBtn = make('button', 'np-song-star', { type: 'button', 'aria-pressed': 'false' });
-  songStarBtn.innerHTML = `${STAR_SVG}<span class="np-when-off" aria-hidden="true">Star</span>`
-    + '<span class="np-when-on" aria-hidden="true">Starred</span>';
+  songStarBtn.innerHTML = `${STAR_SVG}<span class="np-when-off" aria-hidden="true">Star song</span>`
+    + '<span class="np-when-on" aria-hidden="true">Song starred</span>';
   songStarBtn.hidden = true;
-  const copyBtn = make('button', 'btn np-copy', { type: 'button' }, COPY_LABEL);
+  const copyBtn = make('button', 'btn np-copy', { type: 'button' }, COPY_SONG_LABEL);
+  copyBtn.title = 'Copy playing song title to clipboard';
   const copyStatus = make('span', 'np-copy-status', { role: 'status' });
   // Says a new song once, politely; the visible line is not a live region,
   // so the tab opening or a title going away is never read out.
@@ -1153,7 +1179,23 @@ export function mountNowPlaying(host, options = {}) {
     }
   }
 
+  let copyRequest = 0;
+  let copyItem;
+  let copyTitle;
+  function resetCopy() {
+    copyRequest++;
+    if (copyTimer !== null) deps.clearTimer(copyTimer);
+    copyTimer = null;
+    setText(copyBtn, COPY_SONG_LABEL);
+    setText(copyStatus, '');
+  }
+
   function renderSong(songPart) {
+    if (copyItem !== current?.id || copyTitle !== songPart.title) {
+      copyItem = current?.id;
+      copyTitle = songPart.title;
+      resetCopy();
+    }
     song.hidden = !songPart.show;
     setText(songText, songPart.text);
     songText.classList.toggle('is-none', !songPart.title);
@@ -2279,6 +2321,8 @@ export function mountNowPlaying(host, options = {}) {
     layout.hidden = v.empty;
     syncMeter();
     if (v.empty) {
+      if (copyItem || copyTitle) resetCopy();
+      copyItem = copyTitle = null;
       root.classList.remove('is-mpv-video');
       syncPicture(null);
       syncBest(null);
@@ -2296,6 +2340,7 @@ export function mountNowPlaying(host, options = {}) {
     setText(category, v.category ? `Category: ${v.category}` : '');
     category.hidden = !v.category;
     renderFavorite(v.favorite, v.category);
+    syncArtLocate();
     setText(artInitials, v.initials);
     artInitials.hidden = !v.initials;
     art.style?.setProperty?.('--ph-hue', String(v.hue));
@@ -2340,22 +2385,24 @@ export function mountNowPlaying(host, options = {}) {
   listen(copyBtn, 'click', async () => {
     const text = songView(deps.getCurrentItem(), deps.getNowPlaying()).title;
     if (!text) return;
+    resetCopy();
+    const request = copyRequest;
     try {
       if (typeof deps.clipboard?.writeText !== 'function') throw new Error('unavailable');
       await deps.clipboard.writeText(text);
     } catch (_) {
-      if (!destroyed) setText(copyStatus, COPY_FAILED);
+      if (!destroyed && request === copyRequest) setText(copyStatus, COPY_FAILED);
       return;
     }
-    if (destroyed) return;
-    setText(copyBtn, COPIED_LABEL);
-    setText(copyStatus, COPIED_LABEL);
+    if (destroyed || request !== copyRequest) return;
+    setText(copyBtn, COPIED_SONG_LABEL);
+    setText(copyStatus, COPIED_SONG_LABEL);
     if (copyTimer !== null) deps.clearTimer(copyTimer);
     copyTimer = deps.setTimer(() => {
       copyTimer = null;
       if (destroyed) return;
-      setText(copyBtn, COPY_LABEL);
-      if (copyStatus.textContent === COPIED_LABEL) setText(copyStatus, '');
+      setText(copyBtn, COPY_SONG_LABEL);
+      if (copyStatus.textContent === COPIED_SONG_LABEL) setText(copyStatus, '');
     }, COPIED_MS);
   });
 
@@ -2363,6 +2410,7 @@ export function mountNowPlaying(host, options = {}) {
   // shows only when what is announced looks like a song.
   const songStar = deps.bindSongStar({
     button: songStarBtn,
+    songLabels: true,
     starred: deps.starred,
     getNowPlaying: deps.getNowPlaying,
     getCurrentItem: shownCurrent,
@@ -2469,6 +2517,7 @@ export function mountNowPlaying(host, options = {}) {
   on(MEDIA_ADVANCING_EVENT, render);
   on(NOW_PLAYING_EVENT, render);
   on('playlists-change', () => {
+    syncArtLocate();
     if (current?.source === 'playlist') renderFacts(view().rows);
   });
   on('favorites-change', refreshStation);
@@ -2483,6 +2532,7 @@ export function mountNowPlaying(host, options = {}) {
   }
   on(BROWSER_BAR_CHANGE, () => render());
   on('settings-change', () => {
+    syncArtLocate();
     syncBackdrop();
     void syncArtFx();
     loudnessEventState = null;
@@ -2633,7 +2683,7 @@ export function mountNowPlaying(host, options = {}) {
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
       announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit,
-      wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artImg, artInitials, artPrev, artNext, artCounter, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
+      wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artLocate, artImg, artInitials, artPrev, artNext, artCounter, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
       tint, scrim, scroller, surpriseBar, details,
       wideWaveformBar, wfCurrent, wfWrap, wfCanvas, wfSeek, wfHoverCard, wfDuration,

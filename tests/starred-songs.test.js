@@ -155,6 +155,12 @@ const song = (title, station = 'Jazz FM', stationId = `id:${station}`) => ({ tit
 test('a title that is not a song cannot be starred: empty, no letters or digits, or the station\'s own name', () => {
   for (const title of ['', '   ', '-', '...', ' - ', '\u266A', '\u200B']) assert.equal(songStarBlock(title, 'Jazz FM'), NOT_A_SONG, JSON.stringify(title));
   for (const name of ['Jazz FM', 'jazz fm', ' JAZZ-FM ', 'Jazz  FM!']) assert.equal(songStarBlock(name, 'Jazz FM'), NOT_A_SONG, name);
+  for (const title of ['Jazz FM - Live', 'Radio Jazz', 'Jazz Radio', 'jazz.fm', 'https://jazz.fm/stream']) {
+    assert.equal(songStarBlock(title, 'Jazz FM'), NOT_A_SONG, title);
+  }
+  const legacy = { starred: T0, ...song('Jazz FM - Live') };
+  assert.equal(makeStarredEntry(legacy), null);
+  assert.equal(parseStarredEntries([legacy]).length, 1);
   for (const title of ['Artist - Song', '1999', 'Jazz FM Theme - Band', '\u00C9dith Piaf - La Vie en rose']) {
     assert.equal(songStarBlock(title, 'Jazz FM'), '', title);
   }

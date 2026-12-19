@@ -1841,3 +1841,59 @@ test('Radio Browser collects the whole directory in the background, including du
   assert.equal(counts.all.textContent, '3301');
   assert.equal(counts['type:radio'].textContent, '3301');
 });
+
+test('locating a station reveals its card and detail through favorites, playlists and a catalog window', async t => {
+  const { locateStation } = await import('../src/modes/library/index.js');
+  const { stationLocation } = await import('../src/lib/player-locate.js');
+  const { loadPlaylists, resetPlaylistCacheForTests } = await import('../src/lib/playlists.js');
+  await resetPlaylistCacheForTests();
+  const state = getState();
+  const favorites = state.favorites;
+  const playlist = view.playlistId;
+  const locatedStation = view.locatedStation;
+  t.after(() => {
+    state.favorites = favorites;
+    view.playlistId = playlist;
+    view.locatedStation = locatedStation;
+    return resetPlaylistCacheForTests();
+  });
+  const item = libraryItem(500, { type: 'radio', source: 'radio-browser', stream_url: 'https://music.example/live' });
+  const saved = { ...item, id: 'playlist:entry', source: 'playlist' };
+  await loadPlaylists(async () => ({ playlists: [{ id: 'list', name: 'Jazz', items: [saved] }] }));
+  withLibraryDom(({ host }) => {
+    ui.sidebar = new FakeNode();
+    let visible;
+    FakeNode.prototype.scrollIntoView = function () { visible = this; };
+    view.personalFilters = {
+      favorites: { query: 'missing', type: ['tv'], category: 'hidden' },
+      playlists: { query: 'missing', type: ['tv'] },
+    };
+    view.items = Array.from({ length: 500 }, (_, i) => libraryItem(i, { source: 'radio-browser' }));
+    view.items.push(item);
+    view.filters.country = 'FR';
+    try {
+      const check = (station, source, id) => {
+        locateStation(stationLocation(station));
+        assert.equal(view.activeSource, source);
+        assert.equal(view.detailItemId, id);
+        assert.equal(visible.dataset.id, id);
+        assert.ok(host.contains(visible));
+        assert.equal(document.activeElement, visible.__open);
+        assert.ok(visible.classList.contains('is-playing'));
+      };
+      state.favorites = [item];
+      check(item, 'favorites', item.id);
+      state.favorites = [];
+      check(item, 'playlists', saved.id);
+      assert.equal(view.playlistId, 'list');
+      check({ ...item, stream_url: 'https://other.example/live' }, 'radio-browser', item.id);
+      assert.ok(view.renderStart > 0);
+      const outside = { ...item, id: 'outside-session', source: 'unlisted-source', stream_url: 'https://other.example/second' };
+      check(outside, 'all', outside.id);
+      assert.equal(view.items.some(entry => entry.id === outside.id), false);
+    } finally {
+      closeDetail();
+      delete FakeNode.prototype.scrollIntoView;
+    }
+  });
+});

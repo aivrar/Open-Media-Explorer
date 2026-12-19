@@ -32,7 +32,7 @@ import {
 import {
   renderResults, renderStatus, updateSidebarCounts, updateSentinelStatus, syncCardStars, syncDidNotPlayMarks,
   syncStreamLabels, filteredItemsForCurrentView, bindLibraryVideoClearance, clearFavoriteSelection, resetFavoriteReorder,
-  markPlayingCard, refreshFailoverBadge,
+  markPlayingCard, refreshFailoverBadge, clearLibraryFilters, mountedCard, revealFilteredItem,
 } from './render.js';
 import { cancelThumbnailHydration, resetThumbnailHydrationScope } from './thumbnails.js';
 import {
@@ -109,6 +109,37 @@ function tryNext() {
   markPlayingCard(view.currentId);
   openDetail(next);
   playLibraryItem(next).catch(() => {});
+}
+
+// Use the same selection and window shift as a sidebar click and a favorite move.
+export function locateStation({ item, source, playlistId }) {
+  const personal = view.personalFilters[source];
+  if (playlistId) view.playlistId = playlistId;
+  const target = !personal && getState().settings.enabledSources[source] === false ? 'all' : source;
+  selectSource(target);
+  if (personal && !filteredItemsForCurrentView(libraryPool()).some(entry => entry.id === item.id)) {
+    Object.assign(personal, { query: '', type: [] });
+    if (source === 'favorites') personal.category = '';
+    syncPersonalControls();
+    renderResults();
+    renderStatus();
+    updateSentinelStatus();
+  } else if (!personal && !filteredItemsForCurrentView().some(entry => entry.id === item.id)) {
+    clearLibraryFilters();
+    view.locatedStation = item;
+    renderResults();
+    updateSentinelStatus();
+  }
+  revealFilteredItem(item.id);
+  const card = mountedCard(item.id);
+  if (card) {
+    markPlayingCard(item.id);
+    card.__open.focus({ preventScroll: true });
+  }
+  // At this width the detail panel covers the card until it closes.
+  const overlaysCard = globalThis.matchMedia?.('(max-width: 980px)').matches === true;
+  openDetail(card?.__item || item, { focus: !card || overlaysCard });
+  card?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 let startTabChosen = false;

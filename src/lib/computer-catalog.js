@@ -74,6 +74,7 @@ export const audiobooksOf = (items) => items.filter((entry) => isAudiobook(entry
 export const videosOf = (items) => items.filter((entry) => entry.kind === 'video');
 
 const normalize = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export { normalize as normalizeCatalogKey };
 
 function entrySearchKey(entry) {
   let key = searchKeys.get(entry);

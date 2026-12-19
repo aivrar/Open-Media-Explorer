@@ -68,18 +68,47 @@ function bare(text) {
   return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
+// Strip only whole qualifiers at the edges, preserving "Jazz FM Theme - Band".
+function stationCore(value) {
+  const words = String(value).normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
+    .match(/[\p{L}\p{N}]+/gu) || [];
+  const qualifier = /^(?:live|radio|fm|am)$/;
+  let start = 0;
+  let end = words.length;
+  while (start + 1 < end && qualifier.test(words[start])) start++;
+  while (end - 1 > start && qualifier.test(words[end - 1])) end--;
+  return words.slice(start, end).join('');
+}
+
 /** '' when `title` can be starred, else NOT_A_SONG: an empty title, one with
  *  no letter or digit, or the station's own name. */
 export function songStarBlock(title, station = '') {
   const text = cleanStarredText(title, SONG_LOG_FIELD_LIMITS.title);
   const plain = bare(text);
   if (!plain) return NOT_A_SONG;
-  if (station && plain === bare(station)) return NOT_A_SONG;
+  // A URL or a bare streaming host (possibly followed by a port/path).
+  if (/^(?:[a-z][a-z\d+.-]*:\/\/|www\.)\S+$/i.test(text)
+      || /^(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(text)) return NOT_A_SONG;
+  const name = bare(station);
+  if (name && plain === name) return NOT_A_SONG;
+  if (name && stationCore(text) === stationCore(station)) return NOT_A_SONG;
   return '';
 }
 
+export function stationSongBlock(title, item) {
+  return songStarBlock(title, item?.title)
+    || (item?.originalTitle && songStarBlock(title, item.originalTitle))
+    || (item?.subtitle && songStarBlock(title, item.subtitle)) || '';
+}
+
 /** A frozen entry, or null when it is not a song that can be starred. */
-export function makeStarredEntry({ starred, title, station, stationId, source } = {}) {
+export function makeStarredEntry(fields) {
+  const entry = readStarredEntry(fields);
+  return entry && !songStarBlock(entry.title, entry.station) ? entry : null;
+}
+
+// A stricter live announcement check must not delete previously saved songs.
+function readStarredEntry({ starred, title, station, stationId, source } = {}) {
   const entry = {
     starred: Number.isFinite(starred) ? Math.round(starred) : NaN,
     title: cleanStarredText(title, SONG_LOG_FIELD_LIMITS.title),
@@ -87,7 +116,7 @@ export function makeStarredEntry({ starred, title, station, stationId, source } 
     stationId: cleanStarredText(stationId, SONG_LOG_FIELD_LIMITS.stationId),
     source: cleanStarredText(source, SONG_LOG_FIELD_LIMITS.source),
   };
-  if (!validTime(entry.starred) || songStarBlock(entry.title, entry.station)) return null;
+  if (!validTime(entry.starred) || !bare(entry.title) || bare(entry.title) === bare(entry.station)) return null;
   return Object.freeze(entry);
 }
 
@@ -97,7 +126,7 @@ export function parseStarredEntries(value) {
   const entries = [];
   for (const item of value.slice(-STARRED_SONGS_LIMIT)) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const entry = makeStarredEntry(item);
+    const entry = readStarredEntry(item);
     if (entry) entries.push(entry);
   }
   return entries;

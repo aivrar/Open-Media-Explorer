@@ -104,6 +104,7 @@ test('no list of sources shows the removed one', async () => {
 
   // No other source file names it, and its adapter is gone.
   const pending = ['src'];
+  const files = [];
   while (pending.length > 0) {
     const dir = pending.pop();
     for (const entry of await readdir(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true })) {
@@ -111,9 +112,16 @@ test('no list of sources shows the removed one', async () => {
       if (entry.isDirectory()) {
         if (entry.name !== 'vendor') pending.push(path);
       } else if (/\.(js|html)$/.test(entry.name) && path !== 'src/lib/sources.js') {
-        assert.doesNotMatch(await read(path), /library-of-congress|Library of Congress/, path);
+        files.push(path);
       }
     }
+  }
+  // Bound the open files while avoiding a serial round trip for every source.
+  const batchSize = 16;
+  for (let start = 0; start < files.length; start += batchSize) {
+    const batch = files.slice(start, start + batchSize);
+    const contents = await Promise.all(batch.map(read));
+    contents.forEach((text, index) => assert.doesNotMatch(text, /library-of-congress|Library of Congress/, batch[index]));
   }
 });
 

@@ -17,7 +17,7 @@ import { NOW_PLAYING_EVENT } from '../src/lib/now-playing.js';
 import { PLAYER_SILENT_CHANGE } from '../src/lib/player.js';
 import { FAVORITE_GROUPS_EVENT } from '../src/lib/favorite-groups.js';
 import { SOURCES } from '../src/lib/sources.js';
-import { COPIED_LABEL, COPY_FAILED, COPY_LABEL } from '../src/lib/song-log-panel.js';
+import { COPIED_SONG_LABEL, COPY_FAILED, COPY_SONG_LABEL } from '../src/lib/copy-labels.js';
 import { fakeMotion, fakeResizeObserverWin } from './helpers/visualizer-fakes.js';
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
@@ -1248,21 +1248,28 @@ test('a playing station: large picture, name, category, song with star and Copy,
   assert.ok(h.view.root.classList.contains('has-picture'));
   // The song, its star (a real song) and Copy.
   assert.equal(parts.songText.textContent, 'Miles Davis - So What');
+  assert.equal(parts.copyBtn.textContent, 'Copy song');
+  assert.equal(parts.copyBtn.title, 'Copy playing song title to clipboard');
+  assert.equal(parts.songStarBtn.getAttribute('aria-label'), 'Star song');
+  assert.equal(parts.songStarBtn.title, 'Save this song to your Song log');
   assert.equal(parts.songStarBtn.hidden, false);
   assert.equal(parts.copyBtn.hidden, false);
   parts.songStarBtn.click();
   assert.equal(h.starred.songs.length, 1);
   assert.equal(h.starred.songs[0].station, 'Jazz FM');
   assert.equal(parts.songStarBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(parts.songStarBtn.getAttribute('aria-label'), 'Song starred');
+  assert.equal(parts.songStarBtn.title, 'Remove this song from your Song log');
+  assert.equal(parts.fav.getAttribute('aria-pressed'), 'true');
   parts.copyBtn.click();
   await settle();
   assert.deepEqual(writes, ['Miles Davis - So What']);
-  assert.equal(parts.copyBtn.textContent, COPIED_LABEL);
-  assert.equal(parts.copyStatus.textContent, COPIED_LABEL);
+  assert.equal(parts.copyBtn.textContent, 'Copied song');
+  assert.equal(parts.copyStatus.textContent, COPIED_SONG_LABEL);
   const copyTimer = [...h.timers].find((timer) => timer.ms === 1500);
   copyTimer.fn();
   h.timers.delete(copyTimer);
-  assert.equal(parts.copyBtn.textContent, COPY_LABEL);
+  assert.equal(parts.copyBtn.textContent, COPY_SONG_LABEL);
   assert.equal(parts.copyStatus.textContent, '');
   // The details.
   const facts = parts.facts.children.map((row) => row.children.map((cell) => cell.textContent));
@@ -3366,4 +3373,64 @@ test('Wikipedia releases reserved space on missing, interrupted, failed and stal
   editorRequest.resolve(article);
   await settle();
   collapsed();
+});
+
+test('artwork follows the station favorite across entry points and ignores station announcements', () => {
+  for (const source of ['radio-browser', 'playlist', 'iptv-org']) {
+    const item = radio({ source, subtitle: 'Evening Jazz' });
+    const located = [];
+    const h = harness({ item, playing: true, favorite: true, names: new Map([[item.id, 'My Jazz']]),
+      extra: { locatePlaying: entry => located.push(entry) } });
+    const { artLocate, fav, songStarBtn } = h.view.parts;
+    for (const title of ['My Jazz - Live', 'Jazz FM Radio', 'Evening Jazz', 'https://jazz.example/live', 'jazz.example']) {
+      h.state.nowPlaying = { itemId: item.id, title };
+      h.bus.emit(NOW_PLAYING_EVENT, h.state.nowPlaying);
+      assert.equal(songStarBtn.hidden, true, title);
+    }
+    assert.equal(artLocate.title, 'Show in Favorites');
+    artLocate.click();
+    fav.click();
+    assert.equal(h.state.favorites.size, 0);
+    assert.equal(fav.getAttribute('aria-pressed'), 'false');
+    assert.equal(artLocate.title, 'Show in Library');
+    artLocate.click();
+    assert.deepEqual(located, [item, item]);
+    h.state.favorites.add(item.id);
+    h.bus.emit('favorites-change');
+    assert.equal(fav.getAttribute('aria-pressed'), 'true');
+    h.view.destroy();
+  }
+});
+
+test('Now Playing artwork locates a saved playlist and leaves the picture arrows independent', async t => {
+  const { resetPlaylistCacheForTests, loadPlaylists } = await import('../src/lib/playlists.js');
+  await resetPlaylistCacheForTests();
+  const item = radio({ source: 'playlist', id: 'playlist:1' });
+  await loadPlaylists(async () => ({ playlists: [{ id: 'list', name: 'News', items: [item] }] }));
+  const located = [];
+  const h = harness({ item, playing: true, extra: { locatePlaying: entry => located.push(entry) } });
+  t.after(() => { h.view.destroy(); return resetPlaylistCacheForTests(); });
+  const { artLocate, artPrev, artNext } = h.view.parts;
+  assert.equal(artLocate.getAttribute('aria-label'), 'Show in My Playlists');
+  artLocate.click();
+  artPrev.click();
+  artNext.click();
+  h.state.item = makeComputerItem({ id: 'drop', kind: 'audio', ephemeral: true });
+  h.bus.emit('current-item', h.state.item);
+  assert.equal(artLocate.hidden, true);
+  assert.deepEqual(located, [item]);
+});
+
+test('an old clipboard completion cannot mark a newly announced song as copied', async t => {
+  const write = Promise.withResolvers();
+  const h = harness({ item: radio(), title: 'First song', clipboard: { writeText: () => write.promise } });
+  t.after(() => h.view.destroy());
+  const { copyBtn, copyStatus } = h.view.parts;
+  copyBtn.click();
+  h.state.nowPlaying = { ...h.state.nowPlaying, title: 'Second song' };
+  h.bus.emit(NOW_PLAYING_EVENT);
+  write.resolve();
+  await settle();
+  assert.equal(copyBtn.textContent, COPY_SONG_LABEL);
+  assert.equal(copyStatus.textContent, '');
 });

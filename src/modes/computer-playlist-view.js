@@ -2,7 +2,8 @@
  * The open Computer session playlist: rename, lock, cue import, and the track list.
  */
 
-import { entryDurationText, formatLabel, sizeText } from '../lib/computer-catalog.js';
+import { entryDurationText, formatLabel, normalizeCatalogKey, sizeText, totalDurationText } from '../lib/computer-catalog.js';
+import { pickSmartPlaylist, smartPlaylistMatches, smartPlaylistPool } from '../lib/computer-smart-playlist.js';
 import { computerSelection } from '../lib/computer-selection.js';
 import { handleListKeydown, mountComputerTable, syncSelectionRemoval } from './computer-table.js';
 
@@ -45,6 +46,217 @@ function formatStart(value) {
   const h = Math.floor(total / 3600);
   const pad = (n) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function smartBuilder(doc, source, submit) {
+  const root = element(doc, 'section', 'computer-smart-playlist');
+  root.setAttribute('aria-label', 'Smart Playlist');
+  function button(text, run) {
+    const node = element(doc, 'button', 'btn', text);
+    node.type = 'button';
+    node.addEventListener('click', run);
+    return node;
+  }
+  function input(type, label) {
+    const node = element(doc, 'input');
+    node.type = type;
+    node.setAttribute('aria-label', label);
+    return node;
+  }
+  function segments(label, options, change) {
+    const group = element(doc, 'div', 'computer-smart-segments');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', label);
+    const buttons = options.map(([value, text], index) => {
+      const node = button(text, () => {
+        buttons.forEach(other => other.setAttribute('aria-pressed', String(node === other)));
+        change(value);
+      });
+      node.setAttribute('aria-pressed', String(!index));
+      group.append(node);
+      return node;
+    });
+    return group;
+  }
+
+  let mediaType = 'music';
+  let pool, matches;
+  const heading = element(doc, 'div', 'computer-smart-row');
+  const favorite = input('checkbox', 'Favorites only');
+  const label = element(doc, 'label');
+  label.append(favorite, element(doc, 'span', '', 'Favorites only'));
+  favorite.addEventListener('change', refresh);
+  heading.append(element(doc, 'strong', '', 'Smart Playlist'), segments('Playlist media type', [
+    ['music', 'Music'], ['videos', 'Videos'], ['audiobooks', 'Audiobooks'], ['all', 'All'],
+  ], value => {
+    mediaType = value;
+    artists.clear();
+    genres.clear();
+    refresh();
+  }), label);
+  const filters = element(doc, 'div', 'computer-smart-filters');
+  function filter(name) {
+    const selected = new Set();
+    const section = element(doc, 'div', 'computer-smart-filter');
+    const bar = element(doc, 'div', 'computer-smart-row');
+    const clearButton = button('Clear', () => {
+      clear();
+      draw();
+      summarize();
+      search.focus();
+    });
+    clearButton.setAttribute('aria-label', 'Clear ' + name);
+    bar.append(element(doc, 'strong', '', name), clearButton);
+    const search = input('search', 'Filter ' + name);
+    search.placeholder = 'Filter ' + name.toLowerCase();
+    const list = element(doc, 'div', 'computer-smart-options');
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', name);
+    section.append(bar, search, list);
+    filters.append(section);
+    let options = [];
+    function clear() {
+      selected.clear();
+      search.value = '';
+    }
+    function draw() {
+      clearButton.hidden = !selected.size;
+      list.replaceChildren();
+      list.scrollTop = 0;
+      const query = normalizeCatalogKey(search.value.trim());
+      const visible = options.filter(option => option.key.includes(query));
+      let offset = 0;
+      function more() {
+        const batch = visible.slice(offset, offset + 100);
+        for (const option of batch) {
+          const row = element(doc, 'label');
+          const check = input('checkbox', option.name);
+          check.checked = selected.has(option.key);
+          check.addEventListener('change', () => {
+            if (check.checked) selected.add(option.key);
+            else selected.delete(option.key);
+            clearButton.hidden = !selected.size;
+            summarize();
+          });
+          row.append(check, element(doc, 'span', '', option.name), element(doc, 'small', '', String(option.count)));
+          list.append(row);
+        }
+        offset += batch.length;
+        if (offset < visible.length) {
+          const next = button('Show more', () => {
+            const index = list.children.length - 1;
+            next.remove();
+            more();
+            list.children[index]?.querySelector('input')?.focus();
+          });
+          list.append(next);
+        }
+      }
+      more();
+      if (!visible.length) list.append(element(doc, 'span', '', 'No results'));
+    }
+    search.addEventListener('input', draw);
+    return {
+      selected, clear,
+      update(values) {
+        options = values;
+        draw();
+      },
+    };
+  }
+  const artists = filter('Artists / Bands');
+  const genres = filter('Genres');
+  const targets = { count: 25, hours: 2 };
+  let mode = 'count';
+  const length = element(doc, 'div', 'computer-smart-row');
+  const slider = input('range', 'Playlist length');
+  const amount = input('number', 'Target songs');
+  const unit = element(doc, 'span');
+  function setMode(value) {
+    mode = value;
+    const hours = mode === 'hours';
+    for (const field of [slider, amount]) {
+      field.min = hours ? '0.25' : '1';
+      field.max = hours ? '24' : '500';
+      field.step = hours ? '0.25' : '1';
+      field.value = String(targets[mode]);
+    }
+    amount.setAttribute('aria-label', hours ? 'Target hours' : 'Target songs');
+    unit.textContent = hours ? 'h' : 'songs';
+    syncTarget();
+  }
+  function syncTarget() {
+    targets[mode] = Number(slider.value);
+    amount.value = mode === 'hours' ? String(targets.hours) : slider.value;
+    slider.setAttribute('aria-valuetext', amount.value + ' ' + unit.textContent);
+    if (matches) updatePreview();
+  }
+  slider.addEventListener('input', syncTarget);
+  amount.addEventListener('input', () => {
+    if (!amount.value || amount.validity?.valid === false) return;
+    slider.value = amount.value;
+    targets[mode] = Number(slider.value);
+    slider.setAttribute('aria-valuetext', slider.value + ' ' + unit.textContent);
+    if (matches) updatePreview();
+  });
+  amount.addEventListener('change', () => {
+    if (amount.value) slider.value = amount.value;
+    syncTarget();
+  });
+  setMode('count');
+  length.append(segments('Length target', [['count', 'Songs'], ['hours', 'Hours']], setMode), slider, amount, unit);
+  const footer = element(doc, 'div', 'computer-smart-row');
+  const status = element(doc, 'span', 'computer-smart-summary');
+  status.setAttribute('role', 'status');
+  const replace = input('checkbox', 'Replace existing tracks');
+  const replaceLabel = element(doc, 'label');
+  replaceLabel.append(replace, element(doc, 'span', '', 'Replace existing tracks'));
+  replace.addEventListener('change', refresh);
+  const create = button('Create playlist', () => {
+    if (create.disabled) return;
+    const { picked, duration } = pickSmartPlaylist(matches, {
+      mode, targetCount: targets.count, targetHours: targets.hours,
+    });
+    submit(picked, duration, mediaType, replace.checked);
+  });
+  create.className += ' computer-smart-create';
+  footer.append(status, replaceLabel, create);
+  root.append(heading, filters, length, footer);
+
+  function summarize() {
+    matches = smartPlaylistMatches(pool, { artists: artists.selected, genres: genres.selected });
+    updatePreview();
+  }
+  function updatePreview() {
+    const { matchCount, totalDuration, timedCount } = matches;
+    const noun = mediaType === 'music' ? 'song' : mediaType === 'videos' ? 'video' : 'track';
+    create.disabled = !(mode === 'hours' ? timedCount : matchCount);
+    if (!matchCount) {
+      status.textContent = 'No local ' + noun + 's match those filters yet.';
+      return;
+    }
+    const average = matchCount ? totalDuration / matchCount : 0;
+    const preview = mode === 'hours'
+      ? (timedCount ? 'Target ' + totalDurationText(Math.min(totalDuration, targets.hours * 3600))
+        + ' from ' + timedCount + ' with known duration' : 'Hours requires tracks with known durations')
+      : 'About ' + totalDurationText(average * Math.min(matchCount, targets.count)) + ' for '
+        + Math.min(matchCount, targets.count) + ' selected';
+    status.textContent = matchCount + ' matching ' + noun + (matchCount === 1 ? '' : 's')
+      + ' (' + totalDurationText(totalDuration) + ' available). ' + preview + '.';
+  }
+  function refresh() {
+    const { items, favorites, excludeIds, offline, missingFiles } = source();
+    replaceLabel.hidden = !excludeIds.size;
+    if (replaceLabel.hidden) replace.checked = false;
+    pool = smartPlaylistPool(items, favorites, {
+      mediaType, favoritesOnly: favorite.checked, excludeIds: replace.checked ? undefined : excludeIds, offline, missingFiles,
+    });
+    artists.update(pool.artists);
+    genres.update(pool.genres);
+    create.textContent = !excludeIds.size ? 'Create playlist' : replace.checked ? 'Replace tracks' : 'Add smart tracks';
+    summarize();
+  }
+  return { root, refresh };
 }
 
 export function mountComputerPlaylist(host, hooks) {
@@ -92,7 +304,10 @@ export function mountComputerPlaylist(host, hooks) {
   const remove = element(doc, 'button', 'btn', 'Remove playlist');
   remove.type = 'button';
   remove.setAttribute('aria-label', 'Remove playlist');
-  header.append(titleWrap, nameInput, count, note, play, shuffle, importCue, file, lock);
+  const smart = element(doc, 'button', 'btn computer-smart-toggle', 'Smart Playlist');
+  smart.type = 'button';
+  smart.setAttribute('aria-expanded', 'false');
+  header.append(titleWrap, nameInput, count, note, play, shuffle, smart, importCue, file, lock);
   (hooks.selectionBar || header).append(removeSelected);
   header.append(remove);
   root.append(header);
@@ -170,6 +385,34 @@ export function mountComputerPlaylist(host, hooks) {
     onPlay: (index) => hooks.onPlay?.(current, currentEntries, index),
     currentId: hooks.currentId,
     technical: typeof hooks.technical === 'function' ? hooks.technical : () => false,
+  });
+
+  let builder;
+  function showBuilder(open) {
+    if (open && !builder) {
+      builder = smartBuilder(doc, () => ({
+        items: [], ...hooks.smartSource?.(), excludeIds: new Set(currentEntries.map(entry => entry.id)),
+      }), (picked, duration, type, replace) => {
+        if (!picked.length || !hooks.onSmart?.(current, picked, duration, type, replace)) return;
+        showBuilder(false);
+        smart.focus?.();
+      });
+      root.append(builder.root);
+      hooks.bindDrop(builder.root, event => hooks.onDrop?.(event, current));
+    }
+    if (!open && builder) {
+      const focused = builder.root.contains(doc.activeElement);
+      builder.root.remove();
+      if (focused) smart.focus?.({ preventScroll: true });
+      builder = null;
+    }
+    smart.setAttribute('aria-expanded', String(open));
+    table.viewport.hidden = open;
+    builder?.refresh();
+  }
+  smart.addEventListener('click', () => {
+    if (!currentEntries.length && builder) builder.root.querySelector?.('button')?.focus();
+    else showBuilder(!builder);
   });
 
   function selectionToken() {
@@ -275,7 +518,7 @@ export function mountComputerPlaylist(host, hooks) {
   // Accept external files over the whole view, keeping reorder feedback
   // and internal track drops scoped to the viewport.
   root.addEventListener('drop', event => {
-    if (event.dataTransfer?.files?.length && !table.viewport.contains(event.target)) hooks.onDrop?.(event, current);
+    if (event.dataTransfer?.files?.length && !builder?.root.contains(event.target) && !table.viewport.contains(event.target)) hooks.onDrop?.(event, current);
   });
   hooks.bindDrop(table.viewport, (event) => {
     if (samePlaylist(hooks.readPayload?.(event))) return;
@@ -296,9 +539,14 @@ export function mountComputerPlaylist(host, hooks) {
     scrollToIndex: table.scrollToIndex,
     topIndex: table.topIndex,
     markPlaying() { table.markPlaying?.(); },
+    markFavorites() { builder?.refresh(); },
     update(playlist, entries, saved) {
       const switched = current?.id !== playlist.id;
-      if (switched) editing = false;
+      const filled = entries.length > 0 && !currentEntries.length;
+      if (switched) {
+        editing = false;
+        showBuilder(false);
+      }
       current = playlist;
       currentEntries = entries;
       const focus = saved && (saved.key != null || saved.anchorKey != null) ? saved : null;
@@ -311,6 +559,7 @@ export function mountComputerPlaylist(host, hooks) {
         action: options => hooks.onPlay?.(playlist, entries, index, options),
       }));
       paint(playlist, entries);
+      showBuilder(!entries.length || Boolean(builder && !filled));
       table.update(rows, null, top, focus);
     },
     destroy() {

@@ -1,9 +1,10 @@
+import { bindShuffleIndicator } from './computer-shuffle-indicator.js';
 import { computerEqControl } from '../lib/eq-computer-controls.js';
 import { folderTarget, itemTarget } from '../lib/eq-computer-pins.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtworkTile } from '../lib/artwork.js';
 import {
-  compareTracks, durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, isAudioSnippet,
+  bitrateText, compareTracks, durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, isAudioSnippet,
   sizeText, sortBy, trackNumber, videoQuality, videoTitle,
 } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, reportOfflineComputerFolder } from '../lib/computer-play.js';
@@ -12,7 +13,9 @@ import {
   peekComputerDragPayload, watchComputerTable, writeComputerDrag,
 } from '../lib/computer-selection.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
-import { mountComputerColumns } from './computer-columns.js';
+import { normalizeComputerTableColumns } from '../lib/computer-table-settings.js';
+import { getState, saveSettings } from '../lib/state.js';
+import { computerTableWheel, mountColumnPicker, mountComputerColumns } from './computer-columns.js';
 import { mountComputerWindow } from './computer-window.js';
 
 const ROW_HEIGHT = 36;
@@ -97,11 +100,26 @@ export function videoColumns(titleSource) {
   ];
 }
 
-const track = { name: 'Track', heading: '#', ariaLabel: 'Track number', key: (entry) => entry.track };
+const track = { name: 'Track', heading: '#', ariaLabel: 'Track number', numeric: true, sortKey: trackNumber, key: (entry) => entry.track };
 export const AUDIO_COLUMNS = [track, ...SONG_COLUMNS];
+
+const genre = { name: 'Genre', key: entry => entry.genre, wrap: true };
+const bitrate = { name: 'Bitrate', key: entry => entry.bitrate, numeric: true, text: bitrateText };
+const columnId = column => column.name.toLowerCase();
+
+// Append optional fields to the sort registry so existing saved sort indices
+// and each layout's custom renderers keep their original meaning.
+export function tableColumnRegistry(defaults, video = false) {
+  const optional = video ? [...VIDEO_COLUMNS, format] : [...AUDIO_COLUMNS, genre, videoSize, bitrate];
+  return defaults.concat(optional.filter(field => !defaults.some(column => column.name === field.name)));
+}
+
+const tableGroups = { songs: 'audio', tracks: 'tracks', 'panel-songs': 'panel', playlist: 'playlist',
+  videos: 'videos', episodes: 'episodes' };
 
 // Sort copies so a table never changes the catalog or an already playing queue.
 export function audioTableSort(columns, redraw, initial) {
+  columns = tableColumnRegistry(columns);
   let choice = initial;
   function apply(entries) {
     if (!choice) return entries;
@@ -169,9 +187,9 @@ export function handleListKeydown(event, table, listId, remove, nudge) {
 }
 
 export function mountComputerTable(host, {
-  columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
+  columns: defaults, label, layout, columnGroup = tableGroups[layout], onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
-  selectionListId, dragSource, reorderDrop, tree = false, folderEntries, selectionStarTitle, eqTarget,
+  selectionListId, dragSource, reorderDrop, tree = false, folderEntries, folderScope, selectionStarTitle, eqTarget,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -184,43 +202,76 @@ export function mountComputerTable(host, {
   const thead = doc.createElement('thead');
   const header = doc.createElement('tr');
   header.setAttribute('aria-rowindex', '1');
-  const columnCount = columns.length + Number(favoritable);
-  const entryTitle = columns.find((column) => column.name === 'Title')?.key || songTitle;
-  if (favoritable) {
-    const th = doc.createElement('th');
-    th.className = 'computer-star-column';
-    th.setAttribute('scope', 'col');
-    th.setAttribute('aria-label', 'Favorite');
-    header.append(th);
+  const registry = columnGroup ? tableColumnRegistry(defaults, ['videos', 'episodes'].includes(columnGroup)) : defaults;
+  const appState = windowOptions?.appState || getState;
+  const preferences = () => normalizeComputerTableColumns(appState()?.settings?.computerTableColumns);
+  const ids = columnGroup && preferences()[columnGroup];
+  const order = ['Grip', 'Track', 'Episode', 'Title', 'Artist', 'Album', 'Genre', 'Year', 'Start',
+    'Length', 'Format', 'Size', 'Quality', 'Bitrate', 'Lists', 'Play', 'Actions'];
+  const choices = columnGroup ? [...registry].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)) : defaults;
+  const fixed = column => column.render || column.action;
+  let columns = ids ? choices.filter(column => fixed(column) || ids.includes(columnId(column))) : defaults;
+  const entryTitle = defaults.find(column => column.name === 'Title')?.key || songTitle;
+  const wheel = computerTableWheel(viewport, header);
+  let sizing, trackButton, headers, columnCount, currentSort;
+  let generation = 0;
+  const picker = columnGroup && mountColumnPicker(header, thead, choices, defaults, changeColumns, () => sizing.reset());
+  function changeColumns(selected, reset) {
+    const value = preferences();
+    if (reset) delete value[columnGroup];
+    else value[columnGroup] = selected.filter(column => !fixed(column)).map(columnId);
+    sizing.destroy();
+    columns = selected;
+    generation++;
+    buildHeader();
+    top.cell.colSpan = bottom.cell.colSpan = columnCount;
+    updateHeader(currentSort);
+    windowed.update(data.length + leading.length);
+    if (appState === getState) saveSettings({ computerTableColumns: value });
+    else (appState().settings ||= {}).computerTableColumns = value;
   }
-  let trackButton;
-  const headers = columns.map((column, index) => {
-    const th = doc.createElement('th');
-    th.setAttribute('scope', 'col');
-    th.dataset.column = column.name.toLowerCase();
-    if (column.ariaLabel) th.setAttribute('aria-label', column.ariaLabel);
-    const heading = column.heading ?? column.name;
-    if (onSort && !column.action) {
-      const button = doc.createElement('button');
-      button.type = 'button';
-      button.textContent = heading;
-      if (column.ariaLabel) button.setAttribute('aria-label', column.ariaLabel);
-      if (column === track) trackButton = button;
-      const sort = () => {
-        if (button.disabled) return;
-        onSort(index);
-        if (inlineHeader && button.isConnected) button.focus({ preventScroll: true });
-      };
-      pressButton(button, sort);
-      button.addEventListener('click', sort);
-      th.append(button);
-    } else th.textContent = heading;
-    header.append(th);
-    return th;
-  });
-  const sizing = mountComputerColumns({
-    table, viewport, headers, columns, layout, tree, favoritable, sortable: Boolean(onSort), eq: !reorderDrop, technical,
-  });
+  function buildHeader() {
+    columnCount = columns.length + Number(favoritable);
+    header.replaceChildren();
+    trackButton = null;
+    if (favoritable) {
+      const th = doc.createElement('th');
+      th.className = 'computer-star-column';
+      th.setAttribute('scope', 'col');
+      th.setAttribute('aria-label', 'Favorite');
+      header.append(th);
+    }
+    headers = columns.map(column => {
+      const th = doc.createElement('th');
+      th.setAttribute('scope', 'col');
+      th.dataset.column = column.name.toLowerCase();
+      if (column.ariaLabel) th.setAttribute('aria-label', column.ariaLabel);
+      const heading = column.heading ?? column.name;
+      if (onSort && !column.action) {
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.textContent = heading;
+        if (column.ariaLabel) button.setAttribute('aria-label', column.ariaLabel);
+        if (column === track) trackButton = button;
+        const sort = () => {
+          if (button.disabled) return;
+          onSort(registry.indexOf(column));
+          if (inlineHeader && button.isConnected) button.focus({ preventScroll: true });
+        };
+        pressButton(button, sort);
+        button.addEventListener('click', sort);
+        th.append(button);
+      } else th.textContent = heading;
+      header.append(th);
+      return th;
+    });
+    picker?.attach(headers.at(-1), columns);
+    sizing = mountComputerColumns({
+      picker: columnGroup, onWidth: wheel,
+      table, viewport, headers, columns, layout, tree, favoritable, sortable: Boolean(onSort), eq: !reorderDrop, technical,
+    });
+  }
+  buildHeader();
   if (inlineHeader) header.className = 'computer-inline-header';
   else {
     thead.append(header);
@@ -634,6 +685,10 @@ export function mountComputerTable(host, {
         action = item.action;
         onToggle = item.onToggle;
         folderRef = item.folder || null;
+        if (folderScope) {
+          this.dispose?.();
+          this.dispose = bindShuffleIndicator(toggle, open, folderScope, () => folderRef).dispose;
+        }
         star?.update(folderEntries(folder), folder.title);
         updateEq(folderTarget(folder));
         this.key = item.key;
@@ -660,6 +715,21 @@ export function mountComputerTable(host, {
     };
   }
 
+  function updateHeader(sort) {
+    sizing.update(data.length + leading.length, rowAt);
+    table.setAttribute('aria-rowcount', data.length + leading.length + Number(!inlineHeader));
+    if (trackButton) {
+      const numbered = row => trackNumber(row.entry ?? row) > 0;
+      trackButton.disabled = !data.some(numbered) && !leading.some(numbered);
+      trackButton.title = trackButton.disabled ? 'No track numbers in this list' : '';
+    }
+    headers.forEach((th, index) => {
+      if (sort?.column === registry.indexOf(columns[index]) && !(columns[index] === track && trackButton?.disabled)) {
+        th.setAttribute('aria-sort', sort.descending ? 'descending' : 'ascending');
+      } else th.removeAttribute('aria-sort');
+    });
+  }
+
   const windowed = mountComputerWindow(viewport, body, {
     ...windowOptions,
     stride: ROW_HEIGHT,
@@ -679,7 +749,7 @@ export function mountComputerTable(host, {
     rowKind(index) {
       const item = rowAt(index);
       if (item.header) return;
-      return item.entry ? 'file' : item.heading ? 'heading' : 'folder';
+      return generation + (item.entry ? 'file' : item.heading ? 'heading' : 'folder');
     },
     makeRow(index, recycled) {
       const item = rowAt(index);
@@ -752,18 +822,8 @@ export function mountComputerTable(host, {
         const { keys, itemsByKey } = fileSelection();
         selection.reconcile(keys, itemsByKey);
       }
-      sizing.update(data.length + leading.length, rowAt);
-      table.setAttribute('aria-rowcount', data.length + leading.length + Number(!inlineHeader));
-      if (trackButton) {
-        const numbered = row => trackNumber(row.entry ?? row) > 0;
-        trackButton.disabled = !data.some(numbered) && !before.some(numbered);
-        trackButton.title = trackButton.disabled ? 'No track numbers in this list' : '';
-      }
-      headers.forEach((th, index) => {
-        if (sort?.column === index && !(columns[index] === track && trackButton?.disabled)) {
-          th.setAttribute('aria-sort', sort.descending ? 'descending' : 'ascending');
-        } else th.removeAttribute('aria-sort');
-      });
+      currentSort = sort;
+      updateHeader(sort);
       const indices = reuse && new Map(next.map((entry, index) => [entry, index]));
       windowed.update(data.length + leading.length, scrollTop, restoreFocus, indices ? (row) => indices.get(row.entry) : undefined);
     },
@@ -772,6 +832,8 @@ export function mountComputerTable(host, {
       windowed.forEachRow((row) => { if (row.item) mark(row); });
     },
     destroy() {
+      picker?.destroy();
+      wheel(0);
       sizing.destroy();
       dropListeners?.abort();
       unwatchMulti();

@@ -343,6 +343,15 @@
 /* A file with several embedded pictures: quiet arrows and a small counter,
    shown while the pointer is over the picture or a button has keyboard focus.
    No fade: this file keeps its motion to the few animations its tests list. */
+.np-art-locate {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.np-art-locate:focus-visible { outline: 3px solid var(--accent); outline-offset: -5px; }
 .np-art-nav {
   appearance: none;
   touch-action: manipulation;

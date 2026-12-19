@@ -1,3 +1,4 @@
+import { syncPlayerDrawer } from './player-drawer.js';
 /**
  * The player bar's own surface: its elements, collapse, the title and the
  * line under it, artwork, the favorite star and Media Session metadata.
@@ -337,7 +338,7 @@ export function createPlayerUi(ctx) {
     bar.classList.toggle('is-collapsed', barCollapsed);
     bar.hidden = barCollapsed;
     const app = document.getElementById('app');
-    app?.classList.toggle('has-player', !barCollapsed);
+    syncPlayerDrawer(app, bar);
     app?.classList.toggle('player-collapsed', barCollapsed);
     if (elements?.barRestore) elements.barRestore.hidden = !barCollapsed;
   }
@@ -404,7 +405,9 @@ export function createPlayerUi(ctx) {
    *  of it is on hover. */
   function setTitleLine(text) {
     elements.title.textContent = text;
-    elements.title.title = text;
+    const locate = elements.title.classList?.contains?.('is-locatable')
+      && elements.title.getAttribute('aria-description');
+    elements.title.title = locate ? `${text} (${locate})` : text;
   }
 
   function setMetaText(item) {

@@ -57,7 +57,7 @@ import { COMPUTER_OFFLINE_TOOLTIP } from '../../lib/computer-play.js';
 import { computerCardSubtitle, playLibraryItem, updateComputerHits } from './computer.js';
 import { syncComputerSource } from './sidebar.js';
 import {
-  contentBadgeText,
+  contentBadgeText, isContentAllowed,
 } from '../../lib/content-rating.js';
 
 // Shared shell refs - set by shell.js once, read here.
@@ -130,6 +130,11 @@ export function filteredItemsForCurrentView(pool = view.items) {
     }
     const local = filteredComputerCache.items;
     if (local.length) combined = [...local, ...items];
+  }
+  const located = view.locatedStation;
+  if (located && !(view.query || '').trim() && !view.filters.type && !view.filters.types.length && !hasBoxFilters()
+      && isContentAllowed(located, getState().settings) && !combined.some(item => item.id === located.id)) {
+    combined = [located, ...combined];
   }
   return view.filters.sort === 'name' ? sortBrowseByName(combined) : combined;
 }
@@ -1396,7 +1401,7 @@ function syncFavoriteOrderControls(ordered) {
 
 /** Keep the moved favorite inside the render window, so its card (and the
  *  button that was pressed) stays mounted after a move across the window edge. */
-function revealFilteredItem(itemId) {
+export function revealFilteredItem(itemId) {
   const filtered = filteredItemsForCurrentView(libraryPool());
   const index = filtered.findIndex((item) => item.id === itemId);
   if (index < 0) return;

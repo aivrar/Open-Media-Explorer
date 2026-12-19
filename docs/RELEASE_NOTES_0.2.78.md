@@ -1,0 +1,20 @@
+# Open Media Explorer v0.2.78
+
+Release date: 2026-12-19
+
+## Highlights
+
+### Film Resume Fix, Now Playing Clarity, Station Artwork Locate, Subfolder Shuffle Badges, Player Bar Slide, Custom Table Columns & Smart Playlist Builder (Issue #10 & Discussion #9)
+- **Film `Resume` button stays hidden while watching (Issue #10 - `src/modes/computer-video-resume.js`, `src/lib/mpv-playback.js`, `src/lib/player.js`):** Stopped the `Resume` button from appearing and ticking live while actively watching a local film or video (HTML5 or MPV, including startup/buffering and stale MPV poll protection), showing it cleanly only once you pause, stop, or switch away.
+- **Clearer Now Playing `Star song` & `Copy song` controls (Issue #10 - `src/modes/now-playing.js`, `src/lib/starred-songs.js`, `src/lib/song-star.js`, `src/lib/copy-labels.js`):** Relabeled the playing-track actions to **`Star song` / `Song starred`** and **`Copy song` / `Copied song`** with clear tooltips, blocked station-name variants and stream URLs from appearing as starrable songs (so already-favorited radio stations never look double-starrable), and guarded delayed clipboard writes across track changes.
+- **Click web radio / online station artwork to jump to its location (Issue #10 - `src/lib/player-locate.js`, `src/main.js`, `src/modes/library/index.js`, `src/modes/now-playing.js`):** Clicking the player-bar artwork/title or Now Playing artwork for an online radio or TV station now navigates straight to its card in **Favorites**, **My Playlists**, or its **Library** source (relaxing blocking filters, revealing and focusing the card, and opening its detail panel).
+- **Live shuffling subfolder indicator (Discussion #9 - `src/modes/computer-shuffle-indicator.js`, `src/modes/computer-browse.js`, `src/modes/computer-table.js`, `src/modes/computer-albums.js`, `src/styles/computer.css`):** Added a high-contrast live shuffle symbol (`11.75:1` contrast) directly on the active subfolder row and folder/album/artist/show card whenever a singular scope is shuffling.
+- **Smooth player bar drawer slide animation (Discussion #9 - `src/lib/player-drawer.js`, `src/lib/player.js`, `src/lib/mpv-playback.js`, `src/styles/base.css`):** Added a smooth `380 ms` slide-in / slide-out drawer transition when playback starts or stops, keeping layout clearance, `inert` focus safety, video dock / MPV bounds, and `@media (prefers-reduced-motion: reduce)` synchronized cleanly.
+- **Customizable Computer table columns, horizontal wheel scroll & smart resizing (Discussion #9 - `src/modes/computer-columns.js`, `src/modes/computer-table.js`, `src/lib/settings.js`, `src/styles/computer.css`):** Added a **Columns** header button and right-click header menu to add or remove metadata columns (Track `#`, Artist, Album, Genre, Year, Length, Format, Size, Bitrate, Quality; `Title` always kept visible) with persisted generic column preferences and `Reset defaults`, added horizontal mouse-wheel scrolling (`Shift+Wheel`, header wheel, or non-vertically-scrolling wide tables), and fixed shrinking a column leftward so remaining columns automatically redistribute to fill 100% of the frame with zero dead right-side space.
+- **Smart Playlist builder (Discussion #9 - `src/lib/computer-smart-playlist.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer.js`, `src/styles/computer.css`):** Added an inline **Smart Playlist** workspace automatically shown inside empty Computer session playlists (and toggled via a **`Smart Playlist`** header button on populated playlists) so you can filter by media type, artists/bands, genres, and favorites-only, pick either a **Songs** count or **Hours** duration target with live matching-pool stats, and fill the playlist randomly with artist variety and zero duplicates while keeping drag-and-drop onto empty playlists intact.
+
+## Downloads
+
+- **Single-file Windows EXE:** `WorldMediaWindows.exe`
+- **Portable ZIP (fast launch):** `WorldMediaWindows-0.2.78-portable.zip`
+- **Checksums:** `SHA256SUMS.txt`

@@ -3775,6 +3775,7 @@ test('Shuffle scope highlights active Computer button and moves highlight betwee
   assert.equal(folderShuffleBtn.getAttribute('aria-pressed'), 'true');
   assert.equal(describeComputerShuffleScope().kind, 'folder');
   assert.equal(describeComputerShuffleScope().label, 'Folder: Pink Floyd');
+  assert.equal(klass(pfCard, 'computer-shuffle-indicator').title, 'Shuffling Pink Floyd');
   assert.equal(describeComputerShuffleScope().shortLabel, 'Folder');
 
   // Opening a different folder shows its Shuffle button NOT active.
@@ -3795,6 +3796,7 @@ test('Shuffle scope highlights active Computer button and moves highlight betwee
   assert.equal(shuffleAllBtn.classList.contains('is-active'), false);
   assert.equal(shuffleAllBtn.getAttribute('aria-pressed'), 'false');
   assert.equal(pfShuffleAgain.classList.contains('is-active'), false);
+  assert.equal(klass(pfCard, 'computer-shuffle-indicator'), undefined);
   assert.equal(pfShuffleAgain.getAttribute('aria-pressed'), 'false');
 
   // Toggling shuffle back on restores the Pink Floyd folder highlight (scope preserved on queue).
@@ -4375,5 +4377,191 @@ test('video and audiobook folder cards stay in sync with the folder detail star'
     assert.equal(getState().favorites.length, 0);
     event(text(host, 'Back'));
     assert.equal(klass(cardsOf(host)[0].parentElement, 'computer-star').getAttribute('aria-pressed'), 'false');
+  }
+});
+
+test('movie Resume follows startup, play, pause, switch and stop without live ticks', async t => {
+  const { setCurrentItem, setPlaying, setStartingVideo } = await import('../src/lib/state.js');
+  bookStorage(t);
+  const movie = video('movie', { duration: 3600 });
+  const item = makeComputerItem(movie);
+  const { host, doc } = setup(t, { items: [movie], folders: saved });
+  t.after(() => { setStartingVideo(null); setPlaying(false); setCurrentItem(null); });
+  event(text(host, 'Videos 1'));
+  select(host, 'Video view', 'videos');
+  const row = tableRows(host)[0];
+  const resume = () => klass(row, 'computer-video-resume');
+  const save = seconds => rememberPartResume(item.id, 'file', seconds, partResumeGeneration());
+  save(200);
+  resume().focus();
+  setStartingVideo(item.id);
+  assert.equal(doc.activeElement, row);
+  setCurrentItem(item);
+  assert.equal(resume(), undefined);
+  setPlaying(true);
+  setStartingVideo(null);
+  save(300);
+  assert.equal(resume(), undefined);
+  setPlaying(false);
+  assert.equal(resume().textContent, 'Resume 5:00');
+  setPlaying(true);
+  save(400);
+  assert.equal(resume(), undefined);
+  setCurrentItem({ id: 'computer:other' });
+  assert.equal(resume().textContent, 'Resume 6:40');
+  setCurrentItem(item);
+  assert.equal(resume(), undefined);
+  setCurrentItem(null);
+  assert.equal(resume().textContent, 'Resume 6:40');
+});
+
+test('column picker keeps sort fields stable across visibility changes, remount and resets', async t => {
+  const { normalizeSettings } = await import('../src/lib/state.js');
+  const { resetComputerSessionViewForTests } = await import('../src/modes/computer.js');
+  resetComputerSessionViewForTests();
+  const { host, doc, app } = setup(t, { items: [
+    audio('A', { size: 9999, bitrate: 128000, genre: 'Rock' }),
+    audio('B', { size: 100, bitrate: 320000, genre: 'Jazz' }),
+  ] });
+  select(host, 'Music view', 'songs');
+  const header = () => tag(host, 'thead').children[0];
+  const fields = () => dataCells(header()).map(th => th.dataset.column);
+  const defaults = fields();
+  const dialog = () => klass(doc.body, 'computer-columns-picker');
+  assert.equal(event(header(), 'contextmenu').defaultPrevented, true);
+  assert.equal(labelled(dialog(), 'Title').disabled, true);
+  assert.equal(labelled(dialog(), 'Title').checked, true);
+  for (const name of ['Size', 'Genre', 'Artist', 'Bitrate', 'Year', 'Format']) {
+    const input = labelled(dialog(), name);
+    assert.ok(input, name + ' missing from ' + children(dialog()).map(node => node.getAttribute('aria-label')).filter(Boolean));
+    input.checked = !input.checked;
+    event(input, 'change');
+    assert.equal(fields().includes(name.toLowerCase()), input.checked);
+  }
+  assert.deepEqual(app.settings.computerTableColumns.audio, fields());
+  assert.deepEqual(normalizeSettings({ computerTableColumns: {
+    audio: ['artist', 'artist', 'computer:local', 'D:\\Music', 'quality'], videos: ['bitrate', 'size'],
+    'D:\\Music': ['title'], playlist: 'bad',
+  } }).computerTableColumns, { audio: ['title', 'artist'], videos: ['title', 'size'] });
+  event(doc, 'keydown', { key: 'Escape' });
+  assert.equal(dialog(), undefined);
+  assert.equal(doc.activeElement, labelled(host, 'Columns'));
+  event(text(header(), 'Size'));
+  assert.deepEqual(songTitles(host), ['B', 'A']);
+  assert.equal(text(header(), 'Size').parentElement.getAttribute('aria-sort'), 'ascending');
+  event(text(header(), 'Bitrate'));
+  assert.deepEqual(songTitles(host), ['A', 'B']);
+  const saved = fields();
+  select(host, 'Music view', 'albums');
+  select(host, 'Music view', 'songs');
+  assert.deepEqual(fields(), saved);
+  event(labelled(host, 'Columns'));
+  event(text(dialog(), 'Reset defaults'));
+  assert.deepEqual(fields(), defaults);
+  assert.deepEqual(app.settings.computerTableColumns, {});
+  event(doc, 'pointerdown', { target: host });
+  assert.equal(dialog(), undefined);
+});
+
+test('manual shrink, drag expansion, fit, reset and wheel gestures respect viewport boundaries', async t => {
+  const { mountComputerTable, SONG_COLUMNS } = await import('../src/modes/computer-table.js');
+  const { doc } = setup(t, {});
+  const host = doc.createElement('div');
+  const table = mountComputerTable(host, {
+    columns: SONG_COLUMNS, layout: 'songs', label: 'Songs', technical: () => false, currentId: () => '',
+    windowOptions: { appState: () => ({ settings: {} }) },
+  });
+  const view = table.viewport;
+  view.clientWidth = 1300;
+  table.update([audio('Song')]);
+  const handle = labelled(host, 'Resize Title');
+  const widths = () => tag(host, 'colgroup').children.map(col => parseInt(col.style.width, 10));
+  const total = () => widths().reduce((a, b) => a + b);
+  const original = widths();
+  event(handle, 'keydown', { key: 'ArrowLeft' });
+  assert.equal(widths()[1], original[1] - 10);
+  assert.equal(total(), view.clientWidth);
+  event(handle, 'dblclick');
+  assert.equal(total(), view.clientWidth);
+  event(labelled(host, 'Columns'));
+  event(text(doc.body, 'Reset column widths'));
+  assert.deepEqual(widths(), original);
+  event(doc, 'keydown', { key: 'Escape' });
+  handle.setPointerCapture = () => {};
+  event(handle, 'pointerdown', { pointerId: 1, button: 0, clientX: 200 });
+  event(handle, 'pointermove', { pointerId: 1, clientX: 100 });
+  assert.equal(total(), view.clientWidth);
+  event(handle, 'pointermove', { pointerId: 1, clientX: 500 });
+  event(handle, 'pointerup', { pointerId: 1 });
+  assert.equal(total(), 1600);
+  view.scrollWidth = total();
+  view.scrollHeight = 900;
+  const wheel = extra => event(view, 'wheel', { deltaY: 50, ...extra }).defaultPrevented;
+  assert.equal(wheel({}), false);
+  assert.equal(wheel({ shiftKey: true }), true);
+  assert.equal(view.scrollLeft, 50);
+  assert.equal(wheel({ target: handle }), true);
+  assert.equal(view.scrollLeft, 100);
+  assert.equal(wheel({ deltaX: 12 }), false);
+  view.scrollHeight = view.clientHeight + 1;
+  assert.equal(wheel({ deltaMode: 1, deltaY: 2 }), true);
+  assert.equal(view.scrollLeft, 132);
+  assert.equal(wheel({ deltaY: 400 }), true);
+  assert.equal(view.scrollLeft, 300);
+  assert.equal(wheel({}), false);
+  assert.equal(wheel({ shiftKey: true }), false);
+  assert.equal(wheel({ shiftKey: true, deltaY: -10 }), true);
+  assert.equal(view.scrollLeft, 290);
+  event(handle, 'dblclick');
+  assert.equal(total(), 1300);
+  event(handle, 'keydown', { key: 'ArrowRight' });
+  table.destroy();
+  assert.equal(getEventListeners(view, 'wheel').length, 0);
+});
+
+test('video picker preserves the title, formats, manual refit and dialog cleanup', async t => {
+  const { mountComputerTable, VIDEO_COLUMNS } = await import('../src/modes/computer-table.js');
+  const { doc } = setup(t, {});
+  const host = doc.createElement('div');
+  const app = { settings: { computerTableColumns: { audio: ['title', 'genre'] } } };
+  const table = mountComputerTable(host, {
+    columns: VIDEO_COLUMNS, layout: 'videos', label: 'Videos', technical: () => false, currentId: () => '',
+    windowOptions: { appState: () => app },
+  });
+  const rows = [video('Movie', { year: 2020, ext: 'mp4' })];
+  table.update(rows);
+  event(tag(host, 'thead'), 'contextmenu');
+  const dialog = klass(doc.body, 'computer-columns-picker');
+  assert.equal(labelled(dialog, 'Bitrate'), undefined);
+  for (const name of ['Format', 'Quality', 'Year', 'Size', 'Length']) {
+    const check = labelled(dialog, name);
+    check.checked = !check.checked;
+    event(check, 'change');
+  }
+  assert.deepEqual(app.settings.computerTableColumns, { audio: ['title', 'genre'], videos: ['title', 'format'] });
+  assert.deepEqual(dataCells(tableRows(host)[0]).map(cell => cell.dataset.column), ['title', 'format']);
+  for (const name of ['Title', 'Format']) event(labelled(host, 'Resize ' + name), 'dblclick');
+  table.viewport.clientWidth = 1440;
+  table.update(rows);
+  assert.equal(tag(host, 'table').style.width, '1440px');
+  const format = labelled(dialog, 'Format');
+  format.checked = false;
+  event(format, 'change');
+  event(labelled(host, 'Resize Title'), 'keydown', { key: 'ArrowLeft' });
+  assert.equal(tag(host, 'table').style.width, '1440px');
+  table.destroy();
+  assert.equal(klass(doc.body, 'computer-columns-picker'), undefined);
+});
+
+test('portable column preferences omit all non-generic values even before settings load', async () => {
+  const { portableProfileValue } = await import('../src/lib/profile-storage.js');
+  const raw = JSON.stringify({ theme: 'dark', computerTableColumns: {
+    audio: ['C:/Music', 'computer:local', 'dropped:test', 'genre', 'genre', { title: 'secret' }],
+    videos: ['bitrate', 'size'], 'C:/Music': ['title'],
+  } });
+  for (const key of ['worldmedia.settings.v1', 'worldmedia.settings-extra.v1']) {
+    assert.deepEqual(JSON.parse(portableProfileValue(key, raw)), {
+      theme: 'dark', computerTableColumns: { audio: ['title', 'genre'], videos: ['title', 'size'] },
+    });
   }
 });

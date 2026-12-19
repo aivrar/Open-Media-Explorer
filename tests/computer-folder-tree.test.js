@@ -628,3 +628,37 @@ test('sorting the folder tree keeps directories first and orders expanded and lo
   assert.deepEqual(files.map(entry => entry.id), ['Two', 'One']);
   assert.equal(index, 1);
 });
+
+test('shuffle follows only the active subfolder, including after row reuse', async t => {
+  const { setComputerQueue, clearComputerQueue, setComputerShuffle } = await import('../src/lib/computer-play.js');
+  t.after(() => { clearComputerQueue(); setComputerShuffle(false); });
+  const { host, library, flushFrame } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  const badge = node => klass(node, 'computer-shuffle-indicator');
+  const shuffle = text(klass(panel, 'computer-album-actions'), 'Shuffle');
+  const activate = key => setComputerQueue({
+    entries: libraryItems(), index: 0, shuffled: true, scope: { kind: 'folder', key: 'folder:' + key },
+  });
+  const [first, second] = toggles(panel);
+  const firstKey = first.dataset.folderKey;
+  activate(firstKey);
+  assert.equal(shuffle.getAttribute('aria-pressed'), 'false');
+  assert.equal(badge(first).getAttribute('aria-label'), 'Shuffling My Own Prison');
+  activate(second.dataset.folderKey);
+  assert.equal(badge(first), undefined);
+  assert.equal(badge(second).title, 'Shuffling Weathered');
+  activate(firstKey);
+  const extra = Array.from({ length: 300 }, (_, i) => track('Extra ' + i, 'Creed/My Own Prison/' + i + '.flac'));
+  library.change({ items: [...libraryItems(), ...extra], revision: 2 });
+  event(labelled(panel, 'Expand folder'));
+  const songs = regions(panel, 'Folder songs');
+  for (const top of [303 * 36, 0]) {
+    songs.scrollTop = top;
+    event(songs, 'scroll');
+    flushFrame();
+    assert.equal(badge(panel)?.title, top ? undefined : 'Shuffling My Own Prison');
+  }
+  clearComputerQueue();
+  assert.equal(badge(panel), undefined);
+});

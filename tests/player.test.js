@@ -88,6 +88,11 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
 
   const player = await import(`../src/lib/player.js?phase1=${Date.now()}`);
   player.initPlayer();
+  const assertDrawer = open => {
+    assert.equal(elements['player-bar'].inert, !open);
+    assert.equal(elements.app.classList.contains('has-player'), open);
+  };
+  assertDrawer(false);
   const unregisterBrokenNext = player.registerBrokenNextProvider(() => true);
   t.after(unregisterBrokenNext);
 
@@ -204,6 +209,7 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
 
   const audioItem = item('audio-one', 'audio', 'audio');
   await player.playItem(audioItem);
+  assertDrawer(true);
   assertPlaying(elements, true);
   assert.equal(mediaPriorities.at(-1), true);
 
@@ -435,6 +441,7 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   player.stop();
   assertPlaying(elements, false);
   assert.equal(mediaPriorities.at(-1), false);
+  assertDrawer(false);
   assert.equal(elements['player-bar'].classList.contains('is-idle'), true);
   assert.equal(elements['player-seek'].disabled, true);
   assert.equal(elements['player-time'].textContent, '--:--');
@@ -1090,3 +1097,11 @@ function assertPlaying(elements, expected) {
   assert.equal(elements['player-play'].title, expected ? 'Pause' : 'Play');
   assert.equal(elements['player-play'].getAttribute('aria-pressed'), expected ? 'true' : 'false');
 }
+
+test('the player and dock share a drawer transition only when motion is allowed', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  assert.match(css, /#app:not\(\.has-player\):not\(\.player-collapsed\) \{ --player-h: 0px;/);
+  assert.match(css, /#app:not\(\.has-player\) #player-bar \{[^}]*translateY\(100%\)[^}]*pointer-events: none/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*#app \{ transition: --player-h 380ms[^}]*\}\s*#player-bar \{[^}]*transform 380ms/);
+});

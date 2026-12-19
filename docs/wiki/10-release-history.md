@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.78 (2026-12-19)
+
+**Smart Playlist Builder, Custom Table Columns & Smart Resizing, Smooth Player Drawer, Shuffle Badges & Issue #10 Fixes:**
+Hid the film `Resume` button while actively watching (HTML5 and MPV) so it appears only after pause/stop/switch, clarified Now Playing controls (`Star song`, `Copy song`) and blocked station-name variants from song starring, and enabled clicking web radio / TV station artwork or title to jump straight to its card in Favorites, My Playlists, or Library. Added live shuffle indicator badges on shuffling subfolder rows and cards, a smooth `380 ms` bottom player-bar drawer slide animation (respecting `prefers-reduced-motion`), customizable Computer table columns with horizontal mouse-wheel scrolling and zero-dead-space smart resizing, and an inline **Smart Playlist** builder for generating randomized local playlists by artists, genres, song count, or hours.
+[Release notes](../RELEASE_NOTES_0.2.78.md)
+
 ## v0.2.77 (2026-12-19)
 
 **Local Video Picture Adjustments, Non-Click-Through EQ Undo Toast, Smart `#` Sort & Computer Collection Stars (Issue #10 & Discussion #9):**
