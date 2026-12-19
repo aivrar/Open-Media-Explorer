@@ -444,6 +444,15 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   resetMpvClientForTests();
   resetMpvPlaybackForTests();
   const { document, elements } = createPlayerDom();
+  for (const id of ['player-picture-slot', 'player-picture', 'picture-panel', 'picture-scope', 'picture-fit',
+    'picture-scope-channel', 'picture-session-note', 'picture-feedback', 'picture-reset',
+    'picture-brightness', 'picture-contrast', 'picture-saturation', 'picture-hue']) {
+    document.register(new FakeElement(id));
+  }
+  const pictureSlot = document.getElementById('player-picture-slot');
+  pictureSlot.toggleAttribute('inert', true);
+  elements['video-el'].style.removeProperty = function (key) { delete this[key]; };
+  storage.setItem('worldmedia.picture.v1', JSON.stringify({ main: { brightness: 125, fit: 'fill' } }));
   const events = new EventTarget();
   document.addEventListener = events.addEventListener.bind(events);
   document.removeEventListener = events.removeEventListener.bind(events);
@@ -647,6 +656,8 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   const controls = () => calls.filter((call) => call.path === '/api/v1/mpv/player/control');
   assert.equal(loads().length, 1);
   assert.equal(loads()[0].body.item_id, ID_A);
+  assert.equal(pictureSlot.hasAttribute('inert'), false);
+  assert.deepEqual(loads()[0].body.picture, { brightness: 125, contrast: 100, saturation: 100, hue: 0, fit: 'fill' });
   assert.equal(loads()[0].body.start, 97);
   assert.equal(loads()[0].body.paused, false);
   assert.equal(loads()[0].body.volume, 80);
@@ -931,6 +942,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.ok(controls().filter((call) => call.body.action === 'stop').length > stopsBeforeMusic);
   assert.equal(isMpvPlaybackActive(), false);
   assert.equal(app.classList.contains('is-mpv'), false);
+  assert.ok(pictureSlot.hasAttribute('inert'));
   assert.equal(appStyle['--picture-ratio'], undefined, 'MPV releases the picture ratio on switch to audio');
   assert.ok(calls.some((call) => call.path === '/api/v1/computer/play' && call.body.id === 'song'));
   player.stop();
@@ -1031,6 +1043,9 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   finishStop();
   await settle(40);
   assert.equal(isMpvPlaybackActive(), false, 'pinning during MPV playback switches to Web Audio');
+  assert.equal(pictureSlot.hasAttribute('inert'), false);
+  assert.equal(elements['video-el'].style.filter, 'brightness(125%)');
+  assert.ok(elements['video-el'].classList.contains('video-fit-fill'));
   assert.equal(htmlOpens(), beforeHandoff + 1);
   assert.equal(player.getCurrentItem()?.id, id);
   assert.match(elements['video-el'].src, new RegExp(ID_A));
@@ -1056,6 +1071,9 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(loads().length, loadsAtOff);
   assert.ok(calls.some((call) => call.path === '/api/v1/computer/play' && call.body.id === ID_A));
   const video = elements['video-el'];
+  assert.equal(pictureSlot.hasAttribute('inert'), false);
+  assert.equal(video.style.filter, 'brightness(125%)');
+  assert.ok(video.classList.contains('video-fit-fill'));
   video.videoWidth = 800;
   video.videoHeight = 600;
   video.emit('loadedmetadata');

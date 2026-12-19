@@ -18,24 +18,29 @@ EDGE = next((path for path in EDGE_LOCATIONS if path.is_file()), None)
 
 @unittest.skipUnless(EDGE and sync_playwright, 'requires Microsoft Edge and Playwright')
 class ComputerVideoLayoutTest(unittest.TestCase):
-    def test_eq_header_and_undo_above_modal_layers(self):
-        def serve(route):
-            path = urlsplit(route.request.url).path.lstrip('/')
-            if path in ('', 'index.html'):
-                html = (SRC / 'index.html').read_text(encoding='ascii')
-                route.fulfill(content_type='text/html', body=html.replace('<script type="module" src="./main.js"></script>', ''))
-                return
-            asset = (SRC / path).resolve()
-            if SRC in asset.parents and 'vendor' not in asset.parts and asset.suffix in ('.js', '.css') and asset.is_file():
-                mime = 'text/javascript' if asset.suffix == '.js' else 'text/css'
-                route.fulfill(path=asset, content_type=mime)
-            else:
-                route.abort()
+    @staticmethod
+    def serve(route):
+        path = urlsplit(route.request.url).path.lstrip('/')
+        if path in ('', 'index.html'):
+            html = (SRC / 'index.html').read_text(encoding='ascii')
+            route.fulfill(content_type='text/html', body=html.replace('<script type="module" src="./main.js"></script>', ''))
+            return
+        if path == 'test-fixtures/fake-computer-stars.js':
+            fixture = SRC.parent / 'tests/helpers/fake-computer-stars.js'
+            route.fulfill(path=fixture, content_type='text/javascript')
+            return
+        asset = (SRC / path).resolve()
+        if SRC in asset.parents and 'vendor' not in asset.parts and asset.suffix in ('.js', '.css') and asset.is_file():
+            mime = 'text/javascript' if asset.suffix == '.js' else 'text/css'
+            route.fulfill(path=asset, content_type=mime)
+        else:
+            route.abort()
 
+    def test_eq_header_and_undo_above_modal_layers(self):
         with sync_playwright() as driver:
             browser = driver.chromium.launch(executable_path=str(EDGE), headless=True)
             page = browser.new_page(viewport={'width': 1200, 'height': 800})
-            page.route('**/*', serve)
+            page.route('**/*', self.serve)
             page.goto('http://computer-video.test/')
             page.evaluate("""async () => {
                 const state = await import('/lib/state.js');
@@ -88,6 +93,145 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                 self.assertTrue(overlay.locator('[data-eq-preset]').evaluate("""select =>
                     select.selectedOptions[0].textContent === 'Rock'
                     && ![...select.options].some(option => option.textContent === 'Manual curve')"""))
+            browser.close()
+
+    def test_picture_clear_toast_and_folder_controls(self):
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(executable_path=str(EDGE), headless=True)
+            page = browser.new_page(viewport={'width': 1200, 'height': 800})
+            page.set_default_timeout(8000)
+            page.route('**/*', self.serve)
+            page.goto('http://computer-video.test/')
+            page.evaluate("""async () => {
+                const {bindPicturePanel} = await import('/lib/picture-panel.js');
+                const {readMpvStageBounds} = await import('/lib/player.js');
+                const {mountFolderBrowser} = await import('/modes/computer-browse.js');
+                const {folderTree} = await import('/lib/computer-catalog.js');
+                const {mountComputerTable, AUDIO_COLUMNS} = await import('/modes/computer-table.js');
+                const {assignComputerPins} = await import('/lib/eq-computer-pins.js');
+                const {loadComputerEqPins} = await import('/lib/eq-store.js');
+                const {fakeComputerStars} = await import('/test-fixtures/fake-computer-stars.js');
+                const state = await import('/lib/state.js');
+                const browserFetch = window.fetch;
+                const server = fakeComputerStars();
+                window.fetch = (url, options) => url === '/api/v1/computer/stars' || url === '/api/v1/session'
+                    ? server.fetch(url, options) : browserFetch(url, options);
+                if (!await state.loadComputerStars()) throw Error('Could not initialize Computer stars');
+                const get = id => document.getElementById(id);
+                get('app').classList.add('has-player', 'has-video', 'is-mpv', 'video-large');
+                get('view-host').dataset.mode = 'computer';
+                get('player-bar').hidden = false;
+                const video = get('video-el');
+                video.hidden = false;
+                bindPicturePanel(video, get)({id:'computer:local', source:'computer', type:'video'});
+                window.nativeVisible = () => readMpvStageBounds(get('video-dock'), video, 'computer').visible;
+                const tree = folderTree([{id:'root', path:'D:/Music'}],
+                    [{id:'song', folder:'root', rel:'Band/Song.flac', kind:'audio', title:'Song'}]);
+                const host = document.createElement('section');
+                host.className = 'computer-root';
+                host.style.cssText = 'width:500px;height:500px';
+                get('view-host').append(host);
+                const folders = mountFolderBrowser(host, tree, null, {kind:'music', query:'', onRenameFolder(){},
+                    currentId:()=>null, technical:()=>false, empty:()=>''});
+                state.subscribe('favorites-change', folders.markFavorites);
+                const pin = 'computer:folder:d:/music/band';
+                window.pin = () => assignComputerPins([pin], 'jazz');
+                window.preset = () => loadComputerEqPins()[pin];
+                const tableHost = document.createElement('section');
+                host.append(tableHost);
+                const table = mountComputerTable(tableHost, {
+                    columns:AUDIO_COLUMNS, onSort(){ window.sortClicks++; },
+                    currentId:()=>null, technical:()=>false,
+                });
+                window.sortClicks = 0;
+                window.showTracks = track => table.update([{id:'song', title:'Song', track}], {column:0});
+                window.contrast = (node, background = node) => {
+                    const context = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+                    function luminance(color) {
+                        context.clearRect(0, 0, 1, 1);
+                        context.fillStyle = color;
+                        context.fillRect(0, 0, 1, 1);
+                        const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+                        if (a !== 255) throw Error('Transparent contrast sample: ' + color);
+                        const linear = channel => channel <= 10.31475 ? channel / 3294.6
+                            : ((channel / 255 + 0.055) / 1.055) ** 2.4;
+                        return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
+                    }
+                    const fg = luminance(getComputedStyle(node).color);
+                    const bg = luminance(getComputedStyle(background).backgroundColor);
+                    return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05);
+                };
+            }""")
+            panel = page.locator('#picture-panel')
+            card = page.locator('.computer-folder-card').first
+            toast = page.locator('#eq-pin-status')
+            track = page.get_by_role('button', name='Track number')
+            for theme, forced in (('dark', 'none'), ('light', 'none'), ('light', 'active')):
+                with self.subTest(theme=theme, forced=forced):
+                    page.emulate_media(forced_colors=forced, reduced_motion='reduce')
+                    page.evaluate('theme => document.documentElement.dataset.theme = theme', theme)
+                    for width in (1200, 760, 340, 1200):
+                        page.set_viewport_size({'width': width, 'height': 800})
+                        panel.evaluate("node => { if (!node.matches(':popover-open')) node.showPopover(); }")
+                        if width > 340:
+                            page.wait_for_function('nativeVisible()')
+                            self.assertTrue(panel.evaluate("""node => {
+                                const panel = node.getBoundingClientRect();
+                                const dock = document.querySelector('#video-dock').getBoundingClientRect();
+                                return panel.right <= dock.left || dock.right <= panel.left
+                                    || panel.bottom <= dock.top || dock.bottom <= panel.top;
+                            }"""))
+                        else:
+                            page.wait_for_function('!nativeVisible()')
+                            self.assertTrue(panel.is_visible())
+                        self.assertTrue(page.locator('#picture-quality-row').is_hidden())
+                    page.wait_for_function("document.activeElement === document.querySelector('#picture-panel')")
+                    panel.evaluate('node => node.hidePopover()')
+                    page.evaluate('pin()')
+                    card.hover()
+                    controls = [card.locator(selector) for selector in
+                                ('.computer-eq-card', '.computer-star', '.computer-folder-rename')]
+                    boxes = [control.bounding_box() for control in controls]
+                    for left, right in zip(boxes, boxes[1:]):
+                        self.assertLess(left['x'] + left['width'], right['x'])
+                    for control in controls:
+                        self.assertGreaterEqual(control.evaluate('node => contrast(node)'), 4.5)
+                    controls[1].click()
+                    self.assertEqual(controls[1].get_attribute('aria-pressed'), 'true')
+                    self.assertGreaterEqual(controls[1].evaluate('node => contrast(node)'), 4.5)
+                    controls[1].click()
+                    self.assertEqual(controls[1].get_attribute('aria-pressed'), 'false')
+                    controls[0].click(button='right')
+                    self.assertGreaterEqual(toast.evaluate('node => contrast(node)'), 4.5)
+                    self.assertGreaterEqual(toast.get_by_role('button', name='Undo').evaluate('node => contrast(node)'), 4.5)
+                    toast.evaluate("""node => {
+                        const r = node.getBoundingClientRect();
+                        const target = document.body.appendChild(document.createElement('button'));
+                        target.id = 'behind-toast';
+                        target.style.cssText = 'position:fixed;z-index:10000;left:' + r.left
+                            + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+                        window.clickThrough = 0;
+                        target.onclick = () => window.clickThrough++;
+                    }""")
+                    toast.click(position={'x': 24, 'y': 16})
+                    self.assertEqual(page.evaluate('clickThrough'), 0)
+                    self.assertIsNone(page.evaluate('preset()'))
+                    page.locator('#behind-toast').evaluate('node => node.remove()')
+                    page.evaluate("document.body.appendChild(document.createElement('dialog')).showModal()")
+                    page.locator('dialog:modal #eq-pin-status button').click()
+                    self.assertEqual(page.evaluate('preset()'), 'jazz')
+                    page.locator('dialog:modal').evaluate('node => node.remove()')
+                    page.evaluate('showTracks(0)')
+                    self.assertTrue(track.is_disabled())
+                    self.assertIsNone(track.locator('..').get_attribute('aria-sort'))
+                    self.assertEqual(track.evaluate('node => getComputedStyle(node).cursor'), 'default')
+                    before = page.evaluate('sortClicks')
+                    track.evaluate('node => node.click()')
+                    self.assertEqual(page.evaluate('sortClicks'), before)
+                    page.evaluate('showTracks(1)')
+                    self.assertTrue(track.is_enabled())
+                    track.click()
+                    self.assertEqual(page.evaluate('sortClicks'), before + 1)
             browser.close()
 
     def test_native_dock_and_resume_controls(self):

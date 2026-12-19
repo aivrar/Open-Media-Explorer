@@ -252,7 +252,7 @@ function setup(t) {
     if (tag === 'button') buttons.push(node);
     return node;
   };
-  document.querySelectorAll = () => buttons;
+  document.querySelectorAll = selector => selector === 'dialog:modal' ? [] : buttons;
   globalThis.document = document;
   globalThis.localStorage = memory();
   t.after(() => { closeEqQuickMenu(); Object.assign(globalThis, old); });
@@ -286,6 +286,10 @@ test('inline and card controls distinguish inheritance, pin, clear, restore focu
   buttons.find(b => b.textContent === 'Clear EQ pin').dispatchEvent(new Event('click'));
   assert.ok(button.classList.contains('is-inherited'));
   assert.equal(document.activeElement, badge);
+  const undo = buttons.findLast(b => b.textContent === 'Undo');
+  undo.dispatchEvent(new Event('click'));
+  assert.equal(loadComputerEqPins()[bookTarget.id], 'custom:fix');
+  assert.ok(badge.classList.contains('is-pinned'));
 });
 
 test('player preset drag uses the in-memory ID when WebView cannot read transfer data', t => {
@@ -391,6 +395,14 @@ test('right-click clears direct Computer pins, closes the menu and explains inhe
     assert.equal(context(), 'Cleared EQ pin from "' + bookTarget.name + '"');
     assert.ok(!menu());
     assert.equal(loadComputerEqPins()[bookTarget.id], undefined);
+    const toast = document.body.children.findLast(node => node.id === 'eq-pin-status');
+    const bodyClick = new Event('click', { bubbles: true });
+    toast.dispatchEvent(bodyClick);
+    assert.ok(bodyClick.cancelBubble);
+    toast.children[0].dispatchEvent(new Event('click'));
+    assert.equal(loadComputerEqPins()[bookTarget.id], 'jazz');
+    assert.ok(button.classList.contains('is-pinned'));
+    context();
     assert.match(context(), /inherited from All Audiobooks \(clear it there\)/);
     assert.equal(loadComputerEqPins()[parent], 'rock');
   }
@@ -398,6 +410,7 @@ test('right-click clears direct Computer pins, closes the menu and explains inhe
 
 test('EQ drop overlay covers artwork, leaves the category label intact and outlines table rows', async () => {
   const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync('src/styles/eq.css', 'ascii'), /\.eq-pin-status\s*\{[^}]*pointer-events: auto/);
   const css = readFileSync('src/styles/base.css', 'ascii');
   const overlay = css.match(/\.is-eq-drop-target > \.eq-drop-border\s*\{([^}]+)\}/)[1];
   for (const rule of ['position: absolute', 'inset: 0', 'z-index: 20', 'pointer-events: none',
@@ -405,4 +418,37 @@ test('EQ drop overlay covers artwork, leaves the category label intact and outli
   assert.match(readFileSync('src/styles/computer.css', 'ascii'), /tr\.is-eq-drop-target::after\s*\{[^}]+border: 3px solid/);
   assert.match(css, /forced-colors: active[^}]*--eq-drop-color: Highlight/);
   assert.match(readFileSync('src/styles/library.css', 'ascii'), /category-chip\.is-eq-pinned::after/);
+});
+
+test('Undo timeout pauses on hover or focus and replacement cancels the previous clear', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { host, buttons } = setup(t);
+  computerEqControl(host, host, bookTarget);
+  const button = buttons[0];
+  function clear(preset) {
+    assignComputerPins([bookTarget.id], preset);
+    button.dispatchEvent(new Event('contextmenu'));
+    return document.body.children.findLast(node => node.id === 'eq-pin-status');
+  }
+  const first = clear('jazz');
+  t.mock.timers.tick(4100);
+  const second = clear('rock');
+  assert.ok(first.removed);
+  t.mock.timers.tick(1000);
+  assert.ok(!second.removed);
+  second.dispatchEvent(new Event('pointerenter'));
+  t.mock.timers.tick(6000);
+  assert.ok(!second.removed);
+  second.contains = () => true;
+  second.dispatchEvent(new Event('focusin'));
+  second.dispatchEvent(new Event('pointerleave'));
+  t.mock.timers.tick(5000);
+  assert.ok(!second.removed);
+  second.contains = () => false;
+  second.matches = () => false;
+  second.dispatchEvent(new Event('focusout'));
+  t.mock.timers.tick(3999);
+  assert.ok(!second.removed);
+  t.mock.timers.tick(1);
+  assert.ok(second.removed);
 });

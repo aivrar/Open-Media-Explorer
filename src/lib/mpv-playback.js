@@ -7,7 +7,7 @@
 import { emit, subscribe } from './state.js';
 import { isVideoSeekKey, seekKeyTarget } from './seek-keys.js';
 import {
-  controlMpv, getMpvPlayerStatus, loadMpvVideo, normalizeMpvBounds, seekMpv, setMpvBounds, stopMpv,
+  controlMpv, getMpvPlayerStatus, loadMpvVideo, normalizeMpvBounds, seekMpv, setMpvBounds, setMpvPicture, stopMpv,
 } from './mpv-client.js';
 
 export const MPV_POLL_MS = 250;
@@ -184,21 +184,30 @@ export function syncMpvSurface({ immediate = true } = {}) {
   }
   const bounds = normalizeMpvBounds(stage);
   const key = JSON.stringify(bounds);
-  if (lastBounds?.key === key) return Promise.resolve();
+  if (lastBounds?.key === key) return lastBounds.pending;
   const write = { key };
   lastBounds = write;
-  return setMpvBounds(bounds, { immediate: immediate || !bounds.visible }).then(status => {
+  write.pending = setMpvBounds(bounds, { immediate: immediate || !bounds.visible }).then(status => {
     if (lastBounds !== write || !bounds.visible) return;
     if (status?.visible !== true) lastBounds = null;
     else bridge?.onSurfaceShown?.();
   }).catch(() => {
     if (lastBounds === write) lastBounds = null;
   });
+  return write.pending;
 }
 
 function patchSnapshot(partial) {
   snapshot = { ...(snapshot || {}), ...partial };
   notify();
+}
+
+function pictureValues({ brightness, contrast, saturation, hue, fit }) {
+  return { brightness, contrast, saturation, hue, fit };
+}
+
+export function updateMpvPicture(picture) {
+  if (live) void setMpvPicture(pictureValues(picture)).catch(() => {});
 }
 
 export function controlMpvPlayback(payload) {
@@ -368,7 +377,8 @@ export async function beginMpvPlayback(spec) {
   void syncMpvSurface();
   notify();
   try {
-    const data = await loadMpvVideo(spec.payload);
+    const picture = spec.picture?.();
+    const data = await loadMpvVideo(picture ? { ...spec.payload, picture: pictureValues(picture) } : spec.payload);
     if (token !== generation) return 'superseded';
     if (spec.still && !spec.still()) {
       sessionActive = false;

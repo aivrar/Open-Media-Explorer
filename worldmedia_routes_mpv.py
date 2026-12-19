@@ -24,7 +24,7 @@ _GET_ONLY = {
     "/api/v1/mpv/player/status",
 }
 _DESTINATIONS = {"portable", "user"}
-_LOAD_FIELDS = {"item_id", "start", "paused", "volume", "muted", "bounds"}
+_LOAD_FIELDS = {"item_id", "start", "paused", "volume", "muted", "bounds", "picture"}
 
 
 def handle_get(handler, server, path: str, query: str):
@@ -100,6 +100,8 @@ def _load(server, body: dict) -> dict:
         raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_MPV_LOAD", "Choose a library video.")
     if not isinstance(body.get("item_id"), str):
         raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_ITEM", "Choose a library video.")
+    if "picture" in body and not isinstance(body["picture"], dict):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Picture settings are invalid.")
     return server.MPV_HOST.load_computer_file(
         server.COMPUTER_FOLDERS,
         body["item_id"],
@@ -107,6 +109,7 @@ def _load(server, body: dict) -> dict:
         paused=body["paused"] if "paused" in body else False,
         volume=body["volume"] if "volume" in body else None,
         muted=body["muted"] if "muted" in body else None,
+        picture=body.get("picture"),
         bounds=body["bounds"] if "bounds" in body else None,
     )
 

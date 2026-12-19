@@ -223,6 +223,31 @@ test('picture settings follow a profile restore and respect the shared size limi
   assert.equal(full.getItem(PICTURE_STORAGE_KEY), null);
 });
 
+test('portable picture profiles strip legacy device keys during export and restore', () => {
+  const value = {
+    main: { brightness: 104 },
+    channels: {
+      'station:public': { fit: 'fill' },
+      'computer:movie': { hue: 50 },
+      'dropped:movie': { hue: 50 },
+      'D:\\private\\movie.mp4': { hue: 50 },
+      '/private/movie.mp4': { hue: 50 },
+      'file:///private/movie.mp4': { hue: 50 },
+    },
+  };
+  const expected = { main: value.main, channels: { 'station:public': { fit: 'fill' } } };
+  // Escaped JSON also reaches the same filter after parsing.
+  const raw = JSON.stringify(value).replace('computer:', '\\u0063omputer:');
+  const local = memoryStorage([[PICTURE_STORAGE_KEY, raw], ['worldmedia.eqcomputerpins.v1', '{}']]);
+  const captured = captureProfileStorage(local);
+  const restored = memoryStorage();
+  assert.deepEqual(Object.keys(captured), [PICTURE_STORAGE_KEY]);
+  assert.deepEqual(JSON.parse(captured[PICTURE_STORAGE_KEY]), expected);
+  assert.equal(restoreProfileStorageValues({ [PICTURE_STORAGE_KEY]: raw }, restored), true);
+  assert.deepEqual(JSON.parse(restored.getItem(PICTURE_STORAGE_KEY)), expected);
+  assert.deepEqual(Object.keys(loadPictureSettings(local).channels), ['station:public']);
+});
+
 test('older channel picture settings inherit the saved all-video quality', () => {
   const storage = memoryStorage([[PICTURE_STORAGE_KEY, JSON.stringify({
     main: { quality: { height: 1080 } },

@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assignEqPin, resolveEqPin } from '../src/lib/eq-station-pins.js';
+import { clearEqOnContext, openEqQuickMenu } from '../src/lib/eq-quick-menu.js';
+import { createFakeDocument } from './helpers/fake-dom.js';
 import { trackEqStations } from '../src/lib/eq-stations.js';
-import { COMPUTER_EQ_KEY, loadComputerEqPins, loadEqState } from '../src/lib/eq-store.js';
+import {
+  COMPUTER_EQ_KEY, loadComputerEqPins, loadEqState, removeCustomEqPreset, saveEqState, setCustomEqPreset,
+} from '../src/lib/eq-store.js';
+import { customEqPresetId } from '../src/lib/eq-presets.js';
 import { EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY } from '../src/lib/profile-storage.js';
 import { captureProfileStorage, restoreProfileStorageValues, cancelScheduledProfileHandoff } from '../src/lib/profile-transfer.js';
 import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
@@ -126,4 +131,58 @@ test('Browse and saved audio pins survive unrelated collection changes', async t
   assert.deepEqual(loadEqState().assignments, { 'iptv-org:new': 'jazz', 'audio:one': 'rock' });
   await loadPlaylists(async () => ({ playlists: [] }), { refresh: true });
   assert.deepEqual(loadEqState().assignments, { 'iptv-org:new': 'jazz' });
+});
+
+test('Undo preserves other pins when a cleared preset is deleted or the target is pinned again', t => {
+  setup(t);
+  const prior = globalThis.document;
+  const doc = globalThis.document = createFakeDocument();
+  t.after(() => { globalThis.document = prior; });
+  const key = 'custom-test';
+  const id = customEqPresetId(key);
+  saveEqState(setCustomEqPreset(loadEqState(), key, 'Custom test', { preamp: 2 }));
+  assert.ok(assignEqPin(group, id));
+  assert.ok(clearEqOnContext(new Event('contextmenu'), group));
+  saveEqState(removeCustomEqPreset(loadEqState(), key));
+  function undo() {
+    const toast = doc.body.children.findLast(node => node.id === 'eq-pin-status');
+    toast.children.find(child => child.textContent === 'Undo').dispatchEvent(new Event('click'));
+    assert.match(doc.body.children.findLast(node => node.id === 'eq-pin-status').textContent, /could not be restored/);
+  }
+  undo();
+  assert.deepEqual(loadEqState().assignments, {});
+  assert.deepEqual(loadComputerEqPins(), {});
+  assert.ok(assignEqPin(group, 'rock'));
+  assert.ok(clearEqOnContext(new Event('contextmenu'), group));
+  assert.ok(assignEqPin(single(local), 'jazz'));
+  undo();
+  assert.deepEqual(loadEqState().assignments, {});
+  assert.deepEqual(loadComputerEqPins(), { [local]: 'jazz' });
+});
+
+test('context and menu Undo restore mixed Library presets without rolling back unrelated changes', t => {
+  const { changes, storage } = setup(t);
+  const prior = globalThis.document;
+  const doc = globalThis.document = createFakeDocument();
+  t.after(() => { globalThis.document = prior; });
+  getState().currentItem = { id: local };
+  const trigger = doc.createElement('button');
+  for (const target of [single('tv:one'), group]) {
+    assignEqPin(single('tv:one'), 'rock');
+    assignEqPin(single('radio:two'), 'night');
+    assignEqPin(single(local), 'jazz');
+    if (target === group) {
+      const menu = openEqQuickMenu(trigger, { target });
+      menu.children[0].children.find(child => child.textContent === 'Clear EQ pin').dispatchEvent(new Event('click'));
+      assert.deepEqual(loadComputerEqPins(), {});
+    } else assert.ok(clearEqOnContext(new Event('contextmenu'), target));
+    assert.equal(loadEqState().assignments['tv:one'], undefined);
+    assignEqPin(single('tv:other'), 'flat');
+    const toast = doc.body.children.findLast(node => node.id === 'eq-pin-status');
+    toast.children.find(child => child.textContent === 'Undo').dispatchEvent(new Event('click'));
+    assert.deepEqual(loadEqState().assignments, { 'tv:one': 'rock', 'radio:two': 'night', 'tv:other': 'flat' });
+    assert.deepEqual(loadComputerEqPins(), { [local]: 'jazz' });
+    assert.equal(changes.at(-1).immediate, target === group);
+    assert.ok(!JSON.stringify(captureProfileStorage(storage)).includes(local));
+  }
 });

@@ -23,6 +23,7 @@ from pathlib import Path
 from worldmedia_computer import _disk_path
 from worldmedia_computer_library import VIDEO_EXTENSIONS
 from worldmedia_computer_subtitles import sidecar_subtitles
+from worldmedia_mpv import mpv_picture_properties
 from worldmedia_mpv_player import (
     MAX_SUBTITLES,
     SUBTITLE_SUFFIXES,
@@ -45,6 +46,7 @@ _CONTROL_FIELDS = {
     "toggle_pause": frozenset(),
     "stop": frozenset(),
     "seek": frozenset({"seconds"}),
+    "picture": frozenset({"picture"}),
     "volume": frozenset({"value"}),
     "mute": frozenset({"muted"}),
     "speed": frozenset({"speed"}),
@@ -341,6 +343,7 @@ class MpvVideoHost:
         paused: object = False,
         volume: object = None,
         muted: object = None,
+        picture: object = None,
         bounds: object = None,
     ) -> dict:
         parsed_bounds = None
@@ -353,6 +356,7 @@ class MpvVideoHost:
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Pause flag is invalid.")
         volume_value = None if volume is None else self._volume_value(volume)
         muted_value = None if muted is None else self._mute_value(muted)
+        self._validate_picture(picture)
         entry_id, media, subtitles = self._resolve_video(computer_folders, item_id)
         self._require_executable()
         self.ensure_panel()
@@ -374,6 +378,7 @@ class MpvVideoHost:
             paused=paused,
             volume=volume_value,
             muted=muted_value,
+            picture=picture,
             external_subtitles=subtitles,
         ))
         with self._lock:
@@ -417,6 +422,11 @@ class MpvVideoHost:
             if seconds < 0:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Seek position is invalid.")
             self._call_player(lambda: self._player.seek(seconds))
+        elif name == "picture":
+            if not isinstance(params.get("picture"), dict):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Picture settings are invalid.")
+            self._validate_picture(params["picture"])
+            self._call_player(lambda: self._player.set_picture(params["picture"]))
         elif name == "volume":
             if "value" not in params:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Volume is invalid.")
@@ -796,6 +806,13 @@ class MpvVideoHost:
             self._ui(self._hide_panel_on_ui)
         except ApiError:
             pass  # A closing form disposes its children.
+
+    @staticmethod
+    def _validate_picture(picture: object) -> None:
+        try:
+            mpv_picture_properties(picture)
+        except ValueError as error:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Picture settings are invalid.") from error
 
     def _call_player(self, fn) -> None:
         try:

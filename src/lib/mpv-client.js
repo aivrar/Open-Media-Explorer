@@ -89,6 +89,7 @@ function createLane(delayMs) {
 }
 
 const seekLane = createLane(MPV_SEEK_DELAY_MS);
+const pictureLane = createLane(32);
 const boundsLane = createLane(MPV_BOUNDS_DELAY_MS);
 
 function clampDpr(value) {
@@ -152,7 +153,7 @@ export function getMpvPlayerStatus(options = {}) {
   return controlRequest('/api/v1/mpv/player/status', options);
 }
 
-const LOAD_FIELDS = ['item_id', 'start', 'paused', 'volume', 'muted', 'bounds'];
+const LOAD_FIELDS = ['item_id', 'start', 'paused', 'volume', 'muted', 'bounds', 'picture'];
 
 export function loadMpvVideo(payload, options = {}) {
   const body = {};
@@ -161,6 +162,7 @@ export function loadMpvVideo(payload, options = {}) {
   }
   seekLane.cancel();
   boundsLane.cancel();
+  pictureLane.cancel();
   return playerRequest('/api/v1/mpv/player/load', body, options);
 }
 
@@ -177,6 +179,10 @@ export function seekMpv(seconds, options = {}) {
   return seekLane.push({ action: 'seek', seconds: value }, request, { immediate });
 }
 
+export function setMpvPicture(picture) {
+  return pictureLane.push({ action: 'picture', picture }, {});
+}
+
 export function setMpvBounds(bounds, options = {}) {
   const immediate = options.immediate === true;
   const request = { ...options };
@@ -187,6 +193,7 @@ export function setMpvBounds(bounds, options = {}) {
 export function stopMpv(options = {}) {
   seekLane.cancel();
   boundsLane.cancel();
+  pictureLane.cancel();
   return controlMpv({ action: 'stop' }, options);
 }
 
@@ -251,4 +258,5 @@ export function resetMpvClientForTests() {
   statusPromise = null;
   seekLane.cancel();
   boundsLane.cancel();
+  pictureLane.cancel();
 }

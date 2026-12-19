@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.76. Learn to install the app, browse ten public sources,
+It covers version 0.2.77. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.76
+## New in 0.2.16 to 0.2.77
+
+- **Local Video Picture Controls, EQ Undo Toast & Collection Stars (v0.2.77):**
+  Adjust Picture brightness, contrast, saturation, hue, and fit on local HTML5
+  and MPV videos, undo accidental EQ pin clears right from a non-click-through
+  toast, skip `#` sorting when tracks have no numbers, and star entire Computer
+  folders, albums, collections, and right-side music tree subfolders in one
+  click.
 
 - **Resizable Tables, Local File Drops, Right-Click EQ Clear & Border Fix (v0.2.76):**
   Computer tables now auto-fit columns with drag/double-click resizing and zero

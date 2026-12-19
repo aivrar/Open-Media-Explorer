@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -56,7 +57,7 @@ TAR_OUTPUT_LIMIT = 8 * 1024 * 1024
 PROBE_TIMEOUT = 15
 LISTING_TIMEOUT = 30
 EXTRACT_TIMEOUT = 120
-USER_AGENT = "WorldMediaWindows/0.2.76"
+USER_AGENT = "WorldMediaWindows/0.2.77"
 ALLOWED_CONTENT_TYPES = frozenset({
     "application/x-7z-compressed",
     "application/octet-stream",
@@ -78,6 +79,33 @@ _TAR_LISTING_RE = re.compile(
 _VERSION_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
 _TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _TEMP_PREFIXES = (".staging-mpv-", ".download-mpv-", ".previous-mpv-")
+
+
+def mpv_picture_properties(picture: dict | None = None) -> dict:
+    """Translate only the five Picture controls into native mpv properties."""
+    if picture is None:
+        picture = {}
+    if not isinstance(picture, dict) or picture.keys() - {"brightness", "contrast", "saturation", "hue", "fit"}:
+        raise ValueError("Invalid picture settings")
+
+    def slider(key, neutral=100, span=100):
+        value = picture.get(key, neutral)
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not neutral - span <= value <= neutral + span:
+            raise ValueError("Invalid picture slider")
+        return value - neutral
+
+    fit = picture.get("fit", "whole")
+    zoom = {"whole": 1, "fill": 1, "zoom-110": 1.10, "zoom-125": 1.25, "zoom-133": 1.33}
+    if not isinstance(fit, str) or fit not in zoom:
+        raise ValueError("Invalid picture fit")
+    return {
+        "brightness": slider("brightness"),
+        "contrast": slider("contrast"),
+        "saturation": slider("saturation"),
+        "hue": slider("hue", 0, 180) / 1.8,
+        "panscan": 1.0 if fit == "fill" else 0.0,
+        "video-zoom": math.log2(zoom[fit]),
+    }
 
 
 class MpvError(RuntimeError):

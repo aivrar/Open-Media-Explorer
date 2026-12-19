@@ -246,6 +246,7 @@ export function mountGroupCards(host, type, entries, {
       artists: item => groupTarget('music', 'artist', item),
       genres: item => groupTarget('music', 'genre', item),
     }[type],
+    groupStar: item => item.entries,
     fileEntry: type === 'audiobooks' ? bookFileEntry : undefined,
     sameItem: sameGroup,
   });
@@ -275,18 +276,22 @@ export function mountBookGroupPage(host, group, {
   const { page, header, focus } = detailPage(host, group, onBack);
   page.className += ' computer-book-group-page';
   const summary = describeBookGroup(group);
+  const star = computerGroupStar(doc, group.entries, group.title);
   header.append(
     titled(element(doc, 'h2', 'computer-detail-title', group.title), group.title, group.error),
     titled(element(doc, 'span', 'computer-quiet', summary.facts), summary.factsTooltip),
+    star.button,
   );
   computerEqControl(header, header, groupTarget('audiobooks', type === 'book-genre' ? 'genre' : 'author', group));
   const cards = mountComputerCards(page, {
     label: type === 'book-genre' ? 'Genre audiobooks' : 'Author audiobooks', describe: describeBook,
     onOpen: (book, index) => open('book', book.key, remember(cards, book, index)),
+    groupStar: book => book.entries,
     loadImage, windowOptions, fileEntry: bookFileEntry, eqTarget: book => containerTarget('audiobooks', book),
   });
   const screen = {
     ...cards, focus,
+    markFavorites() { star.sync(); cards.markFavorites(); },
     updateQuery(text, location) {
       const matches = groupSearch(text);
       const visible = matches ? group.books.filter(matches) : group.books;
@@ -324,15 +329,14 @@ export function mountMusicCollection(host, item, albums, {
   const { page, header, focus } = detailPage(host, item, onBack);
   const title = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.title, item.error);
   header.append(title);
-  const allSongs = item.songs;
+  const allSongs = item.songs || item.entries;
   const sort = audioTableSort(AUDIO_COLUMNS, () => screen.updateQuery(query));
   const scope = type === 'artist' ? artistScope(item) : null;
-  let star;
+  const star = computerGroupStar(doc, allSongs, type);
   let shuffleBtn;
   let playAll;
   const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${item.title}`, `Shuffle ${item.title}`);
   if (type === 'artist') {
-    star = computerGroupStar(doc, allSongs, 'artist');
     page.classList.add('computer-artist-page');
     shuffleBtn = button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true }, scope));
     shuffleBtn.classList.add('computer-shuffle-btn');
@@ -341,9 +345,9 @@ export function mountMusicCollection(host, item, albums, {
     header.append(
       playAll,
       shuffleBtn,
-      star.button,
     );
   }
+  header.append(star.button);
 
   computerEqControl(header, header, groupTarget('music', type === 'genre' ? 'genre' : 'artist', item));
   const artist = type === 'artist';
@@ -410,7 +414,7 @@ export function mountMusicCollection(host, item, albums, {
     },
     markPlaying: table?.markPlaying,
     syncShuffle,
-    markFavorites() { star?.sync(); table?.markFavorites(); },
+    markFavorites() { star.sync(); grid.markFavorites(); table?.markFavorites(); },
     destroy() { grid.destroy(); table?.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved);
@@ -430,6 +434,12 @@ export function folderPlaybackEntries(folder, sort) {
   }
   return entries;
 }
+const folderFavoriteLists = new WeakMap();
+function folderFavoriteEntries(folder) {
+  if (!folderFavoriteLists.has(folder)) folderFavoriteLists.set(folder, folderPlaybackEntries(folder));
+  return folderFavoriteLists.get(folder);
+}
+
 const folderCount = (folder) => folder.trackCount || folder.end - folder.start;
 const folderBooks = new WeakMap();
 // Audiobook folders count books, not files: a ten-part book is one book.
@@ -524,6 +534,7 @@ export function mountFolderBrowser(host, tree, folder, {
   let searchingFolders = false;
   let lastSearchingFolders = false;
   let back;
+  let folderStar;
   let playFolder;
   let shuffleFolder;
   const syncShuffle = () => {
@@ -563,7 +574,8 @@ export function mountFolderBrowser(host, tree, folder, {
     // Audiobooks always play in order, so their folders have no Shuffle.
     shuffleFolder.hidden = isBooks;
     syncShuffle();
-    header.append(back, crumbs, playFolder, shuffleFolder);
+    folderStar = computerGroupStar(doc, folderFavoriteEntries(currentFolder), currentFolder.title);
+    header.append(back, crumbs, playFolder, shuffleFolder, folderStar.button);
     computerEqControl(header, header, folderTarget(currentFolder));
     if (onRenameFolder) {
       const renameBtn = button(doc, 'Rename', (event) => {
@@ -605,6 +617,7 @@ export function mountFolderBrowser(host, tree, folder, {
 
   const grid = mountComputerCards(page, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
+    groupStar: folderFavoriteEntries,
     eqTarget: folderTarget, cardAction: renameCardAction, sameItem: sameFolder,
     describe: (directory) => ({
       subtitle: searchingFolders ? directory.parent?.path : undefined,
@@ -660,7 +673,7 @@ export function mountFolderBrowser(host, tree, folder, {
     revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
     syncShuffle,
-    markFavorites: table.markFavorites,
+    markFavorites() { folderStar?.sync(); grid.markFavorites(); table.markFavorites(); },
     location() {
       const positions = { foldersTop: grid.position(), filesTop: table.viewport.scrollTop };
       const row = grid.focusedRow();
@@ -707,7 +720,10 @@ export function mountFolderBrowser(host, tree, folder, {
     },
     updateData(nextTree, text, location, opts) {
       currentTree = nextTree;
-      if (opts && 'folder' in opts) currentFolder = opts.folder;
+      if (opts && 'folder' in opts) {
+        currentFolder = opts.folder;
+        if (currentFolder) folderStar?.update(folderFavoriteEntries(currentFolder), currentFolder.title);
+      }
       directories = topFolders(currentTree, currentFolder, { isVideo, docked: false });
       searchRoots = currentFolder ? directories : currentTree.roots;
       screen.updateQuery(text, location, opts);
@@ -748,8 +764,8 @@ export function mountGroupedSongs(host, type, item, albums, {
   let entries = original;
   const scope = artist ? artistScope(item) : null;
   const doc = host.ownerDocument;
-  const star = artist ? computerGroupStar(doc, entries, 'artist') : null;
-  const shuffleBtn = star
+  const star = computerGroupStar(doc, entries, type);
+  const shuffleBtn = artist
     ? button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true }, scope))
     : null;
   shuffleBtn?.classList.add('computer-shuffle-btn');
@@ -758,11 +774,11 @@ export function mountGroupedSongs(host, type, item, albums, {
   const { page, cover } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
     loadImage, heroCover, count: songs(entries.length),
     eqTarget: groupTarget('music', artist ? 'artist' : 'genre', item),
-    actions: star ? [
+    actions: artist ? [
       button(doc, 'Play all', () => play(entries, 0, undefined, scope), true),
       shuffleBtn,
       star.button,
-    ] : [],
+    ] : [star.button],
   });
   const columns = trackColumns({ format: 'Mixed' });
   if (artist) columns.splice(2, 0, { ...SONG_COLUMNS[2], wrap: false });
@@ -819,13 +835,15 @@ export function mountFolderSongs(host, folder, {
   playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
   const syncShuffle = () => syncShuffleButton(shuffleFolder, scope, `Shuffling folder ${folder.title}`, `Shuffle folder ${folder.title}`);
   syncShuffle();
+  const star = computerGroupStar(host.ownerDocument, folderFavoriteEntries(folder), folder.title);
   const { page, cover } = musicSongsPage(host, folder, {
-    loadImage, heroCover, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder],
+    loadImage, heroCover, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder, star.button],
     eqTarget: folderTarget(folder),
     count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
   });
   const list = mountComputerTable(page, {
     columns, onSort: sort.onSort, label: 'Folder songs', layout: 'panel-songs', tree: true,
+    folderEntries: folderFavoriteEntries,
     currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
     onPlay: (index, entry, options) => playFolderRow(play, entries, index, folder, options, sort),
   });
@@ -941,6 +959,7 @@ export function mountFolderSongs(host, folder, {
     ...list,
     sortChoice: () => sort.choice,
     syncShuffle,
+    markFavorites() { star.sync(); list.markFavorites(); },
     hasSubfolders: () => (folder.children?.size || 0) > 0,
     allExpanded,
     expandAll,
@@ -1201,8 +1220,8 @@ export function mountBookPage(host, book, {
   });
   header.append(fromStart, extrasBtn, notesBtn);
   hero.append(tile, details);
-  const star = single && chapterList ? computerFileStar(header, first, book.title) : null;
-  if (star) header.append(star.button);
+  const star = single ? computerFileStar(header, first, book.title) : computerGroupStar(doc, book.entries, book.title);
+  header.append(star.button);
   const eqTarget = containerTarget('audiobooks', book);
   const dropRegion = element(doc, 'div', 'computer-detail-drop-region');
   dropRegion.append(header, hero);

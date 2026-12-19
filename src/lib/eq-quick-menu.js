@@ -8,7 +8,8 @@ import { BUILT_IN_EQ_PRESETS, customEqPresetId } from './eq-presets.js';
 import {
   currentComputerPin, effectiveItemEq, sectionTarget,
 } from './eq-computer-pins.js';
-import { assignEqPin, hasStationEqPin, resolveEqPin } from './eq-station-pins.js';
+import { assignEqPin, clearEqPin, hasStationEqPin, resolveEqPin } from './eq-station-pins.js';
+import { watchToastLayer } from './favorite-undo.js';
 import { carriesFiles } from './playlist-drop.js';
 import { applyCurrentEq } from './player.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
@@ -162,8 +163,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     }
     suppressingRefresh = true;
     try {
-      if (assignEqPin(currentTarget, presetId)) {
-        if (!presetId) confirmClear(currentTarget);
+      if (presetId ? assignEqPin(currentTarget, presetId) : clearWithUndo(currentTarget)) {
         closeEqQuickMenu({ restoreFocus: true });
         if (trigger.hidden) trigger.parentElement?.querySelector('.card-open')?.focus();
       } else showPinStatus('EQ pin could not be saved.');
@@ -533,10 +533,13 @@ const presetMime = 'application/x-worldmedia-eq-preset';
 let draggedPreset = '';
 let hovered = null;
 let dropBorder = null;
-let statusTimer;
+let dismissPinStatus;
 
-function confirmClear(target) {
-  showPinStatus('Cleared EQ pin from "' + target.name + '"');
+function clearWithUndo(target, pins, eq) {
+  const restore = clearEqPin(target, pins, eq);
+  if (!restore) return false;
+  showPinStatus('Cleared EQ pin from "' + target.name + '"', restore);
+  return true;
 }
 
 export function clearEqOnContext(event, target) {
@@ -549,22 +552,66 @@ export function clearEqOnContext(event, target) {
   event.stopPropagation();
   closeEqQuickMenu({ restoreFocus: true });
   if (pin && !pin.direct) showPinStatus('EQ is inherited from ' + pin.label + ' (clear it there)');
-  else if (assignEqPin(target, '')) confirmClear(target);
-  else showPinStatus('EQ pin could not be saved.');
+  else if (!clearWithUndo(target, pins, eq)) showPinStatus('EQ pin could not be saved.');
   return true;
 }
 
-function showPinStatus(text) {
-  let status = document.getElementById('eq-pin-status');
-  if (!status) {
-    status = makeEl('div', ['favorite-undo-toast', 'eq-pin-status'], { role: 'status' });
-    status.id = 'eq-pin-status';
-    document.body.appendChild(status);
+function showPinStatus(text, restore) {
+  dismissPinStatus?.();
+  const status = makeEl('div', ['favorite-undo-toast', 'eq-pin-status'], { role: 'status' });
+  status.id = 'eq-pin-status';
+  for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick']) {
+    status.addEventListener(type, event => event.stopPropagation());
   }
   status.textContent = text;
-  clearTimeout(statusTimer);
-  statusTimer = setTimeout(() => status.remove(), 2800);
-  statusTimer.unref?.();
+  status.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  if (restore) {
+    const undo = makeEl('button', ['btn', 'favorite-undo-btn'], { type: 'button' });
+    undo.textContent = 'Undo';
+    undo.addEventListener('click', event => {
+      event.stopPropagation();
+      showPinStatus(restore() ? 'Restored EQ pin' : 'EQ pin could not be restored.');
+    }, { once: true });
+    status.appendChild(undo);
+  }
+  const stopWatching = watchToastLayer(status, document);
+  let timer;
+  let remaining = restore ? 5000 : 2800;
+  let deadline;
+  function dismiss() {
+    if (dismissPinStatus !== dismiss) return;
+    clearTimeout(timer);
+    stopWatching();
+    dismissPinStatus = null;
+    status.remove();
+  }
+  function pause() {
+    if (timer == null) return;
+    clearTimeout(timer);
+    timer = null;
+    remaining = Math.max(0, deadline - Date.now());
+  }
+  function resume() {
+    if (dismissPinStatus !== dismiss || timer != null) return;
+    deadline = Date.now() + remaining;
+    timer = setTimeout(dismiss, remaining);
+    timer.unref?.();
+  }
+  if (restore) {
+    status.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') pause(); });
+    status.addEventListener('focusin', pause);
+    status.addEventListener('pointerleave', () => {
+      if (!status.contains(document.activeElement)) resume();
+    });
+    status.addEventListener('focusout', event => {
+      if (!status.contains(event.relatedTarget) && !status.matches(':hover')) resume();
+    });
+  }
+  dismissPinStatus = dismiss;
+  resume();
 }
 
 function highlight(node) {

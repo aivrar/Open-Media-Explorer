@@ -137,14 +137,20 @@ class BackupContentsTests(BackupTestCase):
 
     def test_picture_settings_go_only_in_extra_profile_and_are_backed_up(self) -> None:
         key = "worldmedia.picture.v1"
-        picture = json.dumps({"main": {"brightness": 115}, "channels": {"tv:one": {"fit": "zoom-125"}}})
-        save_profile_transfer({"worldmedia.favorites.v1": "[]", key: picture}, self.paths)
+        picture = {"main": {"brightness": 115}, "channels": {"tv:one": {"fit": "zoom-125"}}}
+        dirty = {**picture, "channels": {**picture["channels"], "computer:local": {"hue": 15},
+                                       "dropped:local": {"fit": "fill"}, r"D:\private\movie.mkv": {"hue": 15}}}
+        raw = json.dumps(dirty).replace("computer:", r"\u0063omputer:")
+        saved = save_profile_transfer({"worldmedia.favorites.v1": "[]", key: raw}, self.paths)
+        self.assertEqual(json.loads(saved[key]), picture)
+        profile_file = self.state / "profile-preferences-extra.json"
+        profile_file.write_text(json.dumps({"version": 1, "values": {key: raw}}), encoding="ascii")
 
         _, archive = self.backup()
         legacy = json.loads(self.text(archive, DATA + "profile-preferences.json"))
         extra = json.loads(self.text(archive, DATA + "profile-preferences-extra.json"))
         self.assertEqual(legacy["values"], {"worldmedia.favorites.v1": "[]"})
-        self.assertEqual(extra["values"], {key: picture})
+        self.assertEqual(json.loads(extra["values"][key]), picture)
 
     def test_stream_edits_and_imported_backups_round_trip_through_m3u(self) -> None:
         original = "https://tv.example.org/original.m3u8"

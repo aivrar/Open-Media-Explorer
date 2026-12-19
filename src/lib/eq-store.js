@@ -30,10 +30,11 @@ export function saveComputerEqPins(ids, presetId, storage) {
   else target.removeItem(COMPUTER_EQ_KEY);
 }
 
-function computerPinValue(previous, ids, presetId) {
+function computerPinValue(previous, ids, preset) {
   const pins = { ...previous };
   for (const id of ids) {
     if (!isComputerFavoriteId(id)) continue;
+    const presetId = preset instanceof Map ? preset.get(id) : preset;
     if (presetId) pins[id] = presetId;
     else delete pins[id];
   }

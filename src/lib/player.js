@@ -51,7 +51,7 @@ import { decideEmbeddedMpv, embeddedMpvDecision } from './mpv-client.js';
 import {
   beginMpvPlayback, bindMpvPlayback, controlMpvPlayback, endMpvScrub, getMpvScrubPosition,
   getMpvSnapshot, isMpvPlaybackActive, isMpvScrubbing, mpvLoadIsLive, noteMpvScrub, releaseMpvPlayback,
-  seekMpvByKey, seekMpvPlayback, syncMpvSurface,
+  seekMpvByKey, seekMpvPlayback, syncMpvSurface, updateMpvPicture,
 } from './mpv-playback.js';
 import { FAVORITE_GROUPS_EVENT } from './favorite-groups.js';
 import { toggleCategoryMenu } from '../modes/library/card-category.js';
@@ -2689,7 +2689,8 @@ function mpvOverlayOpen(stage = null) {
       for (const node of nodes) {
         if (!node || node.hidden || node.getClientRects?.().length === 0) continue;
         const style = window.getComputedStyle?.(node);
-        if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse') continue;
+        if (style?.display === 'none' || style?.visibility === 'collapse'
+            || (style?.visibility === 'hidden' && !(stage && node.matches?.('.picture-panel.is-placing')))) continue;
         if (!floating || !stage) return true;
         outer ??= stage.getBoundingClientRect?.();
         if (overlapsDock(node.getBoundingClientRect?.(), outer)) return true;
@@ -3050,7 +3051,9 @@ async function routeComputerVideoToMpv(item, options, selection) {
   const muted = elements.audio?.muted === true;
   selectMpvItem(item, start);
   showMpvStage(item);
+  setPictureItem(item);
   const loading = beginMpvPlayback({
+    picture: setPictureItem.picture,
     payload: {
       item_id: itemId,
       start,
@@ -3323,6 +3326,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     });
   }
   currentItem = item;
+  if (keepVideo) setPictureItem(item);
   if (openVideo) {
     // Use catalog dimensions when available, otherwise start at 16:9.
     const ratio = pictureRatio(item._extra?.computer);
@@ -4530,7 +4534,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     },
   });
   videoQuality = createVideoQuality(elements.video, () => setPictureItem.renderQuality?.());
-  setPictureItem = bindPicturePanel(elements.video, $, videoQuality);
+  setPictureItem = bindPicturePanel(elements.video, $, videoQuality, updateMpvPicture, syncMpvSurface);
   bindVideoPicture();
   document.addEventListener('visibilitychange', () => {
     if (computerPlayback?.checkVideo) computerPlayback.videoTime = getActiveEl()?.currentTime;

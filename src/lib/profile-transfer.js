@@ -7,7 +7,7 @@
 import { controlRequest } from './capture-client.js';
 import {
   EQ_STORAGE_KEY, MAX_PROFILE_BYTES, PROFILE_STORAGE_KEYS, portableProfileValue, profileStorageSize, readProfileStorage,
-  REMOVED_FAVORITES_KEY,
+  PICTURE_STORAGE_KEY, REMOVED_FAVORITES_KEY,
 } from './profile-storage.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
 
@@ -228,7 +228,8 @@ function validValues(value) {
   const output = {};
   for (const key of PROFILE_STORAGE_KEYS) {
     if (typeof value[key] !== 'string') continue;
-    const raw = key === REMOVED_FAVORITES_KEY ? portableProfileValue(key, value[key]) : value[key];
+    const raw = key === REMOVED_FAVORITES_KEY || key === PICTURE_STORAGE_KEY
+      ? portableProfileValue(key, value[key]) : value[key];
     if (typeof raw === 'string') output[key] = raw;
   }
   if (profileStorageSize(output) > MAX_PROFILE_BYTES) {

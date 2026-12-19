@@ -1523,6 +1523,42 @@ class PlayerTests(unittest.TestCase):
         values.update(kwargs)
         return MpvPlayer(self.base / "mpv.exe", **values)
 
+    def test_picture_load_live_fit_changes_and_stop(self):
+        media = self.base / "movie.mkv"
+        media.touch()
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        picture = dict(brightness=150, contrast=0, saturation=200, hue=-90, fit="fill")
+        player.load(media, picture=picture)
+
+        def properties():
+            return {cmd[1]: cmd[2] for message in self.ipcs[0].commands
+                    if (cmd := message["command"])[0] == "set_property"}
+
+        expected = dict(brightness=50, contrast=-100, saturation=100, hue=-50, panscan=1.0)
+        expected["video-zoom"] = 0.0
+        for key, value in expected.items():
+            self.assertEqual(properties()[key], value)
+        for percent in (110, 125, 133):
+            player.set_picture(dict(fit=f"zoom-{percent}", hue=47))
+            self.assertEqual(properties()["video-zoom"], math.log2(percent / 100))
+            self.assertEqual(properties()["panscan"], 0.0)
+            self.assertAlmostEqual(properties()["hue"], 47 / 1.8)
+        for invalid in ({"fit": "unsafe"}, {"hue": 181}, {"brightness": True}, {"path": "x"}):
+            with self.assertRaises(MpvPlayerError):
+                player.set_picture(invalid)
+        before = len(self.ipcs[0].commands)
+        with self.assertRaises(MpvPlayerError):
+            player.load(media, picture={"hue": math.nan})
+        self.assertEqual(len(self.ipcs[0].commands), before)
+        player.load(media)
+        for key in expected:
+            self.assertEqual(properties()[key], 0)
+        player.set_picture(picture)
+        player.stop()
+        for key in expected:
+            self.assertEqual(properties()[key], 0)
+
     def test_command_flags_wid_and_spawn_never_use_a_shell(self) -> None:
         headless = build_mpv_command(self.base / "mpv.exe", r"\\.\pipe\worldmedia-mpv-abc", None)
         self.assertIn("--idle=yes", headless)

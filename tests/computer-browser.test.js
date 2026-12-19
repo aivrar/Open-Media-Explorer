@@ -4190,3 +4190,190 @@ test('song columns fit content and resize independently without sorting', async 
   assert.notDeepEqual(cols(), fitted, 'automatic columns adapt to the remounted viewport');
   again.destroy();
 });
+
+test('Track sort follows numbered search hits and ignores clicks without a valid tag', async t => {
+  const { mountFolderBrowser } = await import('../src/modes/computer-browse.js');
+  const { folderTree } = await import('../src/lib/computer-catalog.js');
+  const { doc, win } = setup(t, {});
+  const host = doc.createElement('section');
+  const tree = folderTree(saved, [0, -1, '99bad', '3/12'].map((track, index) =>
+    audio(index === 3 ? 'Tagged' : 'Plain ' + index, { track, rel: index + '.flac' })));
+  const page = mountFolderBrowser(host, tree, tree.roots[0], {
+    kind: 'music', query: '', onBack() {}, windowOptions: { win }, currentId: () => '', technical: () => false,
+  });
+  const header = name => children(host).find(node => node.tagName === 'TH' && node.dataset.column === name);
+  const track = header('track');
+  const button = tag(track, 'button');
+  assert.equal(button.disabled, false);
+  event(button);
+  assert.equal(track.getAttribute('aria-sort'), 'ascending');
+  page.updateQuery('Plain');
+  assert.ok(button.disabled);
+  assert.equal(button.title, 'No track numbers in this list');
+  assert.equal(track.getAttribute('aria-sort'), null);
+  for (const key of ['title', 'artist', 'album', 'length', 'format']) {
+    event(tag(header(key), 'button'));
+    event(button);
+    assert.equal(header(key).getAttribute('aria-sort'), 'ascending');
+  }
+  page.updateQuery('');
+  assert.equal(button.disabled, false);
+  event(button);
+  assert.equal(track.getAttribute('aria-sort'), 'ascending');
+  page.destroy();
+});
+
+test('music group cards, heroes and subfolders share partial and full favorites', async t => {
+  await favoriteStorage(t);
+  const items = ['A', 'B', 'C'].map(id => audio(id, {
+    album: id === 'C' ? 'Other' : 'Record',
+    rel: 'Band/' + (id === 'C' ? 'Other' : 'Record') + '/' + id + '.flac', genre: 'Rock',
+  }));
+  const { host, play } = setup(t, { items }, { appState: getState });
+  event(text(host, 'Music 3'));
+  searchFor(host, 'Search music', '');
+  const check = (button, active) => {
+    assert.equal(button.getAttribute('aria-pressed'), String(active));
+    assert.equal(button.classList.contains('is-fav'), active);
+  };
+  for (const view of ['albums', 'artists', 'genres', 'folders']) {
+    select(host, 'Music view', view);
+    const card = view === 'albums' ? cardsOf(host).find(tile => text(tile, 'Record')) : cardsOf(host)[0];
+    const wrapper = card.parentElement;
+    assert.ok(klass(wrapper, 'computer-eq-card'));
+    if (view === 'folders') assert.ok(klass(wrapper, 'computer-folder-rename'));
+    const star = klass(wrapper, 'computer-star');
+    check(star, false);
+    assert.ok(event(star, 'click', { bubbles: true }).cancelBubble);
+    check(star, true);
+    assert.equal(getState().favorites.length, view === 'albums' ? 2 : 3, view);
+    event(card);
+    const panel = klass(host, 'computer-music-panel');
+    const hero = klass(klass(panel, 'computer-album-actions'), 'computer-star');
+    check(hero, true);
+    if (view === 'albums') {
+      const row = tableRows(panel).find(node => text(node, 'A'));
+      const songStar = klass(row, 'computer-star');
+      event(songStar);
+      check(star, false);
+      check(hero, false);
+      event(songStar);
+      check(star, true);
+      check(hero, true);
+    }
+    if (view === 'folders') {
+      const row = tableRows(panel).find(node => text(node, 'Record'));
+      const sub = klass(klass(row, 'computer-star-column'), 'computer-star');
+      check(sub, true);
+      event(sub);
+      assert.deepEqual(getState().favorites.map(item => item.id), ['computer:C']);
+      check(star, false);
+      check(hero, false);
+      event(hero);
+      check(sub, true);
+    }
+    event(hero);
+    check(star, false);
+    assert.equal(getState().favorites.length, 0);
+    event(text(panel, 'Close'));
+  }
+  assert.equal(play.mock.callCount(), 0);
+  const css = readFileSync('src/styles/computer.css', 'ascii');
+  assert.match(css, /\.computer-folder-card > \.computer-star \{ inset-inline-end: 42px;/);
+  assert.match(css, /\.computer-folder-rename \{[^}]+inset-inline-end: 8px;[^}]+width: 28px;/);
+  assert.match(css, /\.computer-eq-card \{[^}]+inset-inline-start: 6px;/);
+});
+
+test('book author, genre, multi-file book and show cards and headers toggle whole groups', async t => {
+  await favoriteStorage(t);
+  const books = [1, 2].map(track => audio('Part ' + track, { track, ext: 'm4b', artist: 'Writer', genre: 'Mystery' }));
+  const episodes = [1, 2].map(episode => video('Episode ' + episode, {
+    rel: 'Series.S01E0' + episode + '.mkv', season: 1, episode, show: 'Series',
+  }));
+  const { host } = setup(t, { items: [...books, ...episodes] }, { appState: getState });
+  for (const view of ['authors', 'genres', 'books', 'shows']) {
+    const shows = view === 'shows';
+    event(text(host, shows ? 'Videos 2' : 'Audiobooks 2'));
+    select(host, shows ? 'Video view' : 'Audiobook view', view);
+    const card = cardsOf(host)[0];
+    const star = klass(card.parentElement, 'computer-star');
+    event(star);
+    assert.equal(getState().favorites.length, 2, view);
+    assert.equal(star.getAttribute('aria-pressed'), 'true');
+    event(card);
+    const header = klass(klass(host, 'computer-detail-header'), 'computer-star');
+    assert.equal(header.getAttribute('aria-pressed'), 'true');
+    event(header);
+    assert.equal(getState().favorites.length, 0);
+    event(text(host, 'Back'));
+  }
+});
+
+test('reused album cards and folder rows replace their favorite targets', async t => {
+  await favoriteStorage(t);
+  const { mountAlbumGrid } = await import('../src/modes/computer-albums.js');
+  const { mountComputerTable, AUDIO_COLUMNS } = await import('../src/modes/computer-table.js');
+  const { albumsOf } = await import('../src/lib/computer-catalog.js');
+  const { doc, win } = setup(t, {});
+  const host = doc.createElement('div');
+  const options = { windowOptions: { win }, currentId: () => null, technical: () => false };
+  const grid = mountAlbumGrid(host, options);
+  const a = audio('First');
+  const b = audio('Second');
+  grid.update(albumsOf([a]));
+  const star = klass(host, 'computer-star');
+  event(star);
+  grid.markFavorites();
+  assert.equal(star.getAttribute('aria-pressed'), 'true');
+  grid.update(albumsOf([b]), 0, null, { reuse: true });
+  assert.ok(star === klass(host, 'computer-star'));
+  assert.equal(star.getAttribute('aria-pressed'), 'false');
+  event(star);
+  assert.ok(isFavorite('computer:Second'));
+  grid.destroy();
+  const table = mountComputerTable(host, { ...options, tree: true, columns: AUDIO_COLUMNS,
+    layout: 'panel-songs', folderEntries: folder => folder.entries });
+  const bind = entry => table.update([], null, 0, null, [{
+    key: entry.id, folder: { title: entry.title, path: entry.title, entries: [entry] },
+  }]);
+  bind(a);
+  const rowStar = klass(host, 'computer-star');
+  bind(b);
+  const rebound = klass(host, 'computer-star');
+  assert.ok(rowStar === rebound);
+  assert.match(rebound.getAttribute('aria-label'), /Second/);
+  event(rebound);
+  assert.ok(isFavorite('computer:First'));
+  assert.ok(!isFavorite('computer:Second'));
+  table.update([], null, 0, null, [{
+    key: 'offline', folder: { title: 'Offline', path: 'offline', offline: true, entries: [] },
+  }]);
+  assert.ok(rowStar === klass(host, 'computer-star'));
+  assert.equal(rowStar.hidden, true);
+  assert.equal(rowStar.getAttribute('aria-pressed'), 'false');
+  event(rowStar);
+  assert.ok(isFavorite('computer:First'));
+  table.destroy();
+});
+
+test('video and audiobook folder cards stay in sync with the folder detail star', async t => {
+  await favoriteStorage(t);
+  const items = [video('First'), video('Last'), ...['Novel', 'Story'].map(album =>
+    audio(album, { album, ext: 'm4b', rel: 'Books/' + album + '.m4b' }))];
+  const { host } = setup(t, { items }, { appState: getState });
+  for (const [tab, view] of [['Videos 2', 'Video view'], ['Audiobooks 2', 'Audiobook view']]) {
+    event(text(host, tab));
+    select(host, view, 'folders');
+    const card = cardsOf(host)[0];
+    const star = klass(card.parentElement, 'computer-star');
+    event(star);
+    assert.equal(getState().favorites.length, 2);
+    event(card);
+    const header = klass(klass(host, 'computer-detail-header'), 'computer-star');
+    assert.equal(header.getAttribute('aria-pressed'), 'true');
+    event(header);
+    assert.equal(getState().favorites.length, 0);
+    event(text(host, 'Back'));
+    assert.equal(klass(cardsOf(host)[0].parentElement, 'computer-star').getAttribute('aria-pressed'), 'false');
+  }
+});

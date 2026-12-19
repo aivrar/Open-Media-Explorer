@@ -58,13 +58,35 @@ export function computerFileStar(owner, entry, title = entry.title || fileName(e
 }
 
 export function computerGroupStar(doc, entries, label, fallbackIds = []) {
-  const list = Array.isArray(entries) ? entries : [];
-  const ids = list.length ? list.map(computerItemId) : [...fallbackIds].filter(Boolean);
-  const pressed = () => ids.length > 0 && ids.every(isFavorite);
-  return star(doc, label, pressed, () => withComputerStars(() => {
-    if (pressed()) removeFavorites(ids);
-    else if (list.length) addFavorites(list.map(makeComputerItem), { allOrNothing: true });
-  }));
+  let source;
+  let list;
+  let ids = [];
+  function setEntries(next) {
+    source = next;
+    list = Array.isArray(next) ? next.filter(entry => entry?.id && !entry.ephemeral
+      && !String(entry.id).startsWith('dropped:')) : [];
+    ids = list.length ? list.map(computerItemId) : [...fallbackIds].filter(Boolean);
+  }
+  setEntries(entries);
+  const control = star(doc, label, () => ids.length > 0 && ids.every(isFavorite), () => {
+    // Loading local stars can finish after the virtual row has been reused.
+    const selected = list;
+    const targets = ids;
+    if (!targets.length) return;
+    return withComputerStars(() => {
+      if (targets.every(isFavorite)) removeFavorites(targets);
+      else if (selected.length) addFavorites(selected.map(makeComputerItem), { allOrNothing: true });
+    });
+  });
+  control.button.hidden = !ids.length;
+  control.update = (next, title) => {
+    if (source !== next) {
+      setEntries(next);
+      control.button.hidden = !ids.length;
+    }
+    control.sync(title);
+  };
+  return control;
 }
 
 export function toggleFocusedComputerFavorite(target) {

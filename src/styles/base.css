@@ -1519,6 +1519,13 @@ html, body {
   visibility: hidden;
   transition: none;
 }
+#app.has-video.is-mpv #view-host ~ #video-dock.beside-picture-panel:not(:fullscreen) {
+  left: auto;
+  right: 16px;
+  margin-inline: 0;
+  /* Panel, two 12px gaps, right inset and dock borders. */
+  max-width: min(max(0px, calc(100vw - 364px)), calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect)));
+}
 /* Keep every visible button flush with its neighbor and the picture edges. */
 #app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-size-btn:not([hidden])) {
   --mpv-size-slot: var(--mpv-button);

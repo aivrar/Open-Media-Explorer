@@ -256,6 +256,8 @@ function tagNumber(value) {
   return Number.isSafeInteger(number) && number > 0 ? number : 0;
 }
 
+export const trackNumber = (entry) => tagNumber(entry?.track);
+
 export function discNumber(entry) {
   const disc = tagNumber(entry.disc);
   if (disc) return disc;
@@ -271,7 +273,7 @@ export function computerAlbumKey(song) {
 
 export function compareTracks(a, b) {
   return discNumber(a) - discNumber(b)
-    || (tagNumber(a.track) || Infinity) - (tagNumber(b.track) || Infinity)
+    || (trackNumber(a) || Infinity) - (trackNumber(b) || Infinity)
     || collator.compare(fileName(a), fileName(b));
 }
 

@@ -1009,6 +1009,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.eq-pin-status { pointer-events: none; overflow-wrap: anywhere; }
+.eq-pin-status { pointer-events: auto; overflow-wrap: anywhere; }
+body:has(.favorite-undo-toast:not(.eq-pin-status, [hidden])) .eq-pin-status {
+  bottom: calc(var(--player-h, 74px) + 66px);
+}
+body.has-favorite-selection:has(.favorite-undo-toast:not(.eq-pin-status, [hidden])) .eq-pin-status {
+  bottom: calc(var(--player-h, 74px) + 120px);
+}
+@media (forced-colors: active) {
+  .eq-pin-status { border-color: CanvasText; }
+  .eq-pin-status .favorite-undo-btn:focus-visible { outline-color: Highlight; }
+}
+.eq-pin-status .favorite-undo-btn {
+  color: var(--bg-elev-2);
+  background: var(--text);
+  border: 1px solid var(--text);
+}
+.eq-pin-status .favorite-undo-btn:hover { text-decoration: underline; }
+.eq-pin-status .favorite-undo-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .eq-station-list label:focus-within { background: var(--accent-soft); }
 .eq-station-list input:focus-visible { outline: 2px solid var(--accent); }

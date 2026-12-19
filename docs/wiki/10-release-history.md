@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.77 (2026-12-19)
+
+**Local Video Picture Adjustments, Non-Click-Through EQ Undo Toast, Smart `#` Sort & Computer Collection Stars (Issue #10 & Discussion #9):**
+Enabled **Picture** adjustments (Brightness, Contrast, Saturation, Hue, and all 5 Fit modes) on local Computer videos across both HTML5 and native MPV playback (keeping local per-video tweaks session-only and out of portable profiles). Blocked click-through on EQ pin toasts and added a one-click **`Undo`** button on single and batch EQ pin clears across Computer and Library views, dynamically disabled `#` Track sorting when visible rows have no track numbers, and added synchronized one-click favorite star buttons to Computer Folder, Album, Artist, Genre, Show, Audiobook, and Book-group cards, detail headers, docked Folder/Genre panels, and right-side music folder-tree subfolder rows.
+[Release notes](../RELEASE_NOTES_0.2.77.md)
+
 ## v0.2.76 (2026-12-18)
 
 **EQ Drop Border Fix, Resizable Auto-Fit Computer Tables, Clear Playlists Strip, Right-Click EQ Clear & Local File Drop Playlists (Issue #10 & Discussion #9):**

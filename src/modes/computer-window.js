@@ -86,7 +86,8 @@ export function mountComputerWindow(viewport, list, {
 
   function focus(index, preferStar = false) {
     const target = nodes.get(nearestRow(index));
-    const control = (preferStar && target?.star) || target?.focusNode || target?.node || viewport;
+    const star = target?.star;
+    const control = preferStar && star && !star.hidden ? star : target?.focusNode || target?.node || viewport;
     control.focus({ preventScroll: true });
   }
 
@@ -335,7 +336,9 @@ export function mountComputerWindow(viewport, list, {
         else {
           row.node.dataset.index = next;
           if (row.focusNode) row.focusNode.dataset.index = next;
+          const hadStarFocus = row.star && doc.activeElement === row.star;
           row.reindex?.(next);
+          if (hadStarFocus && row.star.hidden) focused = true;
           reused.push([next, row]);
         }
       }

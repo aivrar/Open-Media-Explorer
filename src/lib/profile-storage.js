@@ -33,6 +33,9 @@ export const REMOVED_LIMIT = 100;
 
 export const isComputerFavoriteId = (id) => typeof id === 'string' && id.startsWith('computer:') && id.length > 9;
 
+export const isLocalPictureId = id => typeof id === 'string'
+  && /^(?:computer:|dropped:|file:|[a-z]:|[\\/])/i.test(id.trim());
+
 export function newestRemovedEntries(entries) {
   const newest = new Map();
   for (const entry of entries) {
@@ -61,7 +64,7 @@ export function portableProfileValue(key, raw) {
     const entries = parseRemovedEntries(raw, entry => !isComputerFavoriteId(entry?.item?.id));
     return entries.length ? JSON.stringify(entries) : undefined;
   }
-  if (typeof raw !== 'string' || !raw.includes('computer:')) return raw;
+  if (typeof raw !== 'string' || (key !== PICTURE_STORAGE_KEY && !raw.includes('computer:'))) return raw;
   try {
     const value = JSON.parse(raw);
     if (key === 'worldmedia.favorites.v1' && Array.isArray(value)) {
@@ -69,6 +72,7 @@ export function portableProfileValue(key, raw) {
       return kept.length === value.length ? raw : JSON.stringify(kept);
     }
     const maps = {
+      [PICTURE_STORAGE_KEY]: [value?.channels],
       [EQ_STORAGE_KEY]: [value?.favorites, value?.assignments],
       [EQ_EXTRA_STORAGE_KEY]: [value?.assignments, value?.q?.favorites],
       'worldmedia.favgroups.v1': [value?.assign],
@@ -77,14 +81,14 @@ export function portableProfileValue(key, raw) {
     let changed = false;
     for (const map of maps || []) {
       for (const id of Object.keys(map || {})) {
-        if (!isComputerFavoriteId(id)) continue;
+        if (!(key === PICTURE_STORAGE_KEY ? isLocalPictureId(id) : isComputerFavoriteId(id))) continue;
         delete map[id];
         changed = true;
       }
     }
     return changed ? JSON.stringify(value) : raw;
   } catch {
-    return raw;
+    return key === PICTURE_STORAGE_KEY ? undefined : raw;
   }
 }
 

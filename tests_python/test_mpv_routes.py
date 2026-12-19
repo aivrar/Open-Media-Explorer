@@ -179,6 +179,9 @@ class FakePlayer:
         self.commands.append(("seek", seconds))
         self._state["position"] = seconds
 
+    def set_picture(self, picture) -> None:
+        self.commands.append(("picture", picture))
+
     def set_volume(self, value) -> None:
         self.commands.append(("volume", value))
         self._state["volume"] = value
@@ -1000,13 +1003,6 @@ class RouteTests(unittest.TestCase):
             "/api/v1/mpv/player/load",
             "/api/v1/mpv/player/control",
         )
-        bodies = {
-            "/api/v1/mpv/install": b'{"destination":"portable"}',
-            "/api/v1/mpv/install/cancel": b"{}",
-            "/api/v1/mpv/uninstall": b"{}",
-            "/api/v1/mpv/player/load": json.dumps({"item_id": VIDEO_ID}).encode(),
-            "/api/v1/mpv/player/control": b'{"action":"play"}',
-        }
         for path in routes:
             for headers in (
                 {"Content-Type": "application/json"},
@@ -1015,7 +1011,10 @@ class RouteTests(unittest.TestCase):
                 self.mutation_headers(Origin="https://evil.example"),
             ):
                 with self.subTest(path=path, origin=headers.get("Origin"), token=headers.get("X-WorldMedia-Token")):
-                    response, payload = self.request("POST", path, headers=headers, body=bodies[path])
+                    # Declare a body without sending it. Authentication must
+                    # reject the headers before waiting for JSON, and the closed
+                    # socket has no unread bytes for Windows to reset.
+                    response, payload = self.request("POST", path, headers=headers, declared_length=2)
                     self.assertEqual(response.status, 403)
                     self.assertFalse(payload["ok"])
         self.assertEqual(self.manager.calls, [])
@@ -1189,6 +1188,7 @@ class RouteTests(unittest.TestCase):
                 "start": 8,
                 "paused": False,
                 "volume": 25,
+                "picture": {"brightness": 125, "fit": "zoom-110"},
                 "muted": False,
                 "bounds": {"left": 10, "top": 20, "width": 100, "height": 40, "dpr": 2, "visible": True},
             }).encode(),
@@ -1205,8 +1205,36 @@ class RouteTests(unittest.TestCase):
         self.assertNotIn("notes.srt", names)
         self.assertEqual(kwargs["start_seconds"], 8)
         self.assertEqual(kwargs["volume"], 25)
+        self.assertEqual(kwargs["picture"], {"brightness": 125, "fit": "zoom-110"})
         self.assertEqual(self.player.started[-1], 42)
         self.assertEqual(rect_tuple(panel), (20, 40, 200, 80))
+
+    def test_invalid_picture_preserves_the_active_native_video(self) -> None:
+        self.manager.executable = Path("mpv-test.exe")
+        panel = self.attach()
+        headers = self.mutation_headers()
+        path = "/api/v1/mpv/player"
+        bounds = dict(left=10, top=20, width=100, height=40, dpr=1, visible=True)
+        response, payload = self.request(
+            "POST", path + "/load", headers=headers,
+            body=json.dumps(dict(item_id=VIDEO_ID, bounds=bounds)).encode(),
+        )
+        self.assertEqual(response.status, 200, payload)
+        for picture in (None, [], {"fit": []}, {"fit": "stretch"}, {"hue": 181},
+                        {"brightness": float("nan")}, {"contrast": float("inf")},
+                        {"saturation": -1}, {"hue": "-10"}, {"brightness": True},
+                        {"video-zoom": 1}, {"brightness": 10**100}):
+            for action, body in (("load", dict(item_id=VIDEO_ID, picture=picture)),
+                                 ("control", dict(action="picture", picture=picture))):
+                with self.subTest(action=action, picture=picture):
+                    response, payload = self.request(
+                        "POST", path + "/" + action, headers=headers, body=json.dumps(body).encode(),
+                    )
+                    self.assertEqual(response.status, 400, payload)
+        self.assertEqual(len(self.player.loads), 1)
+        self.assertEqual(len(self.player.started), 1)
+        self.assertFalse(any(cmd[0] == "picture" for cmd in self.player.commands))
+        self.assertTrue(panel.Visible)
 
     def test_seek_route_dispatches_one_exact_ipc_command_without_reloading(self) -> None:
         self.attach()
@@ -1234,6 +1262,7 @@ class RouteTests(unittest.TestCase):
             ({"action": "pause"}, ("pause",)),
             ({"action": "toggle_pause"}, ("play",)),
             ({"action": "seek", "seconds": 4.5}, ("seek", 4.5)),
+            ({"action": "picture", "picture": {"hue": -90}}, ("picture", {"hue": -90})),
             ({"action": "volume", "value": 0}, ("volume", 0)),
             ({"action": "volume", "value": 100}, ("volume", 100)),
             ({"action": "mute", "muted": True}, ("mute", True)),

@@ -22,6 +22,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from worldmedia_mpv import mpv_picture_properties
 from worldmedia_security import safe_message
 
 
@@ -603,6 +604,7 @@ class MpvPlayer:
         self._quit_wait = max(0.0, float(quit_wait))
         self._lock = threading.RLock()
         self._start_lock = threading.RLock()
+        self._picture = {}
         self._stopping = threading.Event()
         self._file_ready = threading.Event()
         self._loading = False
@@ -1026,10 +1028,12 @@ class MpvPlayer:
         paused: bool = False,
         volume: float | None = None,
         muted: bool | None = None,
+        picture: dict | None = None,
         external_subtitles: list[str] | None = None,
     ) -> None:
         if not isinstance(paused, bool):
             raise MpvPlayerError("Pause flag is invalid.", code="INVALID_ARGUMENT")
+        properties = self._picture_properties(picture)
         media = validate_local_file(file_path)
         start = _start_option(start_seconds)
         subtitles: list[Path] = []
@@ -1042,6 +1046,8 @@ class MpvPlayer:
             wid = None if self._wid is _UNSET else self._wid
             if not self._is_running():
                 self.ensure_started(wid)
+            self._picture.clear()
+            self._apply_picture(properties)
             if volume is not None:
                 self.set_volume(volume)
             if muted is not None:
@@ -1071,6 +1077,24 @@ class MpvPlayer:
             for subtitle in subtitles:
                 self.send_command(["sub-add", str(subtitle), "auto"])
 
+    @staticmethod
+    def _picture_properties(picture: dict | None) -> dict:
+        try:
+            return mpv_picture_properties(picture)
+        except ValueError as error:
+            raise MpvPlayerError("Picture settings are invalid.", code="INVALID_ARGUMENT") from error
+
+    def _apply_picture(self, properties: dict) -> None:
+        for name, value in properties.items():
+            if self._picture.get(name) != value:
+                self.send_command(["set_property", name, value])
+                self._picture[name] = value
+
+    def set_picture(self, picture: dict | None) -> None:
+        properties = self._picture_properties(picture)
+        with self._start_lock:
+            self._apply_picture(properties)
+
     def play(self) -> None:
         self.send_command(["set_property", "pause", False])
 
@@ -1078,7 +1102,10 @@ class MpvPlayer:
         self.send_command(["set_property", "pause", True])
 
     def stop(self) -> None:
-        self.send_command(["stop"])
+        with self._start_lock:
+            self.send_command(["stop"])
+            if self._picture:
+                self._apply_picture(mpv_picture_properties())
         with self._lock:
             self._props["path"] = None
             self._props["time-pos"] = None

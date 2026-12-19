@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.77 - 2026-12-19
+
+Local video, EQ toast, and Computer Favorites polish release enabling **Picture** adjustments on local HTML5 and MPV videos, blocking click-through on EQ pin toasts with a one-click **Undo** button on clear, disabling `#` Track sorting when no tracks have track numbers (Issue #10), and adding one-click Favorite star buttons across Computer folders, albums, collections, and right-side music panel subfolders (Discussion #9).
+
+### Local Video Picture Controls, EQ Pin Undo, Smart Track `#` Sort & Collection Stars (Issue #10 & Discussion #9)
+- **Local video Picture adjustments for HTML5 & MPV (`src/lib/picture-panel.js`, `src/lib/picture-settings.js`, `src/lib/player.js`, `src/lib/mpv-playback.js`, `src/lib/mpv-client.js`, `worldmedia_mpv*.py`, `worldmedia_routes_mpv.py`, `src/styles/base.css`):** Enabled Brightness, Contrast, Saturation, Hue, and all 5 Fit modes on local Computer videos (catalog and dropped) across HTML5 and validated MPV IPC with handoff continuity, popover positioning beside the dock, hidden local HLS quality controls, and strict local-only filtering out of portable `worldmedia.picture.v1`.
+- **Non-click-through EQ toast + Undo (`src/lib/eq-quick-menu.js`, `src/lib/eq-station-pins.js`, `src/lib/eq-store.js`, `src/lib/favorite-undo.js`, `src/styles/eq.css`):** Set `pointer-events: auto` on `.eq-pin-status` to block click-through, added **`Undo`** on Computer and Library (single and batch) EQ pin clears with hover/focus timeout pause, and handled deleted presets and replacement toasts safely.
+- **Disable Track `#` sorting when unnumbered (`src/modes/computer-table.js`, `src/modes/computer-browse.js`, `src/modes/computer-albums.js`, `src/lib/computer-catalog.js`, `src/styles/computer.css`):** Dynamically disabled `#` header sorting and cleared stale `aria-sort` when visible rows have no positive track numbers while keeping other columns sortable.
+- **Favorite stars on Computer folders, albums & right-side music panel (`src/modes/computer-star.js`, `src/modes/computer-albums.js`, `src/modes/computer-browse.js`, `src/modes/computer-table.js`, `src/styles/computer.css`):** Added synchronized group favorite stars to Album, Artist, Genre, Folder, Show, Audiobook, and Book-group cards, detail headers, docked Folder/Genre panels, and right-side folder-tree subfolder rows with verified zero-overlap spacing and live `favorites-change` updates.
+
 ## 0.2.76 - 2026-12-18
 
 Computer & EQ usability release fixing the EQ drop-target highlight border behind card images (Issue #10), adding zero-bleed content auto-fit and drag-resizable columns to Computer tables, clarifying the permanently visible `Favorites` and `Playlists` strip, adding right-click EQ pin clearing across Computer and Library controls, and allowing drag-and-drop of local audio/video files directly into Computer session playlists or anywhere in the app (Discussion #9).

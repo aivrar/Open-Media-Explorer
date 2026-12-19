@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.76 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.76/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.76/WorldMediaWindows-0.2.76-portable.zip)
-&middot; [What's new in v0.2.76](docs/RELEASE_NOTES_0.2.76.md)
+[**Download v0.2.77 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.77/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.77/WorldMediaWindows-0.2.77-portable.zip)
+&middot; [What's new in v0.2.77](docs/RELEASE_NOTES_0.2.77.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.76:** **Resizable Auto-Fit Tables, Local File Drop Playlists, Right-Click EQ Clear & EQ Border Fix**
-> (Computer audio tables now auto-fit when data fits and support drag/double-click column resizing with zero text bleed, local audio/video files dropped onto a playlist or anywhere in the app auto-open an ephemeral Computer playlist, `Favorites` and `+ New playlist` stay clearly labeled and separated, right-clicking any pinned `EQ` badge clears it immediately, and EQ drop-target borders paint cleanly above card artwork).
-> See the [v0.2.76 Release Notes](docs/RELEASE_NOTES_0.2.76.md)
+> **New in v0.2.77:** **Local Video Picture Adjustments, EQ Pin Clear Undo, Smart `#` Sort & Folder/Album Favorite Stars**
+> (Picture adjustments now work on local HTML5 and MPV videos, EQ pin-cleared toasts block click-through and include a one-click **`Undo`** button, `#` Track sorting disables cleanly when tracks have no numbers, and Computer folders, albums, collections, and right-side music panel subfolders all get one-click favorite stars).
+> See the [v0.2.77 Release Notes](docs/RELEASE_NOTES_0.2.77.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

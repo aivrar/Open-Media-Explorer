@@ -4,14 +4,14 @@ import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtworkTile } from '../lib/artwork.js';
 import {
   compareTracks, durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, isAudioSnippet,
-  sizeText, sortBy, videoQuality, videoTitle,
+  sizeText, sortBy, trackNumber, videoQuality, videoTitle,
 } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, reportOfflineComputerFolder } from '../lib/computer-play.js';
 import {
   attachCollectionDrag, computerRowInsertionIndex, computerSelection, dragItemFromEntry,
   peekComputerDragPayload, watchComputerTable, writeComputerDrag,
 } from '../lib/computer-selection.js';
-import { computerFileStar } from './computer-star.js';
+import { computerFileStar, computerGroupStar } from './computer-star.js';
 import { mountComputerColumns } from './computer-columns.js';
 import { mountComputerWindow } from './computer-window.js';
 
@@ -106,6 +106,7 @@ export function audioTableSort(columns, redraw, initial) {
   function apply(entries) {
     if (!choice) return entries;
     const column = columns[choice.column];
+    if (column === track && !entries.some(trackNumber)) return entries;
     const songs = [];
     const snippets = [];
     for (const entry of entries) (isAudioSnippet(entry) ? snippets : songs).push(entry);
@@ -170,7 +171,7 @@ export function handleListKeydown(event, table, listId, remove, nudge) {
 export function mountComputerTable(host, {
   columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
-  selectionListId, dragSource, reorderDrop, tree = false, selectionStarTitle, eqTarget,
+  selectionListId, dragSource, reorderDrop, tree = false, folderEntries, selectionStarTitle, eqTarget,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -192,6 +193,7 @@ export function mountComputerTable(host, {
     th.setAttribute('aria-label', 'Favorite');
     header.append(th);
   }
+  let trackButton;
   const headers = columns.map((column, index) => {
     const th = doc.createElement('th');
     th.setAttribute('scope', 'col');
@@ -203,7 +205,9 @@ export function mountComputerTable(host, {
       button.type = 'button';
       button.textContent = heading;
       if (column.ariaLabel) button.setAttribute('aria-label', column.ariaLabel);
+      if (column === track) trackButton = button;
       const sort = () => {
+        if (button.disabled) return;
         onSort(index);
         if (inlineHeader && button.isConnected) button.focus({ preventScroll: true });
       };
@@ -551,8 +555,15 @@ export function mountComputerTable(host, {
   function buildFolderRow() {
     const node = doc.createElement('tr');
     node.className = 'computer-directory-row';
+    const star = favoritable && folderEntries ? computerGroupStar(doc, [], 'folder') : null;
+    if (star) {
+      const favorite = doc.createElement('td');
+      favorite.className = 'computer-star-column';
+      favorite.append(star.button);
+      node.append(favorite);
+    }
     const cell = doc.createElement('td');
-    cell.colSpan = columnCount;
+    cell.colSpan = columnCount - Number(Boolean(star));
     const name = doc.createElement('div');
     name.className = 'computer-directory-name';
     const toggle = doc.createElement('button');
@@ -613,6 +624,7 @@ export function mountComputerTable(host, {
     });
     return {
       node,
+      star: star?.button, syncStar: star?.sync,
       folderToggle: toggle,
       folderOpen: open,
       bind(item) {
@@ -622,6 +634,7 @@ export function mountComputerTable(host, {
         action = item.action;
         onToggle = item.onToggle;
         folderRef = item.folder || null;
+        star?.update(folderEntries(folder), folder.title);
         updateEq(folderTarget(folder));
         this.key = item.key;
         const expanded = item.expanded === true;
@@ -741,12 +754,16 @@ export function mountComputerTable(host, {
       }
       sizing.update(data.length + leading.length, rowAt);
       table.setAttribute('aria-rowcount', data.length + leading.length + Number(!inlineHeader));
-      if (sort) {
-        headers.forEach((th, index) => {
-          if (sort.column === index) th.setAttribute('aria-sort', sort.descending ? 'descending' : 'ascending');
-          else th.removeAttribute('aria-sort');
-        });
+      if (trackButton) {
+        const numbered = row => trackNumber(row.entry ?? row) > 0;
+        trackButton.disabled = !data.some(numbered) && !before.some(numbered);
+        trackButton.title = trackButton.disabled ? 'No track numbers in this list' : '';
       }
+      headers.forEach((th, index) => {
+        if (sort?.column === index && !(columns[index] === track && trackButton?.disabled)) {
+          th.setAttribute('aria-sort', sort.descending ? 'descending' : 'ascending');
+        } else th.removeAttribute('aria-sort');
+      });
       const indices = reuse && new Map(next.map((entry, index) => [entry, index]));
       windowed.update(data.length + leading.length, scrollTop, restoreFocus, indices ? (row) => indices.get(row.entry) : undefined);
     },

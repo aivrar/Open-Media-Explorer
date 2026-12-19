@@ -64,6 +64,8 @@ PROFILE_TRANSFER_COPY_KEYS = frozenset({
 })
 PROFILE_TRANSFER_COPY_FILENAME = "profile-preferences-extra-copy.json"
 FAVORITES_KEY = "worldmedia.favorites.v1"
+PICTURE_KEY = "worldmedia.picture.v1"
+_LOCAL_PICTURE_ID = re.compile(r"^(?:computer:|dropped:|file:|[a-z]:|[\\/])", re.IGNORECASE)
 REMOVED_FAVORITES_KEY = "worldmedia.removedfavorites.v1"
 FAVORITE_NAMES_KEY = "worldmedia.favnames.v1"
 # Write order for the two profile files. A page sends its own random id and a
@@ -254,6 +256,20 @@ def _portable_removed_favorites(raw: str) -> str | None:
         return None
 
 
+def _portable_picture(raw: str) -> str | None:
+    try:
+        value = json.loads(raw)
+        channels = value.get("channels") if isinstance(value, dict) else None
+        if not isinstance(channels, dict):
+            return raw
+        kept = {key: picture for key, picture in channels.items() if not _LOCAL_PICTURE_ID.match(key.strip())}
+        if len(kept) == len(channels):
+            return raw
+        return json.dumps({**value, "channels": kept}, separators=(",", ":"), allow_nan=False)
+    except (ValueError, RecursionError):
+        return None
+
+
 def normalize_profile_transfer_values(value: object) -> dict[str, str]:
     """Validate a bounded, explicit set of browser preferences for port moves."""
 
@@ -282,6 +298,11 @@ def normalize_profile_transfer_values(value: object) -> dict[str, str]:
                 continue
         if size > PROFILE_TRANSFER_MAX_BYTES:
             raise ValueError("A profile preference value is too large.")
+        if key == PICTURE_KEY:
+            entry = _portable_picture(entry)
+            if entry is None:
+                continue
+            size = len(entry.encode("utf-8"))
         total += size
         if total > PROFILE_TRANSFER_MAX_BYTES:
             raise ValueError("Profile preferences are too large.")

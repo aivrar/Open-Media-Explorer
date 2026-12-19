@@ -480,7 +480,11 @@
   text-align: start;
   cursor: pointer;
 }
-.computer-table th button:hover,
+.computer-table th button:disabled {
+  color: var(--text-mute);
+  cursor: default;
+}
+.computer-table th button:enabled:hover,
 .computer-table th[aria-sort] button {
   color: var(--text);
   background: var(--accent-soft);
@@ -933,7 +937,7 @@
   min-width: 0;
   width: 100%;
 }
-.computer-folder-tree tr.computer-directory-row > td,
+.computer-folder-tree tr.computer-directory-row > td:not(.computer-star-column),
 .computer-folder-tree tr.computer-spacer > td,
 .computer-folder-tree tr.computer-disc > th {
   flex: 1 1 auto;
@@ -1624,13 +1628,20 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 }
 
 @media (forced-colors: active) {
-  .computer-star.card-star { border: 1px solid ButtonText; }
+  .computer-star.card-star, .computer-folder-rename { border: 1px solid ButtonText; }
 }
 
+.computer-file-card > .computer-star { right: auto; inset-inline-end: 8px; }
+.computer-folder-card > .computer-star { inset-inline-end: 42px; }
+.computer-file-card > .computer-star:not(.is-fav) {
+  color: var(--text);
+  background: var(--bg-elev-1);
+}
+.computer-star:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .computer-folder-rename {
   position: absolute;
   top: 8px;
-  right: 8px;
+  inset-inline-end: 8px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
@@ -1640,7 +1651,7 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-elev-1) 88%, transparent);
+  background: var(--bg-elev-1);
   color: var(--text);
   cursor: pointer;
   transition: opacity 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;

@@ -1,6 +1,7 @@
 import { normalizeVideoQuality } from './video-quality.js';
+import { isComputerItem } from './item-model.js';
 import { isEqStation } from './eq-store.js';
-import { checkProfileStorageBudget, PICTURE_STORAGE_KEY } from './profile-storage.js';
+import { checkProfileStorageBudget, isLocalPictureId, PICTURE_STORAGE_KEY } from './profile-storage.js';
 
 export const PICTURE_SLIDERS = Object.freeze({
   brightness: { min: 0, max: 200, neutral: 100, fineHalf: 5, fineStep: 0.5, snap: 4, unit: '%' },
@@ -94,7 +95,12 @@ export function applyVideoPicture(video, value) {
   }
 }
 
+export function isLocalPicture(item) {
+  return isComputerItem(item) || isLocalPictureId(item?.id);
+}
+
 export function pictureChannelId(item) {
+  if (isLocalPicture(item)) return '';
   const id = item?.id;
   return isEqStation(item) && typeof id === 'string' && id.length <= 512 ? id : '';
 }
@@ -104,7 +110,7 @@ function normalizePictureState(value) {
   const source = value?.channels;
   const entries = source && typeof source === 'object' && !Array.isArray(source) ? Object.entries(source) : [];
   for (const [id, settings] of entries) {
-    if (id && id.length <= 512 && settings && typeof settings === 'object' && !Array.isArray(settings)) {
+    if (id && !isLocalPictureId(id) && id.length <= 512 && settings && typeof settings === 'object' && !Array.isArray(settings)) {
       channels[id] = normalizePicture(settings, null);
     }
   }

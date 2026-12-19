@@ -3,7 +3,7 @@ import { getState, favoritesLoaded, saveSettings, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
-  PICTURE_SLIDERS, applyVideoPicture, effectivePicture, formatPictureSliderValue, isPictureActive,
+  PICTURE_SLIDERS, applyVideoPicture, effectivePicture, formatPictureSliderValue, isLocalPicture, isPictureActive,
   loadPictureSettings, normalizePicture, pictureChannelId, pictureSliderBounds, prunePictureChannels,
   savePictureSettings, snapPictureSlider,
 } from './picture-settings.js';
@@ -70,7 +70,7 @@ function visiblePictureRect(video, view) {
   return { left, top, right: left + pictureWidth, bottom: top + pictureHeight };
 }
 
-export function bindPicturePanel(video, getElement, quality) {
+export function bindPicturePanel(video, getElement, quality, onPicture, syncSurface) {
   const slot = getElement('player-picture-slot');
   const panel = getElement('picture-panel');
   if (!slot || !panel) return () => {};
@@ -96,12 +96,16 @@ export function bindPicturePanel(video, getElement, quality) {
   const sliders = Object.keys(PICTURE_SLIDERS).map((name) => [
     name, getElement(`picture-${name}`), getElement(`picture-${name}-value`),
   ]);
-  const session = new Map();
+  const channels = new Map();
+  const videos = new Map();
+  let session = channels;
   let settings = loadPictureSettings();
   let fineMode = getState().settings?.pictureFineTune === true;
   let savedChannels = new Set();
   let item = null;
   let channelId = '';
+  let localVideo = false;
+  const channelNote = sessionNote?.textContent;
   let open = false;
   let resizeTimer;
   let pictureObserver;
@@ -113,6 +117,7 @@ export function bindPicturePanel(video, getElement, quality) {
   }
 
   function savedChannelId() {
+    if (localVideo) return '';
     const membershipKnown = favoritesLoaded() && playlistsLoaded();
     return !membershipKnown || savedChannels.has(channelId) ? channelId : '';
   }
@@ -140,7 +145,7 @@ export function bindPicturePanel(video, getElement, quality) {
   }
 
   function renderQuality() {
-    if (!open || !item || !qualitySelect || !quality) return;
+    if (localVideo || !open || !item || !qualitySelect || !quality) return;
     const { quality: choice } = scopedPicture();
     qualityView = quality.view(choice, picks.get(choice));
     const { options, selected, now, fellBack } = qualityView;
@@ -188,7 +193,7 @@ export function bindPicturePanel(video, getElement, quality) {
 
   function syncPictureButton(picture) {
     const resolved = picture && picture.quality == null ? { ...picture, quality: settings.main.quality } : picture;
-    const active = Boolean(item && isPictureActive(resolved));
+    const active = Boolean(item && isPictureActive(localVideo ? { ...resolved, quality: 'auto' } : resolved));
     pictureButton?.classList.toggle('is-active', active);
     if (pictureState) pictureState.textContent = active ? 'Active' : 'Default';
     if (pictureButton) {
@@ -198,19 +203,24 @@ export function bindPicturePanel(video, getElement, quality) {
     }
   }
 
+  function preview(picture) {
+    applyVideoPicture(video, picture);
+    syncPictureButton(picture);
+    if (picture && localVideo) onPicture?.(picture);
+  }
+
   function render(chosen = false) {
     const current = currentPicture();
-    if (item) quality?.setPreference(current.quality, picks.get(current.quality), chosen === true);
+    if (item && !localVideo) quality?.setPreference(current.quality, picks.get(current.quality), chosen === true);
     const picture = open ? scopedPicture() : current;
     shown = item ? picture : null;
-    applyVideoPicture(video, shown);
-    syncPictureButton(shown);
+    preview(shown);
     if (!open) return;
     syncModeButtons();
     for (const [name, slider, output] of sliders) syncSliderControl(name, slider, output, picture[name]);
     fit.value = picture.fit;
     renderQuality();
-    sessionNote.hidden = !forChannel() || savedChannels.has(channelId);
+    if (sessionNote) sessionNote.hidden = !forChannel() || (!localVideo && savedChannels.has(channelId));
   }
 
   function persist(next) {
@@ -254,8 +264,12 @@ export function bindPicturePanel(video, getElement, quality) {
     if (!item || !open) return;
     saveError = feedback.textContent = '';
     if (!forChannel()) {
-      if (!persist({ ...settings, main: picture })) return;
-    } else if (savedChannels.has(channelId)) {
+      const main = localVideo ? { ...picture, quality: settings.main.quality } : picture;
+      if (!persist({ ...settings, main })) {
+        render();
+        return;
+      }
+    } else if (!localVideo && savedChannels.has(channelId)) {
       if (!persist({ ...settings, channels: { ...settings.channels, [channelId]: picture } })) return;
       session.delete(channelId);
     } else {
@@ -266,17 +280,27 @@ export function bindPicturePanel(video, getElement, quality) {
 
   function positionPanel() {
     panel.style.left = '';
-    const picture = visiblePictureRect(video, view);
+    const dock = getElement('app')?.classList.contains('is-mpv') ? getElement('video-dock') : null;
+    dock?.classList.remove('beside-picture-panel');
+    const picture = dock ? dock.getBoundingClientRect() : visiblePictureRect(video, view);
     if (!picture) return;
     const bounds = panel.getBoundingClientRect();
-    const left = choosePicturePanelLeft(bounds, picture, view.innerWidth);
+    let left = choosePicturePanelLeft(bounds, picture, view.innerWidth);
+    // A native window cannot sit behind a WebView popover. If neither side
+    // fits, temporarily move the dock right and give the panel its own space.
+    if (dock && bounds.bottom > picture.top && bounds.top < picture.bottom
+        && left < picture.right && left + bounds.width > picture.left) {
+      dock.classList.add('beside-picture-panel');
+      left = PANEL_EDGE_GAP;
+    }
     if (left !== bounds.left) panel.style.left = left + 'px';
+    return dock ? syncSurface?.() : undefined;
   }
 
   function onResize() {
     view.clearTimeout(resizeTimer);
     // Let the Tuner layout and its 180 ms dock transition settle after resize.
-    resizeTimer = view.setTimeout(positionPanel, 220);
+    resizeTimer = view.setTimeout(() => { if (open) positionPanel(); }, 220);
   }
 
   function onFullscreenChange() {
@@ -286,18 +310,28 @@ export function bindPicturePanel(video, getElement, quality) {
     } else if (open && view) onResize();
   }
 
-  // A closed popover cannot be measured, so when docked video may push the
-  // panel to an edge it opens hidden and is placed before its first paint
-  // (the animation frame runs before paint; 'toggle' is the fallback).
+  // Measure the open popover before revealing it. In MPV mode, wait for the
+  // native surface to acknowledge its new bounds first.
   let placed = true;
   let placeFrame = 0;
+  let placementRevision = 0;
   function placePanel() {
     if (placeFrame) view?.cancelAnimationFrame?.(placeFrame);
     placeFrame = 0;
     if (!open || placed) return;
     placed = true;
-    positionPanel();
-    panel.classList.remove('is-placing');
+    const placement = ++placementRevision;
+    const doc = panel.ownerDocument;
+    const previous = doc?.activeElement;
+    const finish = () => {
+      if (!open || placement !== placementRevision) return;
+      panel.classList.remove('is-placing');
+      // The popover's autofocus can run while the panel is still hidden.
+      if (doc?.activeElement === previous && !panel.contains?.(previous)) panel.focus?.({ preventScroll: true });
+    };
+    const ready = positionPanel();
+    if (ready) void ready.then(finish, finish);
+    else finish();
   }
 
   function onOutsidePress(event) {
@@ -308,6 +342,8 @@ export function bindPicturePanel(video, getElement, quality) {
   }
 
   function stopWatching() {
+    placementRevision += 1;
+    getElement('video-dock')?.classList.remove('beside-picture-panel');
     view?.removeEventListener('resize', onResize);
     view?.clearTimeout(resizeTimer);
     pictureObserver?.disconnect();
@@ -336,7 +372,9 @@ export function bindPicturePanel(video, getElement, quality) {
       saveError = feedback.textContent = '';
       channelOption.hidden = channelOption.disabled = !channelId;
       scope.value = channelId ? 'channel' : 'all';
-      if (channelId) loadPlaylists().catch(() => {});
+      channelOption.textContent = localVideo ? 'This video' : 'For this channel';
+      if (sessionNote) sessionNote.textContent = localVideo ? 'This video only. Changes last for this session.' : channelNote;
+      if (channelId && !localVideo) loadPlaylists().catch(() => {});
       panel.style.left = '';
       if (view && !video.hidden) {
         placed = false;
@@ -376,8 +414,7 @@ export function bindPicturePanel(video, getElement, quality) {
       applySnap();
       if (open && item) {
         shown = readControls();
-        applyVideoPicture(video, shown);
-        syncPictureButton(shown);
+        preview(shown);
       }
     });
     slider.addEventListener('change', () => {
@@ -389,6 +426,7 @@ export function bindPicturePanel(video, getElement, quality) {
   }
   fit.addEventListener('change', () => commit(readControls()));
   qualitySelect?.addEventListener('change', () => {
+    if (localVideo) return;
     const value = qualitySelect.value;
     const option = qualityView?.options[value];
     if (!option && value !== 'auto' && value !== 'best') return;
@@ -409,7 +447,8 @@ export function bindPicturePanel(video, getElement, quality) {
   });
   subscribe('picture-settings-cleared', () => {
     settings = loadPictureSettings();
-    session.clear();
+    channels.clear();
+    videos.clear();
     saveError = feedback.textContent = '';
     render(true);
   });
@@ -421,10 +460,13 @@ export function bindPicturePanel(video, getElement, quality) {
     if (open) panel.hidePopover();
     clearQuality();
     item = nextItem;
-    channelId = pictureChannelId(item);
+    localVideo = isLocalPicture(item);
+    session = localVideo ? videos : channels;
+    channelId = localVideo && item.id ? item.id : pictureChannelId(item);
     slot.toggleAttribute('inert', !item);
     render();
   };
+  setItem.picture = () => shown;
   setItem.renderQuality = renderQuality;
   return setItem;
 }
