@@ -1,0 +1,1189 @@
+#EXTM3U
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="OAN Plus -TCL",OAN Plus -TCL
+https://oan-plus-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="One America News -TCL (Geo)",One America News -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-oneamericanews-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Scripps News -TCL",Scripps News -TCL
+https://scripps-newsy-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Scripps News alt -TCL",Scripps News alt -TCL
+https://scripps-newsy-2-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Africa News English .DE -TCL",Africa News English .DE -TCL
+https://euronews-africanews-english-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Africa News English .FR -TCL",Africa News English .FR -TCL
+https://euronews-africanews-english-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Africa News English .AU -TCL",Africa News English .AU -TCL
+https://euronews-africanews-english-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Africa News French .FR -TCL",Africa News French .FR -TCL
+https://euronews-africanews-french-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews World -TCL",Euronews World -TCL
+https://euronews-euronews-world-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews World .AU -TCL",Euronews World .AU -TCL
+https://euronews-euronews-world-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews World .DE -TCL",Euronews World .DE -TCL
+https://euronews-euronews-world-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews World .MX -TCL",Euronews World .MX -TCL
+https://euronews-euronews-world-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews World .FR -TCL",Euronews World .FR -TCL
+https://euronews-euronews-world-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews Portugese .BR -TCL",Euronews Portugese .BR -TCL
+https://euronews-euronews-portugues-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews Spanish .MX -TCL",Euronews Spanish .MX -TCL
+https://euronews-euronews-spanish-2-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews Spanish -TCL",Euronews Spanish -TCL
+https://euronews-euronews-spanish-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews French .FR -TCL",Euronews French .FR -TCL
+https://euronews-euronews-french-3-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Euronews German .DE -TCL",Euronews German .DE -TCL
+https://euronews-euronews-german-4-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moconomy .MX -TCL",Moconomy .MX -TCL
+https://amogonetworx-moconomy-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moconomy .AU -TCL",Moconomy .AU -TCL
+https://amogonetworx-moconomy-2-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moconomy .CA -TCL",Moconomy .CA -TCL
+https://amogonetworx-moconomy-2-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moconomy .US -TCL",Moconomy .US -TCL
+https://amogonetworx-moconomy-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moconomy .DE -TCL",Moconomy .DE -TCL
+https://amogonetworx-moconomy-3-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg TV -TCL",Bloomberg TV -TCL
+https://bloomberg-bloombergtv-3-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg TV alt .US -TCL",Bloomberg TV alt .US -TCL
+https://bloomberg-bloombergtv-12-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg TV .CA -TCL",Bloomberg TV .CA -TCL
+https://bloomberg-bloombergtv-13-ca.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg TV .MX -TCL",Bloomberg TV .MX -TCL
+https://bloomberg-bloombergtv-3-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg TV .BR -TCL",Bloomberg TV .BR -TCL
+https://bloomberg-bloombergtv-3-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg TV .DE -TCL",Bloomberg TV .DE -TCL
+https://bloomberg-bloombergtv-3-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg TV .FR -TCL",Bloomberg TV .FR -TCL
+https://bloomberg-bloombergtv-3-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg Originals -TCL",Bloomberg Originals -TCL
+https://bloomberg-quicktake-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg Originals alt .US -TCL",Bloomberg Originals alt .US -TCL
+https://bloomberg-bloombergoriginals-6-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg Originals .CA -TCL",Bloomberg Originals .CA -TCL
+https://bloomberg-bloombergoriginals-5-ca.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg Originals .MX -TCL",Bloomberg Originals .MX -TCL
+https://bloomberg-quicktake-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg Originals .BR -TCL",Bloomberg Originals .BR -TCL
+https://bloomberg-quicktake-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg Originals .DE -TCL",Bloomberg Originals .DE -TCL
+https://bloomberg-quicktake-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bloomberg Originals .FR -TCL",Bloomberg Originals .FR -TCL
+https://bloomberg-quicktake-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Americas Voice -TCL",Real Americas Voice -TCL
+https://p1media-realamericasvoice-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Weather Nation -TCL",Weather Nation -TCL
+https://weathernation-weathernation-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="GB News -TCL",GB News -TCL
+https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-gbnews-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Newsworld -TCL",Newsworld -TCL
+https://amg01076-lightning-amg01076c3-tcl-us-2445.playouts.now.amagi.tv/playlist/amg01076-lightning-newsworld-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Newsnet -TCL (Geo)",Newsnet -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-newsnet-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="JP News -TCL (Geo)",JP News -TCL (Geo)
+https://amg01391-amg01391c3-tcl-spain-5038.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Actualidad 360 -TCL (Geo)",Actualidad 360 -TCL (Geo)
+https://amg01821-amg01821c27-tcl-spain-5969.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .US -TCL",ROI .US -TCL
+https://rise-financial-roi-tv-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .AU -TCL",ROI .AU -TCL
+https://rise-financial-roi-tv-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .BR -TCL",ROI .BR -TCL
+https://rise-financial-roi-tv-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .CA -TCL",ROI .CA -TCL
+https://rise-financial-roi-tv-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .DE -TCL",ROI .DE -TCL
+https://rise-financial-roi-tv-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .FR -TCL",ROI .FR -TCL
+https://rise-financial-roi-tv-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .MX -TCL",ROI .MX -TCL
+https://rise-financial-roi-tv-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ROI .SA -TCL",ROI .SA -TCL
+https://rise-financial-roi-tv-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Royalworld Nobility Destinys .AU -TCL",Royalworld Nobility Destinys .AU -TCL
+https://amogo-networx-royalworldnobilitydynasties-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Royalworld Nobility Destinys .CA -TCL",Royalworld Nobility Destinys .CA -TCL
+https://amogo-networx-royalworldnobilitydynasties-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Royalworld Nobility Destinys .US -TCL",Royalworld Nobility Destinys .US -TCL
+https://amogo-networx-royalworldnobilitydynasties-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Royal World .DE -TCL",Royal World .DE -TCL
+https://amogonetworx-royalworld-2-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Royal World .MX -TCL",Royal World .MX -TCL
+https://amogonetworx-royalworld-3-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Pursuit UP -TCL",Pursuit UP -TCL
+https://linear-205.frequency.stream/dist/tcltv/205/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Craftsy TV -TCL",Craftsy TV -TCL
+https://linear-492.frequency.stream/dist/tcltv/492/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Hello Inspo -TCL",Hello Inspo -TCL
+https://linear-542.frequency.stream/dist/tcltv/542/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Flo Racing -TCL",Flo Racing -TCL
+https://linear-554.frequency.stream/dist/tcltv/554/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Butaca TV -TCL",Butaca TV -TCL
+https://linear-645.frequency.stream/dist/tcltv/645/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Saborear TV -TCL",Saborear TV -TCL
+https://linear-649.frequency.stream/dist/tcltv/649/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Judge Faith TV -TCL",Judge Faith TV -TCL
+https://linear-650.frequency.stream/dist/tcltv/650/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="H2O TV -TCL",H2O TV -TCL
+https://linear-738.frequency.stream/dist/tcltv/738/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="National Lampoon -TCL",National Lampoon -TCL
+https://linear-758.frequency.stream/dist/tcltv/758/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Startalk TV -TCL",Startalk TV -TCL
+https://linear-770.frequency.stream/dist/tcltv/770/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Miramax Movies -TCL",Miramax Movies -TCL
+https://linear-798.frequency.stream/dist/tcltv/798/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="CW Forever -TCL",CW Forever -TCL
+https://linear-850.frequency.stream/dist/tcltv/850/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="CW Gold -TCL",CW Gold -TCL
+https://linear-851.frequency.stream/dist/tcltv/851/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Always Funny -TCL",Always Funny -TCL
+https://linear-12.frequency.stream/dist/tcltv/12/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Always Funny: Pranks & Fails -TCL",Always Funny: Pranks & Fails -TCL
+https://linear-863.frequency.stream/dist/tcltv/863/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Greatest Sports Legends Laughs .AU -TCL",Greatest Sports Legends Laughs .AU -TCL
+https://srp-digital-greatestsportslegendslaughs-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Greatest Sports Legends Laughs .BR -TCL",Greatest Sports Legends Laughs .BR -TCL
+https://srp-digital-greatestsportslegendslaughs-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Greatest Sports Legends Laughs .MX -TCL",Greatest Sports Legends Laughs .MX -TCL
+https://srp-digital-greatestsportslegendslaughs-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Greatest Sports Legends Laughs .FR -TCL",Greatest Sports Legends Laughs .FR -TCL
+https://srp-digital-greatestsportslegendslaughs-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Greatest Sports Legends Laughs .US -TCL",Greatest Sports Legends Laughs .US -TCL
+https://srp-digital-greatestsportslegendslaughs-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="BET x Tyler Perry Drama -TCL",BET x Tyler Perry Drama -TCL
+https://linear-866.frequency.stream/dist/tcltv/866/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="BET x Tyler Perry Comedy -TCL",BET x Tyler Perry Comedy -TCL
+https://linear-867.frequency.stream/dist/tcltv/867/hls/master/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Highway Thru Hell -TCL",Highway Thru Hell -TCL
+https://amg00627-banijay-amg00627c15-tcl-us-3378.playouts.now.amagi.tv/playlist/amg00627-banijayfast-highwaythruhell-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mr Bean Animated .UK -TCL",Mr Bean Animated .UK -TCL
+https://amg00627-banijay-amg00627c28-tcl-us-4134.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mrbeanukcc-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mr Bean Animated .IT -TCL (Geo)",Mr Bean Animated .IT -TCL (Geo)
+https://amg00627-banijay-amg00627c29-tcl-us-4138.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mrbeanitcc-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mr Bean Animated .ES -TCL (Geo)",Mr Bean Animated .ES -TCL (Geo)
+https://amg00627-banijay-amg00627c30-tcl-us-4135.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mrbeanescc-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mr Bean Animated .FR -TCL (Geo)",Mr Bean Animated .FR -TCL (Geo)
+https://amg00627-banijay-amg00627c31-tcl-us-4136.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mrbeanfrcc-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mr Bean Animated .PT -TCL (Geo)",Mr Bean Animated .PT -TCL (Geo)
+https://amg00627-banijay-amg00627c35-tcl-us-4282.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mrbeanbr-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Beyblade (Geo) -TCL",Beyblade (Geo) -TCL
+https://amg01796-fastmedia-amg01796c6-tcl-us-4399.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sports Grid (Geo) -TCL",Sports Grid (Geo) -TCL
+https://amg00315-amg00315c1-tcl-us-3349.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ION -TCL",ION -TCL
+https://scripps-ion-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ION alt -TCL",ION alt -TCL
+https://scripps-ion-2-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ION Plus -TCL",ION Plus -TCL
+https://ion-ion-plus-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ION Mystery -TCL",ION Mystery -TCL
+https://scripps-ionmystery-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="ION Mystery alt -TCL",ION Mystery alt -TCL
+https://scripps-ionmystery-2-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bounce XL -TCL",Bounce XL -TCL
+https://scripps-bouncexl-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bounce XL alt -TCL",Bounce XL alt -TCL
+https://scripps-bouncexl-2-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grit Xtra -TCL",Grit Xtra -TCL
+https://scripps-gritxtra-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grit Xtra alt -TCL",Grit Xtra alt -TCL
+https://scripps-gritxtra-2-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Craction TV -TCL",Craction TV -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00520-tcl-cractionstv-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Conflict .US -TCL",Conflict .US -TCL
+https://rightsboosterltd-conflict-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Conflict .US alt -TCL",Conflict .US alt -TCL
+https://rightsboosterltd-conflict-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Conflict .CA -TCL",Conflict .CA -TCL
+https://rightsboosterltd-conflict-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Homestyle Channel .AU -TCL",The Homestyle Channel .AU -TCL
+https://pitch5-thehomestylechannel-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Homestyle Channel .US -TCL",The Homestyle Channel .US -TCL
+https://pitch5-thehomestylechannel-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Homestyle Channel .CA -TCL",The Homestyle Channel .CA -TCL
+https://pitch5-thehomestylechannel-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Homestyle Channel .BR -TCL",The Homestyle Channel .BR -TCL
+https://pitch5-thehomestylechannel-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Homestyle Channel .FR -TCL",The Homestyle Channel .FR -TCL
+https://pitch5-thehomestylechannel-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Homestyle Channel .DE -TCL",The Homestyle Channel .DE -TCL
+https://pitch5-thehomestylechannel-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Homestyle Channel .MX -TCL",The Homestyle Channel .MX -TCL
+https://pitch5-thehomestylechannel-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Strongman Champions League .US -TCL",Strongman Champions League .US -TCL
+https://rightsboosterltd-scl-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Strongman Champions League .US alt -TCL",Strongman Champions League .US alt -TCL
+https://rightsboosterltd-scl-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Strongman Champions League .CA -TCL",Strongman Champions League .CA -TCL
+https://rightsboosterltd-scl-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Strongman Champions League .AU -TCL",Strongman Champions League .AU -TCL
+https://rightsboosterltd-scl-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Screamin -TCL",Screamin -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00520-tcl-screamin-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nature moments by Love Nature -TCL (Geo)",Nature moments by Love Nature -TCL (Geo)
+https://amg01576-amg01576c2-tcl-us-4894.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovenature Spanish -TCL (Geo)",Lovenature Spanish -TCL (Geo)
+https://amg01515-blueskyeus-amg01515c1-tclideo-northamerica-496.playouts.now.amagi.tv/playlist/amg01515-blueskyeentertainment-lovenaturespanish-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nature Time Spanish -TCL (Geo)",Nature Time Spanish -TCL (Geo)
+https://amg01515-amg01515c31-tcl-us-5836.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Davinci -TCL",Davinci -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00406-tinizinelimited-davincius-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Davinci alt -TCL (Geo)",Davinci alt -TCL (Geo)
+https://amg00406-tinizine-amg00406c1-tclideo-northamerica-828.playouts.now.amagi.tv/playlist/amg00406-tinizinelimited-davincius-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Family Time -TCL",Family Time -TCL
+https://stream.ads.ottera.tv/playlist.m3u8?network_id=3345
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Family Time -TCL (Geo)",Family Time -TCL (Geo)
+https://amg09501-amg09501c3-tclideo-na-2402.playouts.now.amagi.tv/playlist/amg09501-quester-familytime-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Crime -TCL (Geo)",FreeTV Crime -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01024-olympusat-crimetimeengg-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Family -TCL (Geo)",FreeTV Family -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01024-olympusat-familytreeeng-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Drama Vault -TCL (Geo)",FreeTV Drama Vault -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01024-olympusat-flameandfireeng-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Horror -TCL (Geo)",FreeTV Horror -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01024-olympusat-horrifyeng-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Action -TCL (Geo)",FreeTV Action -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01024-olympusat-topcineeng-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Drama -TCL (Geo)",FreeTV Drama -TCL (Geo)
+https://amg01024-amg01024c16-tcl-us-4432.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Live -TCL (Geo)",FreeTV Live -TCL (Geo)
+https://amg01024-amg01024c17-tcl-us-4518.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Estelar -TCL (Geo)",FreeTV Estelar -TCL (Geo)
+https://amg01024-amg01024c20-tcl-us-4525.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Terror -TCL (Geo)",FreeTV Terror -TCL (Geo)
+https://amg01024-amg01024c22-tcl-us-4437.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Saber Mas -TCL (Geo)",FreeTV Saber Mas -TCL (Geo)
+https://amg01024-amg01024c23-tcl-us-4517.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Banda -TCL (Geo)",FreeTV Banda -TCL (Geo)
+https://amg01024-amg01024c24-tcl-us-4431.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Hits -TCL (Geo)",FreeTV Hits -TCL (Geo)
+https://amg01024-amg01024c25-tcl-us-4435.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Estelar -TCL (Geo)",FreeTV Estelar -TCL (Geo)
+https://amg01024-amg01024c28-tcl-us-4520.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Clasico -TCL (Geo)",FreeTV Clasico -TCL (Geo)
+https://amg01024-amg01024c29-tcl-us-4526.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey Escandalos .CA -TCL",Nosey Escandalos .CA -TCL
+https://nosey-3-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey 3 .AU -TCL",Nosey 3 .AU -TCL
+https://nosey-3-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey 3 .SA -TCL",Nosey 3 .SA -TCL
+https://nosey-3-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey 3 .BR -TCL",Nosey 3 .BR -TCL
+https://nosey-3-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey 3 .DE -TCL",Nosey 3 .DE -TCL
+https://nosey-3-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey 3 .FR -TCL",Nosey 3 .FR -TCL
+https://nosey-3-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey 3 .MX -TCL",Nosey 3 .MX -TCL
+https://nosey-3-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Filmzie -TCL",Filmzie -TCL
+https://filmzie-filmzie-3-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mytime Movie Network -TCL",Mytime Movie Network -TCL
+https://mytime-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mytime Movie Network c2 -TCL (Geo)",Mytime Movie Network c2 -TCL (Geo)
+https://amg00500-amg00500c2-tcl-us-3572.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mytime Movie Network Spanish c3 -TCL (Geo)",Mytime Movie Network Spanish c3 -TCL (Geo)
+https://amg00500-amg00500c3-tcl-us-3584.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mytime Movie Network Spanish c4 -TCL (Geo)",Mytime Movie Network Spanish c4 -TCL (Geo)
+https://amg00500-amg00500c4-tcl-us-3586.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MyTime Movie Network Spanish c7 -TCL (Geo)",MyTime Movie Network Spanish c7 -TCL (Geo)
+https://amg00500-amg00500c7-tcl-us-3617.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mytime Movie Network German -TCL (Geo)",Mytime Movie Network German -TCL (Geo)
+https://amg00500-amg00500c5-tcl-us-3590.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mytime Movie Network c6 English text and cc -TCL (Geo)",Mytime Movie Network c6 English text and cc -TCL (Geo)
+https://amg00500-amg00500c6-tcl-us-3597.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Soul Cinema -TCL (Geo)",Soul Cinema -TCL (Geo)
+https://amg01785-soulofthesouthfast-amg01785c1-tclideo-northamerica-692.playouts.now.amagi.tv/playlist/amg01785-soulofthesouth-soulcinema-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Freemovies Plus -TCL (Geo)",Freemovies Plus -TCL (Geo)
+https://amg02042-ottstudio-amg02042c15-tcl-us-949.playouts.now.amagi.tv/playlist/amg02042-ottstudiofast-freemoviespluslite-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moviesphere -TCL (Geo)",Moviesphere -TCL (Geo)
+https://amg00353-lionsgatestudios-amg00353c2-tclideo-na-2304.playouts.now.amagi.tv/playlist/amg00353-lionsgatetvfast-moviesphere-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moviesphere -TCL c27 (Geo)",Moviesphere -TCL c27 (Geo)
+https://amg00353-amg00353c27-tcl-us-6386.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Moviesphere Spanish onscreen subs -TCL (Geo)",Moviesphere Spanish onscreen subs -TCL (Geo)
+https://amg00353-amg00353c29-tcl-us-6383.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Are We There Yet -TCL (Geo)",Are We There Yet -TCL (Geo)
+https://amg00353-lionsgatestudios-amg00353c5-tclideo-na-2173.playouts.now.amagi.tv/playlist/amg00353-lionsgatetvfast-arewethereyet-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Maverick Black Cinema -TCL",Maverick Black Cinema -TCL
+https://maverick-maverick-black-cinema-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Maverick Black Cinema .CA -TCL",Maverick Black Cinema .CA -TCL
+https://maverick-maverick-black-cinema-2-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Star Cinema -TCL",Star Cinema -TCL
+https://edge-fast.evrideo.tv/4e160454-ffee-4efc-beb6-a141b0343f51_0_HLS/manifest.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .AU -TCL",Charlie .AU -TCL
+https://amogonetworx-charlie-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .BR -TCL",Charlie .BR -TCL
+https://amogonetworx-charlie-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .CA -TCL",Charlie .CA -TCL
+https://amogonetworx-charlie-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .DE -TCL",Charlie .DE -TCL
+https://amogonetworx-charlie-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .FR -TCL",Charlie .FR -TCL
+https://amogonetworx-charlie-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .MX -TCL",Charlie .MX -TCL
+https://amogonetworx-charlie-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .SA -TCL",Charlie .SA -TCL
+https://amogonetworx-charlie-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Charlie .US -TCL",Charlie .US -TCL
+https://amogonetworx-charlie-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grjngo Films de Western .FR -TCL",Grjngo Films de Western .FR -TCL
+https://amogo-networx-grjngofilmsdewestern-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grjngo .BR -TCL",Grjngo .BR -TCL
+https://amogonetworx-grjngo-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grjngo .MX -TCL",Grjngo .MX -TCL
+https://amogonetworx-grjngo-2-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grjngo .AU -TCL",Grjngo .AU -TCL
+https://amogonetworx-grjngo-3-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grjngo .CA -TCL",Grjngo .CA -TCL
+https://amogonetworx-grjngo-3-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grjngo .US -TCL",Grjngo .US -TCL
+https://amogonetworx-grjngo-3-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Grjngo .DE -TCL",Grjngo .DE -TCL
+https://amogonetworx-grjngo-4-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Artflix .AU -TCL",Artflix .AU -TCL
+https://amogonetworx-artflix-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Artflix .CA -TCL",Artflix .CA -TCL
+https://amogonetworx-artflix-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Artflix .SA -TCL",Artflix .SA -TCL
+https://amogonetworx-artflix-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Artflix .US -TCL",Artflix .US -TCL
+https://amogonetworx-artflix-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Artflix .DE -TCL",Artflix .DE -TCL
+https://amogonetworx-artflix-2-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Artflix .MX -TCL",Artflix .MX -TCL
+https://amogonetworx-artflix-3-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bigtjme .AU -TCL",Bigtjme .AU -TCL
+https://amogonetworx-bigtjme-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bigtjme .CA -TCL",Bigtjme .CA -TCL
+https://amogonetworx-bigtjme-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bigtjme .US -TCL",Bigtjme .US -TCL
+https://amogonetworx-bigtjme-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bigtjme .MX -TCL",Bigtjme .MX -TCL
+https://amogonetworx-bigtjme-2-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Beyond Paranormal .AU -TCL",Beyond Paranormal .AU -TCL
+https://videoelephantlimited-beyondparanormal-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Beyond Paranormal .CA -TCL",Beyond Paranormal .CA -TCL
+https://videoelephantlimited-beyondparanormal-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Travel XP .BR -TCL",Travel XP .BR -TCL
+https://mediaworldwidelimited-travelxp-6-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Travel XP .CA -TCL",Travel XP .CA -TCL
+https://travelxp-travelxp-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Travel XP .US -TCL",Travel XP .US -TCL
+https://travelxp-travelxp-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Travel XP .DE -TCL",Travel XP .DE -TCL
+https://travelxp-travelxp-2-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Travel Escapes -TCL",Travel Escapes -TCL
+https://videoelephantlimited-travelescapes-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Travel Escapes .AU -TCL",Travel Escapes .AU -TCL
+https://videoelephantlimited-travelescapes-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Travel Escapes .CA -TCL",Travel Escapes .CA -TCL
+https://videoelephantlimited-travelescapes-1-ca.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Air and Space .US -TCL",Air and Space .US -TCL
+https://wingspan-airandspace-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Air and Space .US alt -TCL",Air and Space .US alt -TCL
+https://wingspan-airandspace-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Air and Space .AU -TCL",Air and Space .AU -TCL
+https://wingspan-airandspace-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Air and Space .CA -TCL",Air and Space .CA -TCL
+https://wingspan-airandspace-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Movies -TCL",Wedo Movies -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00735-videosolutionsa-watch4movies-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trailers from Hell -TCL",Trailers from Hell -TCL
+https://bec-trailersfromhell-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .US -TCL",Watch Mojo .US -TCL
+https://watchmojo-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .US alt -TCL",Watch Mojo .US alt -TCL
+https://watchmojo-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .CA -TCL",Watch Mojo .CA -TCL
+https://watchmojo-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .AU -TCL",Watch Mojo .AU -TCL
+https://watchmojo-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .MX -TCL",Watch Mojo .MX -TCL
+https://watchmojo-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .BR -TCL",Watch Mojo .BR -TCL
+https://watchmojo-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .FR -TCL",Watch Mojo .FR -TCL
+https://watchmojo-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Watch Mojo .DE -TCL",Watch Mojo .DE -TCL
+https://watchmojo-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MovieDome Family -TCL",MovieDome Family -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00771-kochfilmsgerman-moviedomefamily-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Young Hollywood -TCL",Young Hollywood -TCL
+https://younghollywood-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Made in Hollywood -TCL",Made in Hollywood -TCL
+https://connection3-ent-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Made in Hollywood .AU -TCL",Made in Hollywood .AU -TCL
+https://connection3-ent-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Made in Hollywood .BR -TCL",Made in Hollywood .BR -TCL
+https://connection3-ent-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Made in Hollywood .CA -TCL",Made in Hollywood .CA -TCL
+https://connection3-ent-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Made in Hollywood .DE -TCL",Made in Hollywood .DE -TCL
+https://connection3-ent-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Made in Hollywood .MX -TCL",Made in Hollywood .MX -TCL
+https://connection3-ent-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cinelife -TCL",Cinelife -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00308-magnoliapicture-cinelife-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey -TCL",Real Nosey -TCL
+https://nosey-realnosey-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey alt -TCL",Real Nosey alt -TCL
+https://nosey-realnosey-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey .AU -TCL",Real Nosey .AU -TCL
+https://nosey-realnosey-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey .CA -TCL",Real Nosey .CA -TCL
+https://nosey-realnosey-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey .DE -TCL",Real Nosey .DE -TCL
+https://nosey-realnosey-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey .FR -TCL",Real Nosey .FR -TCL
+https://nosey-realnosey-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey .BR -TCL",Real Nosey .BR -TCL
+https://nosey-realnosey-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Nosey .SA -TCL",Real Nosey .SA -TCL
+https://nosey-realnosey-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dont tell the Bride -TCL",Dont tell the Bride -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00426-littledotstudio-dttb-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nolly Africa HD -TCL (Geo)",Nolly Africa HD -TCL (Geo)
+https://amg02784-amg02784c1-tcl-us-2728.playouts.now.amagi.tv/playlist/amg02784-nollyafricafast-nollyafricahd-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Shades of Black -TCL",Shades of Black -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00375-fusemedia-fusebeat-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Shades of Black -TCL (Geo)",Shades of Black -TCL (Geo)
+https://amg00375-fusemedia-amg00375c2-tclideo-northamerica-720.playouts.now.amagi.tv/playlist/amg00375-fusemediafast-shadesofblack-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mansa Mix -TCL",Mansa Mix -TCL
+https://mansa-mansamix-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Backstage -TCL (Geo)",Backstage -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00375-fusemedia-fusebackstage-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Backstage -TCL (Geo)",Backstage -TCL (Geo)
+https://amg00375-fusemedia-amg00375c1-tclideo-northamerica-719.playouts.now.amagi.tv/playlist/amg00375-fusemediafast-backstage-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trace Sports Stars -TCL",Trace Sports Stars -TCL
+https://trace-sportstars-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Racing America -TCL (Geo)",Racing America -TCL (Geo)
+https://racingamerica-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="T2 -TCL (Geo)",T2 -TCL (Geo)
+https://amg01444-amg01444c2-tcl-us-5673.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBTV -TCL (Geo)",PBTV -TCL (Geo)
+https://amg01444-amg01444c3-tcl-us-5674.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="United Fight Alliance .CA -TCL",United Fight Alliance .CA -TCL
+https://brawlcall-unitedfightalliance-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="United Fight Alliance .US -TCL",United Fight Alliance .US -TCL
+https://brawlcall-unitedfightalliance-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="United Fight Alliance -AU -TCL",United Fight Alliance -AU -TCL
+https://brawlcall-unitedfightalliance-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="United Fight Alliance -SA -TCL",United Fight Alliance -SA -TCL
+https://brawlcall-unitedfightalliance-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lucha Plus -TCL (Geo)",Lucha Plus -TCL (Geo)
+https://amg17334-amg17334c1-tclideo-na-6734.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Crime -TCL",Real Crime -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00426-littledotstudio-realcrime-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Top True Crime -TCL",Top True Crime -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00520-tcl-toptruecrime-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Crime and Punishment -TCL",Crime and Punishment -TCL
+https://rightsboosterltd-crime-and-punishment-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Crime Files .AU -TCL",Crime Files .AU -TCL
+https://videoelephant-limited-crimefiles-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Crime Files .CA -TCL",Crime Files .CA -TCL
+https://videoelephant-limited-crimefiles-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Crime Files .US -TCL",Crime Files .US -TCL
+https://videoelephant-limited-crimefiles-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="True Crime Now C8 not fully identified -TCL (Geo)",True Crime Now C8 not fully identified -TCL (Geo)
+https://amg00376-magellan-amg00376c8-tcl-us-3385.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="True Crime Now C9 not fully identified -TCL (Geo)",True Crime Now C9 not fully identified -TCL (Geo)
+https://amg00376-magellan-amg00376c9-tcl-us-3386.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Homicide -TCL",Homicide -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01796-fastmediabackbo-homicide-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Witz .US -TCL",Witz .US -TCL
+https://bec-witz-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Witz .US alt -TCL",Witz .US alt -TCL
+https://bec-witz-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Stories -TCL",Real Stories -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00426-littledotstudio-realstories-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drone TV -TCL",Drone TV -TCL
+https://airvuz-dronetv-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drone TV .CA -TCL",Drone TV .CA -TCL
+https://airvuz-dronetv-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drone TV .AU -TCL",Drone TV .AU -TCL
+https://airvuz-dronetv-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drone TV .MX -TCL",Drone TV .MX -TCL
+https://airvuz-dronetv-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drone TV .BR -TCL",Drone TV .BR -TCL
+https://airvuz-dronetv-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drone TV .DE -TCL",Drone TV .DE -TCL
+https://airvuz-dronetv-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drone TV .FR -TCL",Drone TV .FR -TCL
+https://airvuz-dronetv-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="History and Warfare Now -TCL (Geo)",History and Warfare Now -TCL (Geo)
+https://amg00376-magellan-amg00376c16-tclideo-northamerica-1370.playouts.now.amagi.tv/playlist/amg00376-magellantv-historyandwarfarenowmainus-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Space Science Now -TCL (Geo)",Space Science Now -TCL (Geo)
+https://amg00376-magellan-amg00376c13-tclideo-northamerica-1369.playouts.now.amagi.tv/playlist/amg00376-magellantv-spacesciencenowmainus-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Docsville -TCL",Docsville -TCL
+https://amg01076-lightning-amg01076c2-tcl-us-2470.playouts.now.amagi.tv/playlist/amg01076-lightning-docsville-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Docu Plus Spain -TCL",Docu Plus Spain -TCL
+https://amg02040-amg02040c7-tcl-spain-5114.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Docu Plus -TCL",Docu Plus -TCL
+https://amg02040-lguplus-amg02040c7-tcl-us-5113.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Pulse -TCL",Pulse -TCL
+https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-pulse-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Xploration Station -TCL",Xploration Station -TCL
+https://srpdigital-xplorationstation-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Xploration Station .CA -TCL",Xploration Station .CA -TCL
+https://srpdigital-xplorationstation-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Xploration Station .BR -TCL",Xploration Station .BR -TCL
+https://srpdigital-xplorationstation-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Xploration Station .FR -TCL",Xploration Station .FR -TCL
+https://srpdigital-xplorationstation-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Xploration Station .MX -TCL",Xploration Station .MX -TCL
+https://srpdigital-xplorationstation-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Xploration Station .AU -TCL",Xploration Station .AU -TCL
+https://srpdigital-xplorationstation-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Escapes -TCL",Escapes -TCL
+https://escapes-escapes-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Escapes .BR -TCL",Escapes .BR -TCL
+https://escapes-escapes-2-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Escapes .MX -TCL",Escapes .MX -TCL
+https://escapes-escapes-2-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Escapes .FR -TCL",Escapes .FR -TCL
+https://escapes-escapes-2-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Escapes .AU -TCL",Escapes .AU -TCL
+https://escapes-escapes-2-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Escapes .CA -TCL",Escapes .CA -TCL
+https://escapes-escapes-2-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Escapes .DE -TCL",Escapes .DE -TCL
+https://escapes-escapes-2-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dread TV -TCL",Dread TV -TCL
+https://epicpictures-dreadtv-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Go Traveler -TCL (Geo)",Go Traveler -TCL (Geo)
+https://amg09501-amg09501c1-tclideo-na-2400.playouts.now.amagi.tv/playlist/amg09501-quester-gotraveler-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Celebrates -TCL (Geo)",XITE Celebrates -TCL (Geo)
+https://amg01243-xite-amg01243c1-tcl-us-6480.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE 60's and 70's Groove -TCL (Geo)",XITE 60's and 70's Groove -TCL (Geo)
+https://amg01243-xite-amg01243c16-tcl-us-6476.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE 80s Flashback -TCL (Geo)",XITE 80s Flashback -TCL (Geo)
+https://amg01243-xite-amg01243c2-tcl-us-6487.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE 90s Throwback -TCL (Geo)",XITE 90s Throwback -TCL (Geo)
+https://amg01243-xite-amg01243c3-tcl-us-6486.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Rock X Metal -TCL (Geo)",XITE Rock X Metal -TCL (Geo)
+https://amg01243-xite-amg01243c21-tcl-us-6483.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Country Today -TCL (Geo)",XITE Country Today -TCL (Geo)
+https://amg01243-xite-amg01243c4-tcl-us-6489.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Classic Country -TCL (Geo)",XITE Classic Country -TCL (Geo)
+https://amg01243-xite-amg01243c5-tcl-us-6488.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE R&B Classic Jams -TCL (Geo)",XITE R&B Classic Jams -TCL (Geo)
+https://amg01243-xite-amg01243c6-tcl-us-6484.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE R&B Feels -TCL (Geo)",XITE R&B Feels -TCL (Geo)
+https://amg01243-xite-amg01243c13-tcl-us-6478.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Hip-Hop Evolution -TCL (Geo)",XITE Hip-Hop Evolution -TCL (Geo)
+https://amg01243-xite-amg01243c7-tcl-us-6479.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Rap Game -TCL (Geo)",XITE Rap Game -TCL (Geo)
+https://amg01243-xite-amg01243c8-tcl-us-6477.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Just Chill -TCL (Geo)",XITE Just Chill -TCL (Geo)
+https://amg01243-xite-amg01243c9-tcl-us-6482.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Hits c10 -TCL (Geo)",XITE Hits c10 -TCL (Geo)
+https://amg01243-xite-amg01243c10-tcl-us-6490.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Hits c22 -TCL (Geo)",XITE Hits c22 -TCL (Geo)
+https://amg01243-xite-amg01243c22-tcl-us-6474.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Hits c23 -TCL (Geo)",XITE Hits c23 -TCL (Geo)
+https://amg01243-xite-amg01243c23-tcl-us-6475.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Nuevo Latino -TCL (Geo)",XITE Nuevo Latino -TCL (Geo)
+https://amg01243-xite-amg01243c12-tcl-us-6481.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Siempre Latino -TCL (Geo)",XITE Siempre Latino -TCL (Geo)
+https://amg01243-xite-amg01243c14-tcl-us-6485.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Christian Hits -TCL (Geo)",XITE Christian Hits -TCL (Geo)
+https://amg01243-xite-amg01243c25-tcl-us-6509.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="XITE Reggae Vibes -TCL (Geo)",XITE Reggae Vibes -TCL (Geo)
+https://amg01243-xite-amg01243c26-tcl-us-6510.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Now 70s -TCL",Now 70s -TCL
+https://amg01076-lightning-amg01076c3-tcl-us-2445.playouts.now.amagi.tv/playlist/amg01076-lightning-now70s-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Now 80s -TCL",Now 80s -TCL
+https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-now80s-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Now 90s -TCL",Now 90s -TCL
+https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-now90s-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Qwest Jazz -TCL",Qwest Jazz -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00447-qwesttv-qwest-jazz-tcl-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trace UK -TCL (Geo)",Trace UK -TCL (Geo)
+https://amg01131-tracetv-amg01131c5-tcl-us-4190.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trace Urban -TCL",Trace Urban -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00520-tcl-traceurban-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trace Urban -TCL (Geo)",Trace Urban -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01131-tracetv-traceurban-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trace Latina -TCL",Trace Latina -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00520-tcl-tracelatina-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trace Latina -TCL (Geo)",Trace Latina -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01131-tracetv-tracelatina-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Trace Brazuca -TCL",Trace Brazuca -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00520-tcl-tracebrazuca-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Hipstr -TCL (Geo)",Hipstr -TCL (Geo)
+https://amg09501-amg09501c2-tclideo-na-2401.playouts.now.amagi.tv/playlist/amg09501-quester-hipstr-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Balle Balle -TCL",Balle Balle -TCL
+https://stream.ads.ottera.tv/playlist.m3u8?network_id=3406
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Outdoor Action TV -TCL",Outdoor Action TV -TCL
+https://careco-outdoor-action-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Pac 12 -TCL (Geo)",Pac 12 -TCL (Geo)
+https://amg00384-pac12fast-amg00384c1-tclideo-northamerica-409.playouts.now.amagi.tv/playlist/amg00384-pac12-pac12-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fox Sports -TCL (Geo)",Fox Sports -TCL (Geo)
+https://amg02855-foxsports-amg02855c1-tclideo-na-2100.playouts.now.amagi.tv/playlist/amg02855-foxnewsnetwork-foxsports-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Motorvision -TCL",Motorvision -TCL
+https://stream.ads.ottera.tv/playlist.m3u8?network_id=3467
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MTRSPRT 1 -TCL",MTRSPRT 1 -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg02873-kravemedia-mtrspt1-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MTRSPRT 1 -TCL alt",MTRSPRT 1 -TCL alt
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg02873-kravemedia-mtrspt1-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mav TV Select -TCL (Geo)",Mav TV Select -TCL (Geo)
+https://amg00378-mavtv-amg00378c4-tcl-us-1327.playouts.now.amagi.tv/playlist/amg00378-mavtvfast-mavtvselectdomestic-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mav TV Select N.A -TCL (Geo)",Mav TV Select N.A -TCL (Geo)
+https://amg00378-mavtv-amg00378c4-tclideo-na-2696.playouts.now.amagi.tv/playlist/amg00378-mavtvfast-mavtvselectdomestic-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Women's Sport Network",Women's Sport Network
+https://faststudios-womensnetwork-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="North Woods League -TCL",North Woods League -TCL
+https://amg16842-amg16842c1-tcl-us-3434.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedotv Sports -TCL",Wedotv Sports -TCL
+https://amg00735-amg00735c7-tcl-us-3621.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fuel TV -TCL",Fuel TV -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01074-fueltv-fueltvus-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fuel TV .AU -TCL",Fuel TV .AU -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01074-fueltv-fueltvaus-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fuel TV .BR -TCL",Fuel TV .BR -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01074-fueltv-fueltvbr-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fuel TV .DE -TCL",Fuel TV .DE -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01074-fueltv-fueltvemeade-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fuel TV .FR -TCL",Fuel TV .FR -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01074-fueltv-fueltvemeafrance-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fuel TV .MX -TCL",Fuel TV .MX -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01074-fueltv-fueltvusmexico-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Beyblade -TCL German French Spanish (Geo)",Beyblade -TCL German French Spanish (Geo)
+https://amg01796-fastmedia-amg01796c8-tcl-us-4400.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cops .CA -TCL",Cops .CA -TCL
+https://langleyproductions-cops-2-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cops .CA alt -TCL",Cops .CA alt -TCL
+https://langley-productions-cops-1-ca.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cops .Au -TCL",Cops .Au -TCL
+https://langleyproductions-cops-2-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Tastemade Home -TCL (Geo)",Tastemade Home -TCL (Geo)
+https://amg00047-tastemade-amg00047c2-tcl-us-5026.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Tastemade Freetv16 -TCL alt",Tastemade Freetv16 -TCL alt
+https://tastemade-tastemadefreetv16-tcl-mmaw8.amagi.tv/playlist/tastemade-tastemadefreetv16-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Tastemade 16 INTL -TCL alt",Tastemade 16 INTL -TCL alt
+https://tastemade-tastemadees16intl-tcl-p49s8.amagi.tv/playlist/tastemade-tastemadees16intl-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Tastemade Germany -TCL",Tastemade Germany -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00047-tastemade-tmgermany-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Gusto -TCL (Geo)",Gusto -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01077-gustoworldwidem-gustous-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Gusto TV -TCL (Geo)",Gusto TV -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-gustotv-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Life -TCL",Real Life -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00426-littledotstudio-reallife-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Go Usa .AU -TCL",Go Usa .AU -TCL
+https://brandusa-gousa-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Go Usa .BR -TCL",Go Usa .BR -TCL
+https://brandusa-gousa-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Go Usa .MX -TCL",Go Usa .MX -TCL
+https://brandusa-gousa-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Go Usa .DE -TCL",Go Usa .DE -TCL
+https://brandusa-gousa-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Go Usa .FR -TCL",Go Usa .FR -TCL
+https://brandusa-gousa-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Commune -TCL",Commune -TCL
+https://bec-commune-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Baywatch -TCL (Geo)",Baywatch -TCL (Geo)
+https://amg00145-fremantlemedia-amg00145c2-tclideo-northamerica-617.playouts.now.amagi.tv/playlist/amg00145-fremantlemediafast-baywatch-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="McLeods Daughter's -TCL (Geo)",McLeods Daughter's -TCL (Geo)
+https://amg00627-banijay-amg00627c7-tclideo-northamerica-644.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mcleodsdaughters-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Quip -TCL (Geo)",Quip -TCL (Geo)
+https://amg00145-fremantlemedia-amg00145c3-tclideo-northamerica-620.playouts.now.amagi.tv/playlist/amg00145-fremantlemediafast-quip-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Deal or no Deal -TCL (Geo)",Deal or no Deal -TCL (Geo)
+https://amg00627-banijay-amg00627c2-tclideo-northamerica-643.playouts.now.amagi.tv/playlist/amg00627-banijayfast-dealornodeal-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Biggest Loser -TCL (Geo)",The Biggest Loser -TCL (Geo)
+https://amg00627-banijay-amg00627c3-tclideo-northamerica-641.playouts.now.amagi.tv/playlist/amg00627-banijayfast-thebiggestloser-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wipeout Xtra -TCL (Geo)",Wipeout Xtra -TCL (Geo)
+https://amg00627-banijay-amg00627c4-tclideo-northamerica-640.playouts.now.amagi.tv/playlist/amg00627-banijayfast-wipeoutxtra-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fear Factor -TCL (Geo)",Fear Factor -TCL (Geo)
+https://amg00627-banijay-amg00627c5-tclideo-northamerica-639.playouts.now.amagi.tv/playlist/amg00627-banijayfast-fearfactor-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Masterchef Mexico -TCL",Masterchef Mexico -TCL
+https://amg00627-banijay-amg00627c10-tcl-us-4286.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mr Bean -TCL",Mr Bean -TCL
+https://amg00627-banijay-amg00627c40-tcl-us-5568.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="OZ TV -TCL (Geo)",OZ TV -TCL (Geo)
+https://amg13231-actve-amg13231c3-tclideo-na-5735.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Drool -TCL (Geo)",Drool -TCL (Geo)
+https://amg17448-amg17448c1-tcl-us-5052.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Red Green Show -TCL",The Red Green Show -TCL
+https://answermedia-theredgreenshow-2-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Red Green Show .CA -TCL",The Red Green Show .CA -TCL
+https://answermedia-theredgreenshow-2-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Myzen Free -TCL",Myzen Free -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01255-secomcofites-my-myzentven-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Global Fashion Channnel -TCL",Global Fashion Channnel -TCL
+https://gfcomnimedia-globalfashionchannel-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Global Fashion Channnel .AU -TCL",Global Fashion Channnel .AU -TCL
+https://gfcomnimedia-globalfashionchannel-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Global Fashion Channel .CA -TCL",Global Fashion Channel .CA -TCL
+https://gfcomnimedia-globalfashionchannel-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Global Fashion Channnel .DE -TCL",Global Fashion Channnel .DE -TCL
+https://gfcomnimedia-globalfashionchannel-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Global Fashion Channel .FR -TCL",Global Fashion Channel .FR -TCL
+https://gfcomnimedia-globalfashionchannel-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Global Fashion Channel .MX -TCL",Global Fashion Channel .MX -TCL
+https://gfcomnimedia-globalfashionchannel-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Petclub -TCL",Petclub -TCL
+https://amg01076-lightning-amg01076c1-tcl-us-2471.playouts.now.amagi.tv/playlist/amg01076-lightning-petclub-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fashion TV -TCL",Fashion TV -TCL
+https://fashiontv-fashiontv-5-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fashion TV .CA -TCL",Fashion TV .CA -TCL
+https://fashiontv-fashiontv-5-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fashion TV .AU -TCL",Fashion TV .AU -TCL
+https://fashiontv-fashiontv-5-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fashion TV .BR -TCL",Fashion TV .BR -TCL
+https://fashiontv-fashiontv-5-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fashion TV .DE -TCL",Fashion TV .DE -TCL
+https://fashiontv-fashiontv-5-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fashion TV .FR -TCL",Fashion TV .FR -TCL
+https://fashiontv-fashiontv-5-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fashion TV .MX -TCL",Fashion TV .MX -TCL
+https://fashiontv-fashiontv-5-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV -TCL",Lovestories TV -TCL
+https://lovestoriestv-lovestoriestv-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV .CA -TCL",Lovestories TV .CA -TCL
+https://lovestoriestv-lovestoriestv-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV .AU -TCL",Lovestories TV .AU -TCL
+https://lovestoriestv-lovestoriestv-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV .BR -TCL",Lovestories TV .BR -TCL
+https://lovestoriestv-lovestoriestv-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV .FR -TCL",Lovestories TV .FR -TCL
+https://lovestoriestv-lovestoriestv-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV .DE -TCL",Lovestories TV .DE -TCL
+https://lovestoriestv-lovestoriestv-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV .MX -TCL",Lovestories TV .MX -TCL
+https://lovestoriestv-lovestoriestv-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovestories TV .SA -TCL",Lovestories TV .SA -TCL
+https://lovestoriestv-lovestoriestv-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Today's Home Owner -TCL",Today's Home Owner -TCL
+https://janson-todayshomeowner-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="HSN -TCL",HSN -TCL
+https://qvchsn-hsn-2-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="QVC -TCL",QVC -TCL
+https://qvchsn-qvc-2-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MoreU -TCL",MoreU -TCL
+https://bec-moreu-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Emotional -TCL",Emotional -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00520-tcl-emotional-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Tru Blu -TCL",Tru Blu -TCL
+https://trublufactual-trublu-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Design Network alt -TCL",The Design Network alt -TCL
+https://amg00441-amg00441c1-tcl-us-6397.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="TV Manjaro (Oterra Check)",TV Manjaro (Oterra Check)
+https://stream.ads.ottera.tv/playlist.m3u8?network_id=3347
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Awe Plus -TCL",Awe Plus -TCL
+https://aweencore-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Real Wild -TCL",Real Wild -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00426-littledotstudio-realwild-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wonder -TCL",Wonder -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00426-littledotstudio-wonder-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Timeline -TCL",Timeline -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00426-littledotstudio-timeline-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Demand Africa -TCL",Demand Africa -TCL
+https://demandafrica-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bein Sports Xtra -TCL",Bein Sports Xtra -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg01334-beinsportsllc-beinxtra-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dazn Womens Football -TCL",Dazn Womens Football -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00451-dazn-daznwomenfootball-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Unbeaten -TCL",Unbeaten -TCL
+https://unbeaten-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sports Grid -TCL",Sports Grid -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00315-sportsgrid-sportsgrid-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sports Grid Network -TCL (Geo)",Sports Grid Network -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-sportsgridnetwork-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sports News Highlights -TCL (Geo)",Sports News Highlights -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-sportsnewshighlights-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Boat Show .BR -TCL",The Boat Show .BR -TCL
+https://vitor-theboatshow-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Boat Show .US -TCL",The Boat Show .US -TCL
+https://vitor-theboatshow-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS Kids -TCL (Geo)",PBS Kids -TCL (Geo)
+https://amg02333-pbs-amg02333c6-tcl-us-5687.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS Food -TCL (Geo)",PBS Food -TCL (Geo)
+https://amg02333-pbs-amg02333c7-tcl-us-5688.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS Nature -TCL (Geo)",PBS Nature -TCL (Geo)
+https://amg02333-pbs-amg02333c11-tcl-us-5689.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS Antiques Roadshow -TCL (Geo)",PBS Antiques Roadshow -TCL (Geo)
+https://amg02333-pbs-amg02333c8-tcl-us-5691.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS Antiques Roadshow -TCL (Geo)",PBS Antiques Roadshow -TCL (Geo)
+https://amg02333-pbs-amg02333c4-tcl-us-5692.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS Antiques Roadshow (AU) -TCL",PBS Antiques Roadshow (AU) -TCL
+https://amg02333-pbs-amg02333c12-tcl-us-5682.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS History -TCL",PBS History -TCL
+https://amg02333-pbs-amg02333c3-tcl-us-5686.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PBS Science (AU) -TCL",PBS Science (AU) -TCL
+https://amg02333-pbs-amg02333c10-tcl-us-5683.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bollywood HD Classic -TCL",Bollywood HD Classic -TCL
+https://stream.ads.ottera.tv/playlist.m3u8?network_id=4154
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Comedy Dynamics -TCL",Comedy Dynamics -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/tclAAAAAA-cinedigm-comedydynamics-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Just for Laughs Gags -TCL",Just for Laughs Gags -TCL
+https://distributionsjustepourrire-justforlaughsgags-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Just for Laughs Gags .AU -TCL",Just for Laughs Gags .AU -TCL
+https://distributionsjustepourrire-justforlaughsgags-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Just for Laughs Gags .DE -TCL",Just for Laughs Gags .DE -TCL
+https://distributionsjustepourrire-justforlaughsgags-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Just for Laughs Gags .FR -TCL",Just for Laughs Gags .FR -TCL
+https://distributionsjustepourrire-justforlaughsgags-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Just for Laughs Gags .MX -TCL",Just for Laughs Gags .MX -TCL
+https://distributionsjustepourrire-justforlaughsgags-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Just for Laughs Gags .SA -TCL",Just for Laughs Gags .SA -TCL
+https://distributionsjustepourrire-justforlaughsgags-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die -TCL",Funny or Die -TCL
+https://funny-or-die-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die alt -TCL",Funny or Die alt -TCL
+https://funny-or-die-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die .CA -TCL",Funny or Die .CA -TCL
+https://funny-or-die-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die .AU -TCL",Funny or Die .AU -TCL
+https://funny-or-die-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die .BR -TCL",Funny or Die .BR -TCL
+https://funny-or-die-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die .DE -TCL",Funny or Die .DE -TCL
+https://funny-or-die-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die .FR -TCL",Funny or Die .FR -TCL
+https://funny-or-die-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die .MX -TCL",Funny or Die .MX -TCL
+https://funny-or-die-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Funny or Die .SA -TCL",Funny or Die .SA -TCL
+https://funny-or-die-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fear Factor -TCL",Fear Factor -TCL
+https://amg00627-banijay-amg00627c2-tcl-us-3376.playouts.now.amagi.tv/playlist/amg00627-banijayfast-fearfactor-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Deal or No Deal -TCL",Deal or No Deal -TCL
+https://amg00627-banijay-amg00627c3-tcl-us-3399.playouts.now.amagi.tv/playlist/amg00627-banijayfast-dealornodeal-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="The Biggest Loser -TCL",The Biggest Loser -TCL
+https://amg00627-banijay-amg00627c4-tcl-us-4128.playouts.now.amagi.tv/playlist/amg00627-banijayfast-thebiggestloser-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Love Quest -TCL",Love Quest -TCL
+https://amg00627-banijay-amg00627c6-tcl-us-4287.playouts.now.amagi.tv/playlist/amg00627-banijayfast-lovequest-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wipe Out Xtra -TCL",Wipe Out Xtra -TCL
+https://amg00627-banijay-amg00627c7-tcl-us-4127.playouts.now.amagi.tv/playlist/amg00627-banijayfast-wipeoutxtra-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Hardcore Pawn -TCL",Hardcore Pawn -TCL
+https://amg00627-banijay-amg00627c8-tcl-us-4129.playouts.now.amagi.tv/playlist/amg00627-banijayfast-hardcorepawn-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cinenanar -TCL",Cinenanar -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00520-tcl-cinenanar-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Yaquelaverite -TCL",Yaquelaverite -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01796-fastmediabackbo-yaquelaverite-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dove Now -TCL",Dove Now -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/tclAAAAAA-cinedigm-dovenow-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cinesureno -TCL (Geo)",Cinesureno -TCL (Geo)
+https://tclAAAAAA-cinesureno-tcl-zegjq.amagi.tv/playlist/tclAAAAAA-cinesureno-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Law and Crime -TCL",Law and Crime -TCL
+https://tclAAAAAA-lawandcrime-tcl-tk7zp.amagi.tv/playlist/tclAAAAAA-lawandcrime-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Naruto -TCL",Naruto -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00520-tcl-naruto-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Kartoon -TCL",Kartoon -TCL
+https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-kartoon-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Brat TV -TCL",Brat TV -TCL
+https://tclAAAAAA-brat-tcl-2mpk7.amagi.tv/playlist/tclAAAAAA-brat-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Brat TV alt -TCL (Geo)",Brat TV alt -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-brattv-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Brat TV other alt -TCL",Brat TV other alt -TCL
+https://brat-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="So Real -TCL",So Real -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/tclAAAAAA-cinedigm-soreal-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony One Cinema .BR -TCL",Sony One Cinema .BR -TCL
+https://spt-sonyoneclassicas-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony One Emoções .BR -TCL",Sony One Emoções .BR -TCL
+https://spt-sonyoneemocoes-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony One Shark Tank Brasil -TCL",Sony One Shark Tank Brasil -TCL
+https://spt-sonyonesharktankbrasil-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Degrassi -TCL",Degrassi -TCL
+https://dhx-degrassi-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Darkmatter -TCL",Darkmatter -TCL
+https://tricoast-tv-dark-matter-01-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Law and Crime -TCL (Geo)",Law and Crime -TCL (Geo)
+https://lawandcrime-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Spark Light Love -TCL",Spark Light Love -TCL
+https://candlelightmedia-sparklightlove-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Spark Light Love .BR -TCL",Spark Light Love .BR -TCL
+https://candlelightmedia-sparklightlove-3-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Spark Light Love .MX -TCL",Spark Light Love .MX -TCL
+https://candlelightmedia-sparklightlove-2-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sparkle Movies .AU -TCL",Sparkle Movies .AU -TCL
+https://candlelightmedia-sparklemovies-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Natureleza Salvaje -TCL (Geo)",Natureleza Salvaje -TCL (Geo)
+https://amg00376-magellan-amg00376c21-tcl-us-3387.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Finepoint -TCL",Finepoint -TCL
+https://amg00450-amg00450c2-tcl-us-3993.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Awe -TCL",Awe -TCL
+https://amg00450-amg00450c4-tcl-us-3992.playouts.now.amagi.tv/playlist.m3u8
+#WORLDMEDIA-BACKUP:https://amg00453-reuters-amg00453c1-lg-us-2227.playouts.now.amagi.tv/playlist/amg00453-reuters-reuters-lgus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Reuters -TCL",Reuters -TCL
+https://amg00453-reuters-amg00453c1-tcl-us-3947.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="AnaCarolina .BR -TCL",AnaCarolina .BR -TCL
+https://video-solutions-ag-anacarolina-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Masterchef Brazil -TCL (Geo)",Masterchef Brazil -TCL (Geo)
+https://amg00627-banijay-amg00627c9-tcl-us-3379.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mythbusters -TCL",Mythbusters -TCL
+https://amg00627-banijay-amg00627c14-tcl-us-4130.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mythbusters-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Movies -TCL",Wedo Movies -TCL
+https://amg00735-amg00735c21-tcl-us-3624.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Movies German -TCL",Wedo Movies German -TCL
+https://amg00735-amg00735c10-tcl-us-3625.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Movies French subtitles -TCL",Wedo Movies French subtitles -TCL
+https://amg00735-amg00735c8-tcl-us-3626.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo TV Movies Norwegien subtitles -TCL",Wedo TV Movies Norwegien subtitles -TCL
+https://amg00735-amg00735c28-tcl-us-3649.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo TV Movies Swedish subtitles -TCL",Wedo TV Movies Swedish subtitles -TCL
+https://amg00735-amg00735c29-tcl-us-3650.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Arirang Korea Kpop+ Spain -TCL",Arirang Korea Kpop+ Spain -TCL
+https://amg02040-amg02040c6-tcl-spain-5098.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Now 70s -TCL",Now 70s -TCL
+https://amg01076-lightning-amg01076c1-tcl-us-2471.playouts.now.amagi.tv/playlist/amg01076-lightning-now70s-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Now 80s -TCL",Now 80s -TCL
+https://amg01076-lightning-amg01076c2-tcl-us-2470.playouts.now.amagi.tv/playlist/amg01076-lightning-now80s-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Now 90s -TCL",Now 90s -TCL
+https://amg01076-lightning-amg01076c3-tcl-us-2445.playouts.now.amagi.tv/playlist/amg01076-lightning-now90s-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Action Hollywood Movies -TCL",Action Hollywood Movies -TCL
+https://amg01076-lightning-amg01076c4-tcl-us-2469.playouts.now.amagi.tv/playlist/amg01076-lightning-actionhollywood-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="NewsWorld -TCL",NewsWorld -TCL
+https://amg01076-lightning-amg01076c5-tcl-us-2468.playouts.now.amagi.tv/playlist/amg01076-lightning-newsworld-tclus/playlist.m3u8
+#WORLDMEDIA-BACKUP:https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-gbnews-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="GB News -TCL",GB News -TCL
+https://amg01076-lightning-amg01076c7-tcl-us-2467.playouts.now.amagi.tv/playlist/amg01076-lightning-gbnews-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Pulse -TCL",Pulse -TCL
+https://amg01076-lightning-amg01076c8-tcl-us-2447.playouts.now.amagi.tv/playlist/amg01076-lightning-pulse-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Docsville -TCL",Docsville -TCL
+https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-docsville-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cine Friki -TCL (Geo)",Cine Friki -TCL (Geo)
+https://amg00711-zylo-amg00711c1-tcl-us-4218.playouts.now.amagi.tv/playlist/amg00711-zylofast-cinefriki-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Todo Novelas -TCL (Geo)",Todo Novelas -TCL (Geo)
+https://amg00711-zylo-amg00711c3-tcl-us-4226.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Frequence Novelas -TCL (Geo)",Frequence Novelas -TCL (Geo)
+https://amg00711-zylo-amg00711c4-tcl-us-4217.playouts.now.amagi.tv/playlist/amg00711-zylofast-frequencenovelas-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Cine Western -TCL",Cine Western -TCL
+https://amg00711-zylo-amg00711c8-tcl-us-2606.playouts.now.amagi.tv/playlist/amg00711-zylofast-cinewestern-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Stash Black Stories -TCL (Geo)",Stash Black Stories -TCL (Geo)
+https://amg01720-filmhub-amg01720c1-tcl-us-3937.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Stash The Classics -TCL (Geo)",Stash The Classics -TCL (Geo)
+https://amg01720-filmhub-amg01720c2-tcl-us-3959.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Stash Screams and Scares -TCL (Geo)",Stash Screams and Scares -TCL (Geo)
+https://amg01720-filmhub-amg01720c6-tcl-us-3958.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MovieDome UK -TCL",MovieDome UK -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00771-kochfilmsgerman-moviedomeuk-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MovieDome -TCL",MovieDome -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00771-kochfilmsgerman-moviedome-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Movie Fone TV .FR -TCL",Movie Fone TV .FR -TCL
+https://connection3-ent-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Movie Fone TV .SA -TCL",Movie Fone TV .SA -TCL
+https://connection3-ent-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Action Hollywood Movies -TCL",Action Hollywood Movies -TCL
+https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-actionhollywood-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Filmhub C7 not identified -TCL",Filmhub C7 not identified -TCL
+https://amg01720-filmhub-amg01720c7-tcl-us-3960.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Filmhub C9 not identified -TCL",Filmhub C9 not identified -TCL
+https://amg01720-filmhub-amg01720c9-tcl-us-3936.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Filmhub C10 not identified -TCL",Filmhub C10 not identified -TCL
+https://amg01720-filmhub-amg01720c10-tcl-us-3911.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Love the Planet C10 not identified -TCL (Geo)",Love the Planet C10 not identified -TCL (Geo)
+https://amg01821-lovetv-amg01821c10-tcl-us-4052.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Love the Planet C11 not identified -TCL (Geo)",Love the Planet C11 not identified -TCL (Geo)
+https://amg01821-lovetv-amg01821c11-tcl-us-4050.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Love the Planet Spanish -TCL (Geo)",Love the Planet Spanish -TCL (Geo)
+https://amg01821-lovetv-amg01821c26-tcl-us-4125.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Court TV -TCL",Court TV -TCL
+https://scripps-courttv-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Court TV alt -TCL",Court TV alt -TCL
+https://scripps-courttv-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ondemand China -TCL",Ondemand China -TCL
+https://newidco-ondemandchina-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="OnDemand China .US alt -TCL",OnDemand China .US alt -TCL
+https://newidco-ondemandchina-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ondemand China .CA -TCL",Ondemand China .CA -TCL
+https://newidco-ondemandchina-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ondemand China .CA alt -TCL",Ondemand China .CA alt -TCL
+https://newidco-ondemandchina-1-ca.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Danger TV -TCL",Danger TV -TCL
+https://dangertv-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PowerNation -TCL (Geo)",PowerNation -TCL (Geo)
+https://amg01258-raycom-amg01258c3-tcl-us-908.playouts.now.amagi.tv/playlist/amg01258-raycomsportsfast-powernation-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="PowerNation Spanish -TCL (Geo)",PowerNation Spanish -TCL (Geo)
+https://amg01258-raycom-amg01258c3-tclideo-na-2029.playouts.now.amagi.tv/playlist/amg01258-raycomsportsfast-powernationspanish-tclideona/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="TBN -TCL",TBN -TCL
+https://amg01700-tbn-amg01700c1-tcl-us-3154.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="QVC -TCL (Geo)",QVC -TCL (Geo)
+https://amg01717-qvc-amg01717c1-tclideo-na-2936.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Super Simple Songs -TCL",Super Simple Songs -TCL
+https://janson-supersimplesongs-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sensical 2 UP -TCL",Sensical 2 UP -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00722-commonsensemedi-sensical2up-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sensical 5 UP -TCL",Sensical 5 UP -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00722-commonsensemedi-sensical5up-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sensical 8 UP -TCL",Sensical 8 UP -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00722-commonsensemedi-sensical8up-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="NewKid .US -TCL",NewKid .US -TCL
+https://newidco-newkid-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="NewKid .US alt -TCL",NewKid .US alt -TCL
+https://newidco-newkid-1-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="NewKid .CA -TCL",NewKid .CA -TCL
+https://newidco-newkid-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="NewKid .CA alt -TCL",NewKid .CA alt -TCL
+https://newidco-newkid-1-ca.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Kids TV -TCL",Kids TV -TCL
+https://jansonmedia-kidstv-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher -TCL",Dennis and Gnasher -TCL
+https://beanostudios-dennis-and-gnasher-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher .CA -TCL",Dennis and Gnasher .CA -TCL
+https://beanostudios-dennis-and-gnasher-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher .AU -TCL",Dennis and Gnasher .AU -TCL
+https://beanostudios-dennis-and-gnasher-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher .BR -TCL",Dennis and Gnasher .BR -TCL
+https://beanostudios-dennis-and-gnasher-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher .DE -TCL",Dennis and Gnasher .DE -TCL
+https://beanostudios-dennis-and-gnasher-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher .SA -TCL",Dennis and Gnasher .SA -TCL
+https://beanostudios-dennis-and-gnasher-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher .FR -TCL",Dennis and Gnasher .FR -TCL
+https://beanostudios-dennis-and-gnasher-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dennis and Gnasher .MX -TCL",Dennis and Gnasher .MX -TCL
+https://beanostudios-dennis-and-gnasher-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Jelly Jammy World -TCL",Jelly Jammy World -TCL
+https://amg01553-blueant-amg01553c1-tcl-us-3941.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="WeDO Movies -TCL",WeDO Movies -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00735-videosolutionsa-w4freemovies-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Big Stories c41 not identified -TCL",Wedo Big Stories c41 not identified -TCL
+https://amg00735-amg00735c41-tcl-us-4255.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Big Stories Italian subtitles -TCL",Wedo Big Stories Italian subtitles -TCL
+https://amg00735-amg00735c1-tcl-us-3654.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Big Stories German subtitles -TCL",Wedo Big Stories German subtitles -TCL
+https://amg00735-amg00735c11-tcl-us-3653.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo Big Stories Spanish subtitles -TCL",Wedo Big Stories Spanish subtitles -TCL
+https://amg00735-amg00735c33-tcl-us-3668.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Wedo TV Amor Spanish -TCL",Wedo TV Amor Spanish -TCL
+https://amg00735-amg00735c15-tcl-us-3623.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Storie Criminali Italian -TCL (Geo)",Storie Criminali Italian -TCL (Geo)
+https://amg01821-lovetv-amg01821c21-tcl-us-4060.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lovewine -TCL (Geo)",Lovewine -TCL (Geo)
+https://amg01821-lovetv-amg01821c17-tcl-us-4042.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Historia Y Vida -TCL (Geo)",Historia Y Vida -TCL (Geo)
+https://amg01821-lovetv-amg01821c22-tcl-us-4102.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Myzen TV -TCL",Myzen TV -TCL
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01255-secomcofites-my-myzentv-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Bein Xtra Espanol -TCL",Bein Xtra Espanol -TCL
+https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg01334-beinsportsllc-beinxtraespanol-tcl/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Magellan TV Now -TCL (Geo)",Magellan TV Now -TCL (Geo)
+https://amg00376-magellan-amg00376c1-tclideo-northamerica-1371.playouts.now.amagi.tv/playlist/amg00376-magellantv-magellantvnowmainus-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV -TCL",Ditty TV -TCL
+https://memphisstudios-dittytv-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV .CA -TCL",Ditty TV .CA -TCL
+https://memphisstudios-dittytv-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV .AU -TCL",Ditty TV .AU -TCL
+https://memphisstudios-dittytv-1-au.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV .BR -TCL",Ditty TV .BR -TCL
+https://memphisstudios-dittytv-1-br.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV .MX -TCL",Ditty TV .MX -TCL
+https://memphisstudios-dittytv-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV .Fr -TCL",Ditty TV .Fr -TCL
+https://memphisstudios-dittytv-1-fr.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV .DE -TCL",Ditty TV .DE -TCL
+https://memphisstudios-dittytv-1-de.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ditty TV .SA -TCL",Ditty TV .SA -TCL
+https://memphisstudios-dittytv-1-sa.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Circle TV -TCL (Geo)",Circle TV -TCL (Geo)
+https://amg00432-circletvfast-amg00432c1-tclideo-northamerica-412.playouts.now.amagi.tv/playlist/amg00432-circletv-circletv-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MHZ -TCL",MHZ -TCL
+https://mhz-samsung-linear-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="MHZ .CA -TCL",MHZ .CA -TCL
+https://mhz-samsung-linear-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Ted -TCL",Ted -TCL
+https://tedconferences-ted-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey Escandalos -TCL",Nosey Escandalos -TCL
+https://nosey-3-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nosey Escandolas alt -TCL",Nosey Escandolas alt -TCL
+https://nosey-3-us.tcltvplus.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="RCN Mas+ -TCL",RCN Mas+ -TCL
+https://rcntv-rcnmas-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="RCN Mas+ .CA -TCL",RCN Mas+ .CA -TCL
+https://rcntv-rcnmas-1-ca.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="RCN Mas+ .MX -TCL",RCN Mas+ .MX -TCL
+https://rcntv-rcnmas-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Pelimex -TCL",Pelimex -TCL
+https://telecine-pelimex-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Pelimex .MX -TCL",Pelimex .MX -TCL
+https://telecine-pelimex-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Food -TCL",Food -TCL
+https://food-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Intouchplus -TCL (Geo)",Intouchplus -TCL (Geo)
+https://amg01540-apexmedia-amg01540c2-tclideo-northamerica-983.playouts.now.amagi.tv/playlist/amg01540-apexmediafast-intouchplus-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony Kal Hindi -TCL",Sony Kal Hindi -TCL
+https://sony-sonykal-gn-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony Canal Novelas -TCL",Sony Canal Novelas -TCL
+https://spt-novelas-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony Canal Compentencias -TCL",Sony Canal Compentencias -TCL
+https://spt-competencias-1-us.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony Canal Competencias .MX -TCL",Sony Canal Competencias .MX -TCL
+https://spt-sonyonecompetencias-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony One Sharktank .MX -TCL",Sony One Sharktank .MX -TCL
+https://spt-sonyonesharktank-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sony One Novelas .MX -TCL",Sony One Novelas .MX -TCL
+https://spt-sonyonenovelas-1-mx.tcl.wurl.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Crime .BR -TCL",FreeTV Crime .BR -TCL
+https://oly-ftvcbr.otteravision.com/oly/ftvcbr/ftvcbr.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Drama .BR -TCL",FreeTV Drama .BR -TCL
+https://oly-ftvdrbr.otteravision.com/oly/ftvdrbr/ftvdrbr.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Sureno -TCL (Geo)",FreeTV Sureno -TCL (Geo)
+https://amg01024-amg01024c21-tcl-us-4434.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="FreeTV Familia -TCL (Geo)",FreeTV Familia -TCL (Geo)
+https://amg01024-amg01024c26-tcl-us-4438.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="TV Zyn -TCL check",TV Zyn -TCL check
+https://amg01391-sbtinfast-amg01391c2-tcl-us-3712.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="New Brasil -TCL (Geo)",New Brasil -TCL (Geo)
+https://amg01391-sbtinfast-amg01391c5-tcl-us-5080.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Sabor Arte 2 -TCL (Geo)",Sabor Arte 2 -TCL (Geo)
+https://amg01391-sbtinfast-amg01391c6-tcl-us-5081.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mav TV Brasil -TCL (Geo)",Mav TV Brasil -TCL (Geo)
+https://amg16379-sports7-amg16379c2-tcl-us-4436.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Fitdance -TCL",Fitdance -TCL
+https://amg17288-offgrid-amg17288c1-tcl-us-5004.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Manual Do Mundo -TCL",Manual Do Mundo -TCL
+https://amg17288-offgrid-amg17288c2-tcl-us-5005.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="WhePlay Plus -TCL (Geo)",WhePlay Plus -TCL (Geo)
+https://amg17288-offgrid-amg17288c5-tcl-us-5917.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Acelerados -TCL (Geo)",Acelerados -TCL (Geo)
+https://amg17288-offgrid-amg17288c6-tcl-us-5916.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Dia TV -TCL",Dia TV -TCL
+https://amg19706-diatv-amg19706c1-tcl-us-3718.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Buena Onda",Buena Onda
+https://amg17288-offgrid-amg17288c3-tcl-us-5037.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Estrella Games -TCL (Geo)",Estrella Games -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-estrellagames-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Estrella News -TCL (Geo)",Estrella News -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-estrellanews-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Estrella TV -TCL (Geo)",Estrella TV -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amgx0019-amagicontentplu-estrellatv-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Canel Cinema -TCL (Geo)",Canel Cinema -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00658-canelamediainc-canelacinema-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Canela Clasicos -TCL (Geo)",Canela Clasicos -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00658-canelamediainc-canelaclasicos-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Canela Tele Novelas -TCL (Geo)",Canela Tele Novelas -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00658-canelamediainc-canelatelenovelas-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Canela TV -TCL (Geo)",Canela TV -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00658-canelamediainc-canelatv-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Nuestravision -TCL (Geo)",Nuestravision -TCL (Geo)
+https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01914-nuestravision-nuestravision-tcl-ideo/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Kanal D Drama -TCL",Kanal D Drama -TCL
+https://amg01602-amg01602c2-tcl-us-4910.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Univers Cine -TCL (Geo)",Univers Cine -TCL (Geo)
+https://amg01259-amg01259c1-tcl-us-3600.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="quiveutgagnerdesmillions -TCL (Geo)",quiveutgagnerdesmillions -TCL (Geo)
+https://amg02393-awpg-amg02393c1-tcl-us-2150.playouts.now.amagi.tv/playlist/amg02393-awpg-quiveutgagnerdesmillions-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Le meilleur D'arthur -TCL (Geo)",Le meilleur D'arthur -TCL (Geo)
+https://amg02393-awpg-amg02393c2-tcl-us-2151.playouts.now.amagi.tv/playlist/amg02393-awpg-lemeilleurdarthur-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Les Amours -TCL (Geo)",Les Amours -TCL (Geo)
+https://amg02393-awpg-amg02393c3-tcl-us-2152.playouts.now.amagi.tv/playlist/amg02393-awpg-leszamours-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Le meilleur de la tv Realite -TCL (Geo)",Le meilleur de la tv Realite -TCL (Geo)
+https://amg02393-awpg-amg02393c4-tcl-us-2153.playouts.now.amagi.tv/playlist/amg02393-awpg-lemeilleurdelatvrealite-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Lesanges -TCL (Geo)",Lesanges -TCL (Geo)
+https://amg02393-awpg-amg02393c5-tcl-us-2154.playouts.now.amagi.tv/playlist/amg02393-awpg-lesanges-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Les secrets denos regions -TCL (Geo)",Les secrets denos regions -TCL (Geo)
+https://amg02393-awpg-amg02393c6-tcl-us-2188.playouts.now.amagi.tv/playlist/amg02393-awpg-lessecretsdenosregions-tclus/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Out TV Proud -TCL (Geo)",Out TV Proud -TCL (Geo)
+https://amg00375-fusemedia-amg00375c3-tclideo-northamerica-721.playouts.now.amagi.tv/playlist/amg00375-fusemediafast-outtvproud-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Beond TV -TCL (Geo)",Beond TV -TCL (Geo)
+https://amg01681-beondtv-amg01681c1-tclideo-northamerica-386.playouts.now.amagi.tv/playlist/amg01681-beondtv-beondtv-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="Mob TV -TCL (Geo)",Mob TV -TCL (Geo)
+https://amg01324-infamous-amg01324c1-tclideo-northamerica-400.playouts.now.amagi.tv/playlist/amg01324-infamousmedia-mobtv-tclideonorthamerica/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="123 Go English -TCL (Geo)",123 Go English -TCL (Geo)
+https://amg02051-soulpublishing-amg02051c17-tclideo-northamerica-527.playouts.now.amagi.tv/playlist/amg02051-admecyltd-123goenglish-tclideonorthamerica/playlist.m3u8

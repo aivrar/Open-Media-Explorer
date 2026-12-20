@@ -1,0 +1,15 @@
+#EXTM3U
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name='tvg-name="Toonami Aftermath East EST" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20east.jpg" group-title="Toonami Aftermath",Toonami Aftermath East EST',tvg-name="Toonami Aftermath East EST" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20east.jpg" group-title="Toonami Aftermath",Toonami Aftermath East EST
+http://api.toonamiaftermath.com:3000/est/playlist.m3u8?useHttps=true
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name='tvg-name="Toonami Aftermath West PST" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20west.jpg" group-title="Toonami Aftermath",Toonami Aftermath West PST',tvg-name="Toonami Aftermath West PST" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20west.jpg" group-title="Toonami Aftermath",Toonami Aftermath West PST
+http://api.toonamiaftermath.com:3000/pst/playlist.m3u8?useHttps=true
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name='tvg-name="Toonami Aftermath Movies" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20movies.jpg" group-title="Toonami Aftermath",Toonami Aftermath Movies',tvg-name="Toonami Aftermath Movies" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20movies.jpg" group-title="Toonami Aftermath",Toonami Aftermath Movies
+http://api.toonamiaftermath.com:3000/movies/playlist.m3u8?useHttps=true
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name='tvg-name="Toonami Aftermath Radio" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20radio.jpg" group-title="Toonami Aftermath",Toonami Aftermath Radio',tvg-name="Toonami Aftermath Radio" tvg-logo="https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20radio.jpg" group-title="Toonami Aftermath",Toonami Aftermath Radio
+http://api.toonamiaftermath.com:3000/radio/playlist.m3u8?useHttps=true
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name='tvg-logo="" group-title="Snickelodeon",Snickelodeon East EST',tvg-logo="" group-title="Snickelodeon",Snickelodeon East EST
+http://api.toonamiaftermath.com:3000/snick-est/playlist.m3u8?useHttps=true
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name='tvg-logo="" group-title="Snickelodeon",Snickelodeon West PST',tvg-logo="" group-title="Snickelodeon",Snickelodeon West PST
+http://api.toonamiaftermath.com:3000/snick-pst/playlist.m3u8?useHttps=true
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name='tvg-logo="" group-title="MTV 97",MTV 97',tvg-logo="" group-title="MTV 97",MTV 97
+http://api.toonamiaftermath.com:3000/mtv97/playlist.m3u8?useHttps=true
