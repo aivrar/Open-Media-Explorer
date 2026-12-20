@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.85 - 2026-12-20
+
+Startup reliability and performance release eliminating multi-minute Windows launch stalls caused by synchronous cache pruning on populated portable folders.
+
+### Fast Non-Blocking Startup & Hardened Cache Pruning
+- **Single-pass `os.scandir()` + handle-pinned cache pruning & async startup (`worldmedia_cache_policy.py`, `worldmedia_cache_fs.py`, `worldmedia_native.py`, `worldmedia_server.py`, `worldmedia_computer_precache.py`, `tests_python/test_cache_policy.py`):** Replaced per-file `Path.resolve()` and redundant `os.lstat()` / second-pass `cache_stats()` walks with verified directory-handle-anchored `os.scandir()` traversal and handle-pinned unlinks/rmdirs (rejecting symlinks, junctions, and ancestor rename races with zero per-file `Path.resolve()` calls); bound the HTTP server before pruning; capped pre-WebView2 browser-cache pruning to 1.5 seconds (skipped in headless mode); moved app-cache pruning onto a background daemon thread with cooperative shutdown cancellation before service teardown; and added regression coverage for symlink/junction/rename-race safety, stats accuracy, cancellation, deadlines, and startup ordering.
+
 ## 0.2.84 - 2026-12-20
 
 Settings polish release removing the duplicate background progress bar on the main Settings page while exporting a Media Pack (Issue #10).

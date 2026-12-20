@@ -451,17 +451,11 @@ def _run(paths, instance, *, headless: bool) -> int:
     except OSError:
         pass
 
-    import worldmedia_server
-
-    try:
-        from worldmedia_cache_policy import prune_caches
-
-        # Prune before WebView2 opens its disk cache index so startup never races with locks.
-        prune_caches(paths.state_root, on_computer_eviction=worldmedia_server.COMPUTER_PRECACHE.invalidate_caches)
-    except Exception:
-        pass
     # worldmedia_server reads environment at import time, so import after
     # configure_environment().
+    import worldmedia_server
+    from worldmedia_cache_policy import prune_caches
+
     def next_port(tried):
         if forced is not None:
             raise RuntimeError(f"World Media could not bind requested localhost port {forced}.")
@@ -484,19 +478,52 @@ def _run(paths, instance, *, headless: bool) -> int:
     note = f" ({'; '.join(notes)})" if notes else ""
     print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] listening {url} pid={os.getpid()}{note}", flush=True)
 
-    if headless:
+    prune_stop_event = threading.Event()
+
+    def prune_startup_cache(*, browser=False, stop_event):
         try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            return 0
-        finally:
-            worldmedia_server.shutdown_services(timeout=5.0)
-            httpd.server_close()
-        return 0
+            options = {
+                "include_app_cache": not browser,
+                "include_browser_cache": browser,
+                "compute_stats": False,
+                "stop_event": stop_event,
+            }
+            if browser:
+                options["max_seconds"] = 1.5
+            else:
+                options["protect_active_computer"] = True
+                options["on_computer_eviction"] = worldmedia_server.COMPUTER_PRECACHE.invalidate_caches
+            prune_caches(paths.state_root, **options)
+        except Exception as exc:
+            name = "Browser" if browser else "App"
+            print(f"[native] {name} cache pruning failed: {exc}", flush=True)
 
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    server_thread.start()
+    serving = False
     try:
+        server_thread.start()
+        serving = True
+        if not headless:
+            # Limit the main thread's wait even if Windows stalls a filesystem call.
+            browser_stop = threading.Event()
+            browser_thread = threading.Thread(
+                target=prune_startup_cache, kwargs={"browser": True, "stop_event": browser_stop},
+                name="browser-cache-prune", daemon=True,
+            )
+            try:
+                browser_thread.start()
+                browser_thread.join(timeout=1.5)
+            finally:
+                browser_stop.set()
+
+        threading.Thread(
+            target=prune_startup_cache, kwargs={"stop_event": prune_stop_event},
+            name="app-cache-prune", daemon=True,
+        ).start()
+        if headless:
+            server_thread.join()
+            return 0
+
         try:
             unblock_bundled_assemblies()
             import webview
@@ -554,13 +581,19 @@ def _run(paths, instance, *, headless: bool) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        prune_stop_event.set()
         # The window is closed: stop services while /api/health still answers for
         # port-handoff, then close the HTTP server before releasing the folder lock.
-        worldmedia_server.register_main_window_closer(None)
-        instance.stop_listening()
-        worldmedia_server.shutdown_services(timeout=5.0)
-        httpd.shutdown()
-        httpd.server_close()
+        if not headless:
+            worldmedia_server.register_main_window_closer(None)
+            instance.stop_listening()
+        try:
+            worldmedia_server.shutdown_services(timeout=5.0)
+        finally:
+            if serving:
+                httpd.shutdown()
+            httpd.server_close()
+
 
 
 if __name__ == "__main__":

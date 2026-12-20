@@ -14,7 +14,12 @@ import os
 import stat
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
+
+from worldmedia_cache_fs import (
+    delete_entry, directory_entries, open_directory, open_state_root, read_policy, valid_component,
+)
 
 
 CACHE_POLICY_FILENAME = "cache-policy.json"
@@ -30,10 +35,10 @@ DEFAULT_CACHE_POLICY: dict[str, int | bool] = {
 }
 
 _POLICY_LOCK = threading.Lock()
+_PRUNE_LOCK = threading.Lock()
 
 
 _ACTIVE_COMPUTER_CACHE_DIRS = frozenset({"computer-video", "computer-convert"})
-_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 
 
 def normalize_cache_policy(raw: object) -> dict[str, int | bool]:
@@ -46,7 +51,7 @@ def normalize_cache_policy(raw: object) -> dict[str, int | bool]:
             return default
         if type(value) is int:
             num = value
-        elif isinstance(value, str) and value.strip().isdigit():
+        elif isinstance(value, str) and value.strip().isdecimal():
             num = int(value.strip())
         else:
             return default
@@ -68,12 +73,10 @@ def policy_path(state_root: Path) -> Path:
     return Path(state_root) / "state" / CACHE_POLICY_FILENAME
 
 
-def _load_cache_policy_locked(state_root: Path) -> dict[str, int | bool]:
-    path = policy_path(state_root)
-    if not path.is_file():
-        return dict(DEFAULT_CACHE_POLICY)
+def _load_cache_policy_locked(state_root: Path, stopped=lambda: False) -> dict[str, int | bool]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        with open_state_root(state_root, stopped) as root:
+            data = json.loads(read_policy(root, CACHE_POLICY_FILENAME, stopped).decode("utf-8"))
     except (OSError, ValueError):
         return dict(DEFAULT_CACHE_POLICY)
     return normalize_cache_policy(data)
@@ -99,149 +102,90 @@ def save_cache_policy(state_root: Path, body: object) -> dict[str, int | bool]:
     return policy
 
 
-def _is_reparse_or_symlink(path: Path) -> bool:
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return True
-    if stat.S_ISLNK(st.st_mode):
-        return True
-    attrs = getattr(st, "st_file_attributes", 0)
-    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+_BUCKETS = (
+    ("app_cache", ("cache",)),
+    ("browser_cache", ("webview2_browser_data", "EBWebView", "Default", "Cache")),
+    ("browser_cache", ("webview2_browser_data", "EBWebView", "Default", "Code Cache")),
+    ("browser_cache", ("webview2_browser_data", "EBWebView", "Default", "GPUCache")),
+)
 
 
-def _is_within(path: Path, base: Path) -> bool:
-    try:
-        return path.resolve().is_relative_to(base.resolve())
-    except OSError:
-        return False
-
-
-def _safe_bucket_dir(state_root: Path, rel_parts: tuple[str, ...]) -> Path | None:
-    """Verify every path component from ``state_root`` down to the bucket is non-reparse and contained."""
-    root = Path(state_root)
-    if not root.exists() or _is_reparse_or_symlink(root) or not root.is_dir():
-        return None
-    current = root
-    for part in rel_parts:
-        current = current / part
-        if not current.exists() or _is_reparse_or_symlink(current) or not current.is_dir():
-            return None
-        if not _is_within(current, root):
-            return None
-    return current
-
-
-def _safe_unlink(file_path: Path, base: Path, state_root: Path) -> bool:
-    """Re-verify every ancestor and leaf right before unlink to close junction TOCTOU windows."""
-    try:
-        if not _is_within(file_path, base) or not _is_within(file_path, state_root):
-            return False
-        cur = file_path
-        while True:
-            if _is_reparse_or_symlink(cur):
-                return False
-            if cur == base or cur == state_root or cur.parent == cur:
-                break
-            cur = cur.parent
-        st = os.lstat(file_path)
-        if not stat.S_ISREG(st.st_mode):
-            return False
-        file_path.unlink()
-        return True
-    except OSError:
-        return False
-
-
-def _disposable_cache_buckets(state_root: Path) -> dict[str, list[Path]]:
-    app_dir = _safe_bucket_dir(state_root, ("cache",))
-    browser_dirs = [
-        d for rel in (
-            ("webview2_browser_data", "EBWebView", "Default", "Cache"),
-            ("webview2_browser_data", "EBWebView", "Default", "Code Cache"),
-            ("webview2_browser_data", "EBWebView", "Default", "GPUCache"),
-        )
-        if (d := _safe_bucket_dir(state_root, rel)) is not None
-    ]
-    return {
-        "app_cache": [app_dir] if app_dir is not None else [],
-        "browser_cache": browser_dirs,
-    }
+def _safe_bucket_dir(root, parts, stopped):
+    # The root handle anchors all lookups. Each part must be a single name.
+    return open_directory(root, parts, stopped)
 
 
 def _iter_files(
-    directories: list[Path],
-    *,
-    skip_subdirs: frozenset[str] = frozenset(),
-) -> list[tuple[Path, Path, int, float]]:
-    entries: list[tuple[Path, Path, int, float]] = []
-    for base in directories:
-        if not base.exists() or _is_reparse_or_symlink(base) or not base.is_dir():
-            continue
-        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-            current_dir = Path(dirpath)
-            if current_dir != base and (_is_reparse_or_symlink(current_dir) or not _is_within(current_dir, base)):
-                dirnames[:] = []
-                continue
-            safe_dirs: list[str] = []
-            for dname in dirnames:
-                if current_dir == base and dname in skip_subdirs:
-                    continue
-                child = current_dir / dname
-                if not _is_reparse_or_symlink(child) and _is_within(child, base):
-                    safe_dirs.append(dname)
-            dirnames[:] = safe_dirs
-            for name in filenames:
-                file_path = current_dir / name
-                if _is_reparse_or_symlink(file_path) or not _is_within(file_path, base):
-                    continue
-                try:
-                    st = os.lstat(file_path)
-                except OSError:
-                    continue
-                if not stat.S_ISREG(st.st_mode):
-                    continue
-                entries.append((file_path, base, int(st.st_size), float(st.st_mtime)))
-    return entries
+    root, base, *, stopped, visited_dirs=None, protect_active_computer=False, scan_protected=False,
+):
+    pending = [()]
+    while pending and not stopped():
+        relative = pending.pop()
+        children = []
+        try:
+            with _safe_bucket_dir(root, base + relative, stopped) as handle:
+                protected_tree = protect_active_computer and relative and (
+                    relative[0].casefold() in _ACTIVE_COMPUTER_CACHE_DIRS
+                )
+                if relative and visited_dirs is not None and not protected_tree:
+                    visited_dirs.append((base, relative))
+                for name, mode, size, modified in directory_entries(handle, stopped):
+                    if stopped():
+                        return
+                    if not valid_component(name):
+                        continue
+                    if stat.S_ISDIR(mode):
+                        protected = not relative and name.casefold() in _ACTIVE_COMPUTER_CACHE_DIRS
+                        if scan_protected or not (protect_active_computer and protected):
+                            children.append(relative + (name,))
+                    elif stat.S_ISREG(mode):
+                        yield relative + (name,), size, modified
+        except OSError:
+            pass
+        pending.extend(reversed(children))
 
 
-def cache_stats(state_root: Path) -> dict:
-    buckets = _disposable_cache_buckets(state_root)
-    app_files = _iter_files(buckets["app_cache"])
-    browser_files = _iter_files(buckets["browser_cache"])
-    app_bytes = sum(size for _, _, size, _ in app_files)
-    browser_bytes = sum(size for _, _, size, _ in browser_files)
+def _safe_unlink(root, base, relative, stopped):
+    # Concatenating validated single components cannot replace the anchored
+    # root or bucket. delete_entry reopens the entire chain without following links.
+    return bool(relative) and delete_entry(root, base + relative, stopped)
+
+
+def _remove_empty_dirs(root, visited_dirs, stopped):
+    for base, relative in reversed(visited_dirs):
+        if stopped():
+            return
+        delete_entry(root, base + relative, stopped, directory=True)
+
+
+def _summary(policy, sizes, count):
     return {
-        "policy": load_cache_policy(state_root),
-        "total_bytes": app_bytes + browser_bytes,
-        "app_cache_bytes": app_bytes,
-        "browser_cache_bytes": browser_bytes,
-        "file_count": len(app_files) + len(browser_files),
+        "policy": policy,
+        "total_bytes": sizes["app_cache"] + sizes["browser_cache"],
+        "app_cache_bytes": sizes["app_cache"],
+        "browser_cache_bytes": sizes["browser_cache"],
+        "file_count": count,
     }
 
 
-def _remove_empty_dirs(
-    directories: list[Path],
-    state_root: Path,
-    *,
-    skip_subdirs: frozenset[str] = frozenset(),
-) -> None:
-    for base in directories:
-        if not base.exists() or _is_reparse_or_symlink(base) or not base.is_dir() or not _is_within(base, state_root):
-            continue
-        for dirpath, dirnames, filenames in os.walk(base, topdown=False, followlinks=False):
-            current = Path(dirpath)
-            if current == base:
-                continue
-            if current.parent == base and current.name in skip_subdirs:
-                continue
-            if _is_reparse_or_symlink(current) or not _is_within(current, base) or not _is_within(current, state_root):
-                continue
-            try:
-                if not any(current.iterdir()):
-                    current.rmdir()
-            except OSError:
-                pass
+def _stats(root, policy, stopped):
+    sizes = {"app_cache": 0, "browser_cache": 0}
+    count = 0
+    if root is not None:
+        for kind, base in _BUCKETS:
+            for _, size, _ in _iter_files(root, base, stopped=stopped):
+                sizes[kind] += size
+                count += 1
+    return None if stopped() else _summary(policy, sizes, count)
+
+
+def cache_stats(state_root: Path) -> dict:
+    policy = load_cache_policy(state_root)
+    try:
+        with open_state_root(state_root) as root:
+            return _stats(root, policy, lambda: False)
+    except (OSError, ValueError):
+        return _stats(None, policy, lambda: False)
 
 
 def prune_caches(
@@ -250,68 +194,138 @@ def prune_caches(
     force_all: bool = False,
     now: float | None = None,
     protect_active_computer: bool = False,
+    include_app_cache: bool = True,
     include_browser_cache: bool = True,
+    compute_stats: bool = True,
+    max_seconds: float | None = None,
+    stop_event: threading.Event | None = None,
     on_computer_eviction=None,
+    wait_for_lock: bool = True,
+    only_when_disabled: bool = False,
 ) -> dict:
-    """Prune disposable cache files by policy or purge all when ``force_all=True``."""
-    root = Path(state_root)
-    policy = load_cache_policy(root)
-    buckets = _disposable_cache_buckets(root)
-    skip = _ACTIVE_COMPUTER_CACHE_DIRS if protect_active_computer else frozenset()
-    browser_dirs = buckets["browser_cache"] if include_browser_cache else []
-    files = _iter_files(buckets["app_cache"], skip_subdirs=skip) + _iter_files(browser_dirs)
-    current_time = time.time() if now is None else float(now)
+    """Serialize cache mutations and return post-prune stats when available."""
+    deadline = None if max_seconds is None else time.monotonic() + max_seconds
 
-    removed_files = 0
-    freed_bytes = 0
-    kept: list[tuple[Path, Path, int, float]] = []
+    def stopped():
+        return ((stop_event is not None and stop_event.is_set())
+                or (deadline is not None and time.monotonic() >= deadline))
 
-    wipe_all = force_all or (policy["save_caches"] is False)
-    max_age_days = int(policy["max_age_days"])
-    max_age_cutoff = current_time - (max_age_days * 86400.0) if max_age_days > 0 else 0.0
+    def acquire(lock):
+        if not wait_for_lock:
+            return not stopped() and lock.acquire(blocking=False)
+        if deadline is None and stop_event is None:
+            return lock.acquire()
+        while not stopped():
+            timeout = 0.05 if deadline is None else max(0.0, min(0.05, deadline - time.monotonic()))
+            if lock.acquire(timeout=timeout):
+                return True
+        return False
 
-    computer_dirs = {root / "cache" / "computer-art": "artwork",
-                     root / "cache" / "computer-waveforms": "waveforms"}
+    result = {"removed_files": 0, "freed_bytes": 0, "stats": None}
+    if not acquire(_PRUNE_LOCK):
+        return result
     evicted = set()
+    snapshot = None
+    try:
+        if not acquire(_POLICY_LOCK):
+            return result
+        try:
+            if stopped():
+                return result
+            policy = _load_cache_policy_locked(state_root, stopped)
+        finally:
+            _POLICY_LOCK.release()
+        if stopped() or (only_when_disabled and policy["save_caches"]):
+            return result
 
-    def remove(path, base):
-        if not _safe_unlink(path, base, root):
-            return False
-        step = computer_dirs.get(path.parent)
-        if step:
-            evicted.add(step)
-        return True
+        wipe_all = force_all or policy["save_caches"] is False
+        max_age = int(policy["max_age_days"])
+        current_time = time.time() if now is None else float(now)
+        cutoff = current_time - max_age * 86400 if max_age else 0
+        budget = int(policy["max_size_mb"]) * 1024 * 1024
 
-    for file_path, base, size, mtime in files:
-        if wipe_all or (max_age_cutoff > 0 and mtime < max_age_cutoff):
-            if remove(file_path, base):
-                removed_files += 1
-                freed_bytes += size
-                continue
-        kept.append((file_path, base, size, mtime))
+        with ExitStack() as handles:
+            try:
+                root = handles.enter_context(open_state_root(state_root, stopped))
+            except (OSError, ValueError):
+                root = None
+            if root is not None:
+                def remove(base, relative, size):
+                    if not _safe_unlink(root, base, relative, stopped):
+                        return False
+                    result["removed_files"] += 1
+                    result["freed_bytes"] += size
+                    if snapshot is not None:
+                        kind = "app_cache" if base == ("cache",) else "browser_cache"
+                        snapshot[f"{kind}_bytes"] -= size
+                        snapshot["file_count"] -= 1
+                        snapshot["total_bytes"] -= size
+                    if base == ("cache",) and len(relative) == 2:
+                        evicted.add(relative[0].casefold())
+                    return True
 
-    max_size_mb = int(policy["max_size_mb"])
-    if not wipe_all and max_size_mb > 0:
-        budget_bytes = max_size_mb * 1024 * 1024
-        total = sum(size for _, _, size, _ in kept)
-        if total > budget_bytes:
-            # Evict oldest cached files first until within budget.
-            kept.sort(key=lambda item: item[3])
-            for file_path, base, size, _mtime in kept:
-                if total <= budget_bytes:
-                    break
-                if remove(file_path, base):
-                    removed_files += 1
-                    freed_bytes += size
-                    total -= size
+                visited_dirs = []
+                files = []
+                bounded_stats = compute_stats and (max_seconds is not None or stop_event is not None)
+                sizes = {"app_cache": 0, "browser_cache": 0}
+                count = 0
+                for kind, base in _BUCKETS:
+                    enabled = include_app_cache if kind == "app_cache" else include_browser_cache
+                    if not enabled and not bounded_stats:
+                        continue
+                    protect = kind == "app_cache" and protect_active_computer
+                    for relative, size, modified in _iter_files(
+                        root, base, stopped=stopped, visited_dirs=visited_dirs if enabled else None,
+                        protect_active_computer=protect, scan_protected=bounded_stats,
+                    ):
+                        if bounded_stats:
+                            sizes[kind] += size
+                            count += 1
+                        protected = protect and relative[0].casefold() in _ACTIVE_COMPUTER_CACHE_DIRS
+                        if enabled and not (protected and len(relative) > 1):
+                            files.append((base, relative, size, modified))
+                if bounded_stats and not stopped():
+                    snapshot = _summary(policy, sizes, count)
+                kept = []
+                total = 0
+                for base, relative, size, mtime in files:
+                    if stopped():
+                        break
+                    if wipe_all or (cutoff > 0 and mtime < cutoff):
+                        if remove(base, relative, size):
+                            continue
+                    if not wipe_all and budget:
+                        kept.append((base, relative, size, mtime))
+                        total += size
 
-    _remove_empty_dirs(buckets["app_cache"], root, skip_subdirs=skip)
-    _remove_empty_dirs(browser_dirs, root)
-    if evicted and on_computer_eviction:
-        on_computer_eviction(artwork="artwork" in evicted, waveforms="waveforms" in evicted)
-    after = cache_stats(root)
-    return {
-        "removed_files": removed_files,
-        "freed_bytes": freed_bytes,
-        "stats": after,
-    }
+                if total > budget and not stopped():
+                    kept.sort(key=lambda item: item[3])
+                    for base, relative, size, _ in kept:
+                        if total <= budget or stopped():
+                            break
+                        if remove(base, relative, size):
+                            total -= size
+
+                _remove_empty_dirs(root, visited_dirs, stopped)
+    finally:
+        _PRUNE_LOCK.release()
+
+    artwork = only_when_disabled or "computer-art" in evicted
+    waveforms = only_when_disabled or "computer-waveforms" in evicted
+    if (artwork or waveforms) and on_computer_eviction:
+        on_computer_eviction(artwork=artwork, waveforms=waveforms)
+    if compute_stats and not stopped() and acquire(_POLICY_LOCK):
+        try:
+            if not stopped():
+                policy = _load_cache_policy_locked(state_root, stopped)
+        finally:
+            _POLICY_LOCK.release()
+        try:
+            with open_state_root(state_root, stopped) as root:
+                result["stats"] = _stats(root, policy, stopped)
+        except (OSError, ValueError):
+            if not stopped():
+                result["stats"] = _stats(None, policy, stopped)
+    if result["stats"] is None:
+        result["stats"] = snapshot
+    return result

@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.85 (2026-12-20)
+
+**Fast Non-Blocking Startup & Hardened Cache Pruning:**
+Eliminated multi-minute Windows startup stalls on populated portable cache folders by rewriting disposable cache scanning and deletion around verified directory handles anchored to `state_root` and single-pass `os.scandir()` (zero per-file `Path.resolve()` calls, eliminating hundreds of thousands of antivirus-intercepted handle opens while pinning ancestors against junction/symlink rename races), computing post-prune stats without a redundant second disk walk, binding the HTTP server before pruning, capping pre-WebView2 browser-cache pruning to 1.5 seconds, and moving app-cache pruning to a background daemon thread with cooperative shutdown cancellation.
+[Release notes](../RELEASE_NOTES_0.2.85.md)
+
 ## v0.2.84 (2026-12-20)
 
 **Single Clean Progress Bar for Media Pack Export (Issue #10):**

@@ -226,11 +226,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.84"
+APP_VERSION = "0.2.85"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.84 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.85 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -802,12 +802,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     updates_stopped = SELF_UPDATER.close(timeout=remaining())
     models3d_packs_stopped = MODELS3D_PACKS.close(timeout=remaining())
     MEDIA_REGISTRY.clear()
-    try:
-        if load_cache_policy(RUNTIME_PATHS.state_root).get("save_caches") is False:
-            prune_caches(RUNTIME_PATHS.state_root, force_all=True, include_browser_cache=not BROWSER_HOST.is_running())
-            COMPUTER_PRECACHE.invalidate_caches(artwork=True, waveforms=True)
-    except Exception:
-        pass
+    _prune_shutdown_cache(deadline)
     return (
         computer_precache_stopped
         and computer_media_stopped
@@ -829,6 +824,31 @@ def _shutdown_services_locked(deadline: float) -> bool:
         and shaders_packs_stopped
         and clips_packs_stopped
     )
+
+
+def _prune_shutdown_cache(deadline: float) -> None:
+    timeout = deadline - time.monotonic()
+    if timeout <= 0:
+        return
+    stop_event = threading.Event()
+
+    def purge():
+        try:
+            prune_caches(
+                RUNTIME_PATHS.state_root, force_all=True, include_browser_cache=not BROWSER_HOST.is_running(),
+                compute_stats=False, max_seconds=max(0.0, deadline - time.monotonic()),
+                stop_event=stop_event, wait_for_lock=False, only_when_disabled=True,
+                on_computer_eviction=COMPUTER_PRECACHE.invalidate_caches,
+            )
+        except Exception:
+            pass
+
+    worker = threading.Thread(target=purge, name="shutdown-cache-prune", daemon=True)
+    try:
+        worker.start()
+        worker.join(timeout=max(0.0, deadline - time.monotonic()))
+    finally:
+        stop_event.set()
 
 
 _HASHED_ASSET_PATH = re.compile(r"/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|ico|png|svg|webp|woff2?)")

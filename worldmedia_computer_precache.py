@@ -544,12 +544,18 @@ class ComputerPrecache:
             return dict(self._state)
 
     def close(self, timeout: float = 5.0) -> bool:
-        with self._lock:
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            self._cancel.set()
+            return False
+        try:
             self._closing = True
             self._cancel.set()
             thread = self._thread
+        finally:
+            self._lock.release()
         if thread is not None and thread.is_alive():
-            thread.join(timeout=max(0.0, float(timeout)))
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
             return not thread.is_alive()
         return True
 
