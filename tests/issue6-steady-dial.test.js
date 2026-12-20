@@ -104,6 +104,27 @@ test('a short stage fits a large station card below the live picture and two cap
   assert.ok(tv.caption.y + tv.caption.height <= stage.height);
 });
 
+test('the fixed receiver fits the tone labels beside the directory at every window size', () => {
+  for (const [width, height] of [[720, 276], [820, 348], [1280, 439], [1440, 619], [1920, 799], [2560, 1159]]) {
+    for (const cardSize of ['small', 'medium', 'large']) {
+      for (const hasVideo of [false, true]) {
+        const stage = { width, height, cardSize, hasVideo, count: 45, keepPictureColumn: true, captionWidth: Infinity };
+        const { dial, knobs, list, picture, margin } = tunerStageLayout({ ...stage, tone: true });
+        assert.equal(knobs.length, 3);
+        assert.ok(dial.width >= 160);
+        assert.deepEqual(list, tunerStageLayout(stage).list);
+        assert.deepEqual(picture, tunerStageLayout(stage).picture);
+        for (const { knob, label } of knobs) {
+          assert.ok(knob.y >= dial.y + dial.height + 8);
+          assert.ok(label.y >= knob.y + knob.height + 8);
+          assert.ok(label.y + label.height <= height - margin + 1e-7);
+          assert.ok(label.x >= 0 && label.x + label.width < list.x);
+        }
+      }
+    }
+  }
+});
+
 test('loading and empty states have the same measured viewport as station rows', async () => {
   const css = await read('src/styles/tuner.css');
   const list = block(css, '.tuner-station-list');

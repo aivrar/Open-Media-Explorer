@@ -571,11 +571,11 @@ test('empty playlist offers live smart filters, creates tracks, toggles and appe
   event(textOf(builder(), 'Hours'));
   const slider = labelled(builder(), 'Playlist length');
   assert.equal(slider.step, '0.25');
-  assert.match(summary(), /Target 9 min from 3 with known duration/);
+  assert.match(summary(), /3 selected \(9 min\)/);
   choose('Artist', false);
   choose('Rock', false);
   choose('Jazz', true);
-  assert.match(summary(), /Target 3 min from 1 with known duration/);
+  assert.match(summary(), /1 selected \(3 min\)/);
   slider.value = '1.5';
   event(slider, 'input');
   assert.equal(labelled(builder(), 'Target hours').value, '1.5');
@@ -603,6 +603,27 @@ test('empty playlist offers live smart filters, creates tracks, toggles and appe
   event(textOf(builder(), 'Replace tracks'));
   assert.deepEqual(computerSessionPlaylists()[0].items.map(item => item.ref), ['B']);
   assert.equal(builder(), undefined);
+});
+
+test('the Smart Playlist preview shows the duration of the balanced tracks it will add', t => {
+  const { host } = setup(t, [
+    ...Array.from({ length: 20 }, (_, i) => song('Metal ' + i, { artist: 'Metallica', genre: 'Metal', duration: 480 })),
+    song('Punk', { artist: 'The Clash', genre: 'Punk', duration: 120 }),
+  ]);
+  event(klass(host, 'computer-playlist-add'));
+  const builder = klass(host, 'computer-smart-playlist');
+  for (const name of ['Metallica', 'Punk']) {
+    const checkbox = labelled(builder, name);
+    checkbox.checked = true;
+    event(checkbox, 'change');
+  }
+  const count = labelled(builder, 'Target songs');
+  count.value = '2';
+  event(count, 'input');
+  assert.match(klass(builder, 'computer-smart-summary').textContent, /2 selected \(10 min\)/);
+  event(textOf(builder, 'Create playlist'));
+  assert.equal(klass(host, 'computer-playlist-status').textContent, 'Added 2 songs (10 min)');
+  assert.ok(computerSessionPlaylists()[0].items.some(item => item.ref === 'Punk'));
 });
 
 test('replacing tracks is atomic if locked playlist persistence fails', () => {

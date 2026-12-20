@@ -80,7 +80,7 @@ function smartBuilder(doc, source, submit) {
   }
 
   let mediaType = 'music';
-  let pool, matches;
+  let pool, matches, draft;
   const heading = element(doc, 'div', 'computer-smart-row');
   const favorite = input('checkbox', 'Favorites only');
   const label = element(doc, 'label');
@@ -173,7 +173,6 @@ function smartBuilder(doc, source, submit) {
     return {
       clear,
       get selected() { return selected.keys(); },
-      get hasSelection() { return selected.size > 0; },
       update(values) {
         options = new Map(values.map(option => [option.key, option]));
         draw();
@@ -231,10 +230,7 @@ function smartBuilder(doc, source, submit) {
   replace.addEventListener('change', refresh);
   const create = button('Create playlist', () => {
     if (create.disabled) return;
-    const { picked, duration } = pickSmartPlaylist(matches, {
-      mode, targetCount: targets.count, targetHours: targets.hours,
-    });
-    submit(picked, duration, mediaType, replace.checked);
+    submit(draft.picked, draft.duration, mediaType, replace.checked);
   });
   create.className += ' computer-smart-create';
   footer.append(status, replaceLabel, create);
@@ -252,15 +248,16 @@ function smartBuilder(doc, source, submit) {
       status.textContent = 'No local ' + noun + 's match those filters yet.';
       return;
     }
-    const average = matchCount ? totalDuration / matchCount : 0;
-    const preview = mode === 'hours'
-      ? (timedCount ? 'Target ' + totalDurationText(Math.min(totalDuration, targets.hours * 3600))
-        + ' from ' + timedCount + ' with known duration' : 'Hours requires tracks with known durations')
-      : 'About ' + totalDurationText(average * Math.min(matchCount, targets.count)) + ' for '
-        + Math.min(matchCount, targets.count) + ' selected';
+    draft = pickSmartPlaylist(matches, { mode, targetCount: targets.count, targetHours: targets.hours });
+    const count = draft.picked.length;
+    const hasUntimed = mode === 'count'
+      && draft.picked.some(entry => !Number.isFinite(entry.duration) || entry.duration <= 0);
+    const preview = create.disabled ? 'Hours requires tracks with known durations'
+      : count + ' selected (' + totalDurationText(draft.duration) + (hasUntimed ? ' of known duration' : '') + ')';
     status.textContent = matchCount + ' matching ' + noun + (matchCount === 1 ? '' : 's')
-      + (artists.hasSelection && genres.hasSelection ? ' by any selected artist or in any selected genre' : '')
-      + ' (' + totalDurationText(totalDuration) + ' available). ' + preview + '.';
+      + (matches.artists.size && matches.genres.size ? ' by any selected artist or in any selected genre' : '')
+      + ' (' + totalDurationText(totalDuration) + ' available). ' + preview + '.'
+      + (matches.artists.size + matches.genres.size > 1 ? ' The mix balances selections where possible.' : '');
   }
   function refresh() {
     const { items, favorites, excludeIds, offline, missingFiles } = source();

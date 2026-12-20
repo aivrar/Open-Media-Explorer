@@ -53,7 +53,7 @@ function makeToneKnob(tone, announce, signal) {
   let destination;
   function setDestination(next) {
     destination = next;
-    knob.title = `${tone.name} · ${destination} · ${value > 0 ? '+' : ''}${value} dB`;
+    knob.title = `${tone.name} \u00b7 ${destination} \u00b7 ${value > 0 ? '+' : ''}${value} dB`;
   }
   function setCurve(curve) {
     const next = tunerToneValue(tone, curve);
@@ -150,6 +150,8 @@ function makeToneKnob(tone, announce, signal) {
 export function mountToneKnobs(row) {
   const column = document.createElement('div');
   column.className = 'tuner-tone-column';
+  // Unsized SVGs below the list can create a scrollbar during the first stage measurement.
+  column.hidden = true;
   column.inert = true;
   const stack = document.createElement('div');
   stack.className = 'tuner-tone-knobs';
@@ -198,9 +200,9 @@ export function mountToneKnobs(row) {
   return {
     column,
     setLayout(parts) {
+      parts.forEach((part, index) => knobs[index].place(part));
       column.hidden = !parts.length;
       column.inert = !parts.length;
-      parts.forEach((part, index) => knobs[index].place(part));
     },
     destroy() {
       for (const unsubscribe of off) unsubscribe();

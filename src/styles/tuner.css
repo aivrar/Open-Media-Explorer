@@ -339,13 +339,17 @@
 }
 .tuner-dial.dragging svg { cursor: grabbing; }
 
+.tuner-tone-column {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 @media (prefers-reduced-motion: no-preference) {
   .tuner-tone-column:not([hidden]) {
-    animation: tuner-tone-reveal 90ms ease-out 180ms backwards;
+    animation: tuner-tone-reveal 90ms ease-out;
   }
   @keyframes tuner-tone-reveal {
-    from { opacity: 0; visibility: hidden; }
-    to { opacity: 1; visibility: visible; }
+    from { opacity: 0; }
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -354,6 +358,7 @@
 }
 .tuner-tone-knob {
   position: absolute;
+  pointer-events: auto;
   transition: left 180ms ease, top 180ms ease;
   border-radius: 50%;
   color: var(--text);
@@ -389,6 +394,7 @@
 }
 .tuner-tone-label {
   position: absolute;
+  pointer-events: none;
   text-align: center;
   white-space: nowrap;
   -webkit-text-stroke: 2px var(--bg);

@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.82 (2026-12-20)
+
+**Balanced Equal-Weight Smart Playlists & Zero-Shift Tuner Tone Knobs (Issue #10):**
+Upgraded Smart Playlist mixing so every selected Artist/Band and Genre receives an equal randomized share whenever enough tracks exist (preventing large artist libraries from drowning out smaller genres, with zero duplicates, balanced **Hours** mode, preserved artist-variety separation, and matching live previews). Also fixed unpositioned Tone Knob SVGs spawning a temporary root scrollbar when toggling **Tone knobs** in Tuner so toggling ON/OFF produces `0.000 px` horizontal shift across all viewports while keeping Bass, Treble, and Loudness non-overlapping and accessible.
+[Release notes](../RELEASE_NOTES_0.2.82.md)
+
 ## v0.2.81 (2026-12-19)
 
 **Steady Tuner Dials & Additive Smart Playlist Mixing (Issue #10 & Discussion #9):**

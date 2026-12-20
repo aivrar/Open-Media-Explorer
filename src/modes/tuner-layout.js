@@ -43,13 +43,16 @@ export function tunerStageLayout({
   const labelHeight = labelFont * 1.25;
   const labelGap = Math.max(8, knobWidth * 0.12);
   const toneHeight = knobWidth + labelGap + labelHeight;
-  const fitsBelowDial = bankHeight >= 200 + 2 * unit + toneHeight;
+  // In the fixed receiver, tighten the gap before shrinking the dial below
+  // 200px. At 160px the frequency unit still fits above full-size knobs.
+  const dialGap = keepPictureColumn ? clamp(unit, bankHeight - toneHeight - 200, 2 * unit) : 2 * unit;
+  const fitsBelowDial = bankHeight >= (keepPictureColumn ? 160 : 200) + dialGap + toneHeight;
   const hasTone = tone && fitsBelowDial && left >= 3 * labelWidth + 4 * unit;
   if (hasList && tone && fitsBelowDial && !hasTone) {
     const expanded = tunerStageLayout({ width, height, stations: false, tone, band, cardSize, reserved, hasVideo, keepPictureColumn, large, count, captionWidth });
     if (expanded.knobs.length) return expanded;
   }
-  const underDial = hasTone ? 2 * unit + toneHeight : 0;
+  const underDial = hasTone ? dialGap + toneHeight : 0;
   const diameter = Math.min(left, bankHeight - underDial);
   // Keep the station column and the dial axis fixed while the knobs open.
   const groupWidth = Math.min(left, bankHeight);
@@ -86,7 +89,7 @@ export function tunerStageLayout({
   const dial = box(axis - diameter / 2, (height - diameter - underDial) / 2, diameter, diameter);
   const knobs = [];
   if (hasTone) {
-    const y = dial.y + diameter + 2 * unit;
+    const y = dial.y + diameter + dialGap;
     for (const offset of [-1, 0, 1]) {
       const cx = axis + offset * (labelWidth + 2 * unit);
       knobs.push({

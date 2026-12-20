@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.82 - 2026-12-20
+
+Smart Playlist balance and Tuner Tone Knobs polish release giving each selected artist and genre equal weight in Smart Playlists and eliminating the horizontal pixel shift when toggling Tuner Tone Knobs (Issue #10).
+
+### Balanced Smart Playlists & Zero-Shift Tuner Tone Knobs (Issue #10)
+- **Equal-weight Smart Playlist selection mixing (`src/lib/computer-smart-playlist.js`, `src/modes/computer-playlist-view.js`, `tests/computer-smart-playlist.test.js`, `tests/computer-session-playlists.test.js`):** Replaced flat union sampling with balanced per-selection bucket draws so every selected Artist/Band and Genre gets an equal randomized turn (e.g., `8/8/9` across skewed 120/80/11 pools for 25 tracks) with zero duplicates, clean handling of overlapping tracks and exhausted buckets, balanced **Hours** mode, preserved artist-variety separation, and matching live previews.
+- **Zero-shift Tuner Tone Knobs toggle (`src/styles/tuner.css`, `src/modes/tuner-tone-knobs.js`, `src/modes/tuner-layout.js`, `tests/issue6-steady-dial.test.js`, `tests/tuner-tone-knobs.test.js`, `tests/tuner-layout.test.js`):** Positioned `.tuner-tone-column` out of normal flow with non-blocking pointer pass-through so toggling Tone Knobs never spawns a temporary root scrollbar or shifts the Tuner stage/controls (`0.000 px` shift verified across 6 viewports and scrollbar styles), and tightened compact `720x640` fit so all three knobs stay non-overlapping and accessible.
+
 ## 0.2.81 - 2026-12-19
 
 Tuner stability and Smart Playlist mixing release eliminating Tuner dial glitches and movement when selecting media (Issue #10) and making Smart Playlist Artists/Bands and Genres additive so you can freely mix specific artists alongside genres (Discussion #9).

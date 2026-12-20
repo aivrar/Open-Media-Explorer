@@ -38,8 +38,8 @@ test('windowed tone toggle keeps the dial axis and station chips horizontally fi
   const opened = tunerStageLayout({ width: 967, height: 382, tone: true });
   assert.ok(closed.dial.y + closed.dial.height > opened.knobs[1].knob.y);
   assert.ok(opened.dial.y + opened.dial.height < opened.knobs[1].knob.y);
-  assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.tuner-tone-column:not\(\[hidden\]\) \{\s*animation: tuner-tone-reveal \d+ms ease-out 180ms backwards/);
-  assert.match(css, /@keyframes tuner-tone-reveal \{\s*from \{ opacity: 0; visibility: hidden;/);
+  assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.tuner-tone-column:not\(\[hidden\]\) \{\s*animation: tuner-tone-reveal \d+ms ease-out;/);
+  assert.match(css, /@keyframes tuner-tone-reveal \{\s*from \{ opacity: 0; \}/);
   const transition = css.match(/\.tuner-dial \{[^}]*transition: ([^;]+)/)[1];
   for (const property of ['left', 'top', 'width', 'height']) assert.ok(transition.includes(property + ' 180ms ease'));
 });
@@ -249,7 +249,14 @@ test('pointer focus has no outline and keyboard focus paints the round bezel', a
   assert.match(css, /\.tuner-toggle:focus:not\(:focus-visible\) \{ outline: none; \}/);
 });
 
-function fakeStage(t) {
+test('the overlay and its labels pass pointer input through to the receiver', async () => {
+  const css = await readFile(new URL('../src/styles/tuner.css', import.meta.url), 'utf8');
+  assert.match(css, /\.tuner-tone-column \{[^}]*position: absolute;[^}]*pointer-events: none;/);
+  assert.match(css, /\.tuner-tone-knob \{[^}]*pointer-events: auto;/);
+  assert.match(css, /\.tuner-tone-label \{[^}]*pointer-events: none;/);
+});
+
+function fakeStage(t, layout = true) {
   class KnobElement extends FakeElement {
     constructor() {
       super();
@@ -291,11 +298,30 @@ function fakeStage(t) {
   }
   const stage = new KnobElement();
   const mounted = mountToneKnobs(stage);
-  mounted.setLayout(tunerStageLayout({ width: 1280, height: 607, tone: true }).knobs);
+  if (layout) mounted.setLayout(tunerStageLayout({ width: 1280, height: 607, tone: true }).knobs);
   const unmount = () => { if (mounted.column.parentElement) mounted.destroy(); };
   t.after(unmount);
   return { stage, mounted, unmount };
 }
+
+test('unplaced tone SVGs stay out of the first stage measurement and hidden layouts', t => {
+  memoryProfile(t);
+  const { mounted } = fakeStage(t, false);
+  const { column } = mounted;
+  assert.equal(column.hidden, true);
+  assert.equal(column.inert, true);
+  const { knobs } = tunerStageLayout({ width: 720, height: 276, keepPictureColumn: true, tone: true });
+  mounted.setLayout(knobs);
+  assert.equal(column.hidden, false);
+  assert.equal(column.inert, false);
+  for (const knob of column.children[0].children) {
+    assert.equal(knob.style.width, '48px');
+    assert.equal(knob.tabIndex, 0);
+  }
+  mounted.setLayout([]);
+  assert.equal(column.hidden, true);
+  assert.equal(column.inert, true);
+});
 
 function dispatch(target, type, fields) {
   const event = Object.assign(new Event(type, { cancelable: true }), fields);
