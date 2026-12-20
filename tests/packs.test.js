@@ -201,6 +201,7 @@ test('full categories and a later name-write failure both refresh committed play
 });
 
 test('Settings export waits for the handoff, opens Downloads, and reports additive import counts', async t => {
+  const ownerDocument = {};
   function element(children = {}) {
     const el = new EventTarget();
     return Object.assign(el, {
@@ -208,7 +209,9 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       disabled: false, setAttribute(key, value) { this[key] = value; },
       getAttribute(key) { return this[key] ?? null; }, removeAttribute(key) { delete this[key]; },
       append(...nodes) { this.nodes = nodes; },
-      dataset: {}, value: '', focus() { this.focused = true; }, replaceChildren(...rows) { this.rows = rows; },
+      dataset: {}, value: '', textContent: '', ownerDocument,
+      focus() { if (!this.disabled && !this.hidden) ownerDocument.activeElement = this; },
+      replaceChildren(...rows) { this.rows = rows; },
     });
   }
   const originalDocument = globalThis.document;
@@ -218,6 +221,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   choices.parentElement = {};
   choices.querySelectorAll = () => (choices.rows || []).map(label => label.nodes[0]);
   const errorLine = element(), submit = element(), firstType = element(), fields = element();
+  errorLine.id = 'pack-dialog-error';
   const elapsed = element();
   const progress = element({ '[data-pack-elapsed]': elapsed });
   progress.hidden = true;
@@ -248,6 +252,11 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     assert.equal(fields['aria-busy'], busy ? 'true' : undefined);
     assert.equal(form['aria-busy'], undefined);
     assert.equal(progress.hidden, !busy);
+    if (busy) {
+      assert.equal(dialog.open, true);
+      assert.equal(status.dataset.state, undefined);
+      assert.equal(title.textContent, '');
+    }
     assert.equal(intervals.size, busy ? 1 : 0);
     if (!busy) assert.equal(elapsed.textContent, '');
     for (const control of controls) assert.equal(control.disabled, busy);
@@ -255,8 +264,20 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   }
   const dialog = element({ form, '[data-pack-cancel]': cancel });
   dialog.isConnected = true;
-  dialog.showModal = () => { dialog.open = true; };
-  dialog.close = () => { dialog.open = false; dialog.dispatchEvent(new Event('close')); };
+  dialog.showModal = () => {
+    assert.equal(status.dataset.state, undefined);
+    assert.equal(title.textContent, '');
+    assert.deepEqual(checklist.rows, []);
+    dialog.open = true;
+  };
+  const statesOnClose = [];
+  dialog.close = () => {
+    if (!dialog.open) return;
+    statesOnClose.push(status.dataset.state);
+    dialog.open = false;
+    ownerDocument.activeElement = undefined;
+    setImmediate(() => dialog.dispatchEvent(new Event('close')));
+  };
   const title = element(), details = element(), notice = element();
   const checklist = element();
   const lines = tone => checklist.rows.filter(row => row.className === 'is-' + tone).map(row => row.textContent);
@@ -266,6 +287,14 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   const row = element({ dialog, '[role="status"]': status, '[data-pack-folder]': folder,
     'input[type="file"]': upload, '[data-pack-export]': exp, '[data-pack-import]': imp });
   row.isConnected = true;
+  let notifyDetach;
+  const originalMutationObserver = globalThis.MutationObserver;
+  globalThis.MutationObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe() { notifyDetach = this.callback; }
+    disconnect() { notifyDetach = undefined; }
+  };
+  t.after(() => { globalThis.MutationObserver = originalMutationObserver; });
   const calls = [];
   let createError, flushError, finishFlush, finishExport;
   let listError, importError, duplicatesOnly;
@@ -310,7 +339,10 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       playlists: 2, favorites: 18, placeholders: 2, categories: 3, images: 10, playlists_skipped: 1, favorites_skipped: 0, categories_skipped: 2,
     } }; },
   });
-  const settle = () => new Promise(resolve => setImmediate(resolve));
+  async function settle() {
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+  }
   exp.click();
   assert.equal(status.dataset.state, 'busy');
   assert.equal(title.textContent, 'Loading playlists...');
@@ -335,16 +367,20 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   };
   const submitForm = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
   form.elements.packName.value = '   ';
-  form.elements.packName.focused = false;
   submitForm();
   assert.equal(dialog.open, true);
-  assert.equal(errorLine.hidden, false);
   assert.match(errorLine.textContent, /pack name/i);
-  assert.equal(form.elements.packName.focused, true);
+  assert.equal(ownerDocument.activeElement, form.elements.packName);
+  assert.equal(form.elements.packName['aria-invalid'], 'true');
+  assert.equal(form.elements.packName['aria-describedby'], errorLine.id);
+  assert.equal(status.dataset.state, undefined);
+  assertLocked(false);
   form.elements.packName.value = ' News ';
   selectedType = '';
   submitForm();
-  assert.equal(firstType.focused, true);
+  assert.equal(ownerDocument.activeElement, firstType);
+  assert.equal(form.elements.packName['aria-invalid'], undefined);
+  assert.equal(firstType['aria-invalid'], 'true');
   assert.match(errorLine.textContent, /media type/i);
   assert.deepEqual(calls, []);
   selectedType = 'radio';
@@ -353,14 +389,16 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     createError = new Error(failure);
     submitForm();
     assertLocked(true);
+    assert.equal(errorLine.textContent, '');
+    assert.equal(firstType['aria-invalid'], undefined);
     advance(5);
     assert.equal(elapsed.textContent, '(5s)');
     await settle();
     assert.equal(dialog.open, true);
-    assert.equal(errorLine.hidden, false);
     assert.equal(errorLine.textContent, failure);
-    assert.equal(status.dataset.state, 'error');
-    assert.equal(details.textContent, failure);
+    assert.equal(status.dataset.state, undefined);
+    assert.equal(details.textContent, '');
+    assert.equal(ownerDocument.activeElement, submit);
     assertLocked(false);
   }
   calls.length = 0;
@@ -369,9 +407,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   submitForm();
   assertLocked(true);
   assert.equal(elapsed.textContent, '(0s)');
-  assert.equal(progress.focused, true);
-  assert.equal(status.dataset.state, 'busy');
-  assert.equal(title.textContent, 'Exporting media pack...');
+  assert.equal(ownerDocument.activeElement, progress);
   advance(1);
   assert.equal(elapsed.textContent, '(1s)');
   finishFlush();
@@ -388,6 +424,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   finishExport();
   await settle();
   assert.equal(dialog.open, false);
+  assert.deepEqual(statesOnClose, [undefined], 'normal close must not flash background progress');
   assertLocked(false);
   assert.equal(status.dataset.state, 'success');
   assert.equal(title.textContent, 'Media Pack exported');
@@ -402,6 +439,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     playlist_ids: [], include_favorites: true, include_images: false, include_tokens: false }]);
   assert.equal(details.textContent, 'Saved News-pack.zip in Downloads. Included 2 playlists, 1 favorite, 1 image.');
   assert.equal(folder.hidden, false);
+  assert.equal(ownerDocument.activeElement, folder);
   folder.click();
   assert.equal(calls.at(-1), 'Downloads');
   wait = false;
@@ -483,24 +521,66 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
 
   exp.click();
   await settle();
-  wait = true;
-  submitForm();
-  assertLocked(true);
-  dialog.close();
-  assert.equal(intervals.size, 0, 'programmatic close ends the timer while export is pending');
-  assert.equal(progress.hidden, true);
-  wait = false;
-  finishFlush();
+  cancel.click();
   await settle();
-  assertLocked(false);
+  assert.equal(ownerDocument.activeElement, exp);
 
   exp.click();
   await settle();
   wait = true;
   submitForm();
   assertLocked(true);
-  dialog.isConnected = row.isConnected = false;
-  advance(1);
+  dialog.close();
+  await settle();
+  assert.equal(intervals.size, 0, 'programmatic close ends the timer while export is pending');
+  assert.equal(progress.hidden, true);
+  assert.equal(elapsed.textContent, '');
+  assert.equal(status.dataset.state, 'busy');
+  assert.equal(title.textContent, 'Exporting media pack...');
+  assert.equal(ownerDocument.activeElement, status);
+  finishFlush();
+  await settle();
+  assert.equal(status.dataset.state, 'busy');
+  finishExport();
+  await settle();
+  assertLocked(false);
+  assert.equal(status.dataset.state, 'success');
+  assert.equal(title.textContent, 'Media Pack exported');
+  assert.equal(ownerDocument.activeElement, folder);
+
+  exp.click();
+  await settle();
+  createError = new Error('Export failed after close');
+  submitForm();
+  dialog.close();
+  await settle();
+  assert.equal(status.dataset.state, 'busy');
+  finishFlush();
+  await settle();
+  assertLocked(false);
+  assert.equal(status.dataset.state, 'error');
+  assert.equal(details.textContent, createError.message);
+  assert.equal(ownerDocument.activeElement, exp);
+  createError = null;
+
+  exp.click();
+  await settle();
+  submitForm();
+  dialog.close();
+  wait = false;
+  finishFlush();
+  await settle();
+  assertLocked(false);
+  assert.equal(status.dataset.state, 'success', 'a queued close must not replace a completed export with busy');
+  assert.equal(ownerDocument.activeElement, folder);
+
+  exp.click();
+  await settle();
+  wait = true;
+  submitForm();
+  assertLocked(true);
+  dialog.isConnected = false;
+  notifyDetach();
   assert.equal(intervals.size, 0);
   assert.equal(progress.hidden, true);
   assert.equal(elapsed.textContent, '');
@@ -508,21 +588,47 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   finishFlush();
   await settle();
   assertLocked(false);
+  assert.equal(status.dataset.state, 'success');
+
+  dialog.isConnected = true;
+  exp.click();
+  await settle();
+  wait = true;
+  submitForm();
+  dialog.close();
+  await settle();
+  assert.equal(status.dataset.state, 'busy');
+  dialog.isConnected = row.isConnected = false;
+  notifyDetach();
+  assert.equal(status.dataset.state, undefined);
+  assert.equal(title.textContent, '');
+  wait = false;
+  finishFlush();
+  await settle();
+  assertLocked(false);
+  assert.equal(status.dataset.state, undefined);
 
   dialog.isConnected = row.isConnected = true;
-  dialog.close();
   exp.click();
   await settle();
   wait = true;
   submitForm();
   assertLocked(true);
+  dialog.close();
+  await settle();
+  assert.equal(status.dataset.state, 'busy');
   dispose();
-  assert.equal(intervals.size, 0, 'Settings teardown clears the timer synchronously');
+  assert.equal(intervals.size, 0);
+  assert.equal(notifyDetach, undefined);
   assert.equal(dialog.open, false);
+  assert.equal(status.dataset.state, undefined);
+  assert.equal(title.textContent, '');
   wait = false;
   finishFlush();
   await settle();
   assertLocked(false);
+  assert.equal(status.dataset.state, undefined);
+  assert.equal(title.textContent, '');
 });
 
 test('Settings places the accessible pack dialog and file picker beside Backup', () => {
@@ -548,7 +654,7 @@ test('Settings places the accessible pack dialog and file picker beside Backup',
   assert.match(css, /#pack-settings-status:not\(\[data-state="busy"\]\) :is\(\.pack-spinner, \.pack-progress-track\) \{ display: none/);
   assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.pack-spinner \{ animation: pack-spin/);
   assert.match(settings, /<ul data-pack-checklist/);
-  assert.match(settings, /class="pack-dialog-error" role="alert" hidden/);
+  assert.match(settings, /id="pack-dialog-error" class="pack-dialog-error" role="alert"><\/p>/);
   assert.match(settings, /type="file" accept="\.zip"/);
   assert.match(settings, /bindPackControls\(root\)/);
   assert.match(settings, /function close\(\) \{[\s\S]*?stopPackControls\(\);/);

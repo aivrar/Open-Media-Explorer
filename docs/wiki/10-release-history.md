@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.84 (2026-12-20)
+
+**Single Clean Progress Bar for Media Pack Export (Issue #10):**
+Removed the duplicate spinner and progress bar that appeared on the background Settings page while the **Export media pack** modal was open and showing its own live progress indicator. Non-modal operations (**Loading playlists...** and **Importing media pack...**) keep their Settings progress banner, validation and export errors no longer duplicate behind the open modal, programmatic mid-export dialog close transfers progress cleanly without flashing busy on normal completion, and detach/disposal cleanup and focus restoration are hardened.
+[Release notes](../RELEASE_NOTES_0.2.84.md)
+
 ## v0.2.83 (2026-12-20)
 
 **Hardened MPV Install & Version Probe (Issue #11):**

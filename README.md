@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.83 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.83/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.83/WorldMediaWindows-0.2.83-portable.zip)
-&middot; [What's new in v0.2.83](docs/RELEASE_NOTES_0.2.83.md)
+[**Download v0.2.84 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.84/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.84/WorldMediaWindows-0.2.84-portable.zip)
+&middot; [What's new in v0.2.84](docs/RELEASE_NOTES_0.2.84.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.83:** **Hardened MPV Install & Version Probe (Issue #11)**
-> (MPV setup now isolates `mpv --version` with `--no-config` and clean MPV env vars, handles verbose/prefixed/stderr banners and transient Windows antivirus locks, and automatically falls back to sibling `mpv.com` when GUI `mpv.exe` returns empty console output).
-> See the [v0.2.83 Release Notes](docs/RELEASE_NOTES_0.2.83.md)
+> **New in v0.2.84:** **Single Clean Progress Bar for Media Pack Export (Issue #10)**
+> (Removed the duplicate spinner and progress bar on the background Settings page while the Export Media Pack modal is open, keeping progress exclusively inside the modal while preserving Settings progress for playlist loading and pack imports).
+> See the [v0.2.84 Release Notes](docs/RELEASE_NOTES_0.2.84.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

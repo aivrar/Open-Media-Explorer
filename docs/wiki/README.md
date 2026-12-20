@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.83. Learn to install the app, browse ten public sources,
+It covers version 0.2.84. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.83
+## New in 0.2.16 to 0.2.84
+
+- **Single Clean Progress Bar for Media Pack Export (v0.2.84):**
+  Exporting a Media Pack now shows its spinner, elapsed timer, and progress bar
+  only inside the open Export modal instead of duplicating it behind the modal
+  on the Settings page, while keeping Settings progress for playlist loading and
+  pack imports.
 
 - **Hardened MPV Install & Version Probe (v0.2.83):**
   MPV setup now isolates `mpv --version` with `--no-config` and clean MPV

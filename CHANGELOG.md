@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.84 - 2026-12-20
+
+Settings polish release removing the duplicate background progress bar on the main Settings page while exporting a Media Pack (Issue #10).
+
+### Single Clean Progress Bar for Media Pack Export (Issue #10)
+- **Modal-only Media Pack export progress & hardened handoff (`src/lib/packs.js`, `src/lib/settings.js`, `src/styles/base.css`, `tests/packs.test.js`):** Stopped activating `#pack-settings-status` (`data-state="busy"`) in the background while the **Export media pack** modal is open and showing its own live spinner, elapsed timer, and progress bar; kept `#pack-settings-status` busy progress intact for non-modal playlist loading and pack imports; avoided duplicate background error banners behind the open modal while identifying and focusing invalid fields; transferred progress cleanly to Settings on programmatic mid-export dialog close without flashing busy on normal completion; and fixed stale progress on detach/disposal and post-close focus restoration.
+
 ## 0.2.83 - 2026-12-20
 
 MPV setup reliability release hardening `mpv --version` detection on Windows so installing or selecting MPV no longer triggers false version output errors (Issue #11).

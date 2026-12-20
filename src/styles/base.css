@@ -3589,10 +3589,11 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 [data-pack-notice] { font-weight: 600; white-space: pre-line; }
 .pack-private { display: flex; align-items: start; gap: 6px; }
 .pack-dialog-error {
-  margin: 0 0 6px;
+  margin: 0;
   color: var(--danger);
   font-weight: 700;
 }
+.pack-dialog-error:not(:empty) { margin-bottom: 6px; }
 .pack-dialog-footer {
   padding: 8px 20px 16px;
   overflow-wrap: anywhere;
