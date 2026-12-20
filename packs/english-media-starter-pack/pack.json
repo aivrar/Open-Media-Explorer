@@ -1,0 +1,2835 @@
+{
+  "format": "worldmedia-pack",
+  "version": 1,
+  "name": "English Media Starter Pack",
+  "description": "Taxicab Starter Pack",
+  "exported_at": "2026-12-20T17:40:40Z",
+  "media_types": [
+    "radio",
+    "tv"
+  ],
+  "playlists": [
+    {
+      "id": "f84da18838512e5baf7722ba68cc4d5793a4b7deffa88bc4f291dbee3dfe55b0",
+      "file": "playlists/WEB RADIO.m3u8",
+      "name": "WEB RADIO",
+      "default_type": "radio",
+      "images": {
+        "playlist:af60208844df0e5889c697e409eb28478a55441d343d0784859f41f1736e3e75": "images/7f9435e53ca6f70cd642fe89d0204fb1715d0c57d36b4e2926c560492338a0ec.jpg",
+        "playlist:c28b782eff64a463cc82ffe856092003797afaa9e913f91e2d080af6d9b79ea6": "images/e456f70b00deda6a16c7e6b658b5ab1863c4f6b841470ea7adc372418c87cf9e.jpg",
+        "playlist:8a9300ff06df7a171776b5f93ad2758970d0e0e6f7cb49901d5d9275db18f899": "images/d219c2304b89256916c31664f586dddd3624faae0c4c75495730a06f4183662d.jpg",
+        "playlist:1809165441e2beffb2b5271997947cf41cb116952a0b5710a6da50b1a1af188e": "images/fb7204ddf96488b0953746e435a8140dda0652e51b875bbef771b0c823c22e16.jpg",
+        "playlist:fd9dacf43638343c28cadf2bfc929098d82cb1603b33622a8bbb418b9167bdd5": "images/27ef006aac64d44831c07c2e61ad79b04a7f24306099cb2886380ef9c31e554a.jpg",
+        "playlist:5f67906d373a3b7d940d10304b9d8be3773a60279cdf4dcc3d24a06d1f0ebf17": "images/349296a5c31b41f380d8589da4dcf4129965d3e85b825d803653554a5ea1e1b3.jpg",
+        "playlist:f1ce7033e2d371b3ac7e97e8f5593fa31ce4a29adf0f2fb76d7778b9239fcd81": "images/6d7775d31aa546001b60c7499cecf244335407c6766d4a3456f5f5dba53b912e.jpg",
+        "playlist:aa58dc764a70cd60644793d8edc55a09eef38e01aff26b042555409afeaee213": "images/eb1d0dfbdb6d3f4c7890272e6710dd5c2e7e843921d7d34ed09e11b3db2eff33.jpg",
+        "playlist:7000bf8e01b08b0b7320cc25b946beee630ed43fb7d457b25ef7d719cd40614a": "images/ddd057440751858cd383452223253ca06b5589ddf6b518415a8f6cc971991c89.jpg",
+        "playlist:01d6337fc7e81891001ead0d7679a165766e276a7c2be4fe05f58a55a817cb2f": "images/3c856b145f768d735bbde9e5c56ca2406000c259930c07e98f04f9e8feb50ae3.jpg",
+        "playlist:c6553ee072bc8f5003279d4f69877ee565e9eddaeb2d813b8f221bf63e2de21e": "images/532f52042e5a5eea52403b92a30d6b2f24f053ddce26ed99501a525f9f916550.jpg",
+        "playlist:66880f6bfb04f389a0bd6d8c17e3ed22629c965def48e493ec187843e218e027": "images/458fcc8ddd14fa097b46ce3f64a58693bf06261ce52c082fb4f17ed9612578c0.jpg",
+        "playlist:bfbe520786e3ceecb142b08821cfc88a0986e68d5ae022650279bda7002250e0": "images/9bc7fe4c7ae3c6f4d48a027044f4090b81273eb02a6806cb69e8c07f8f2c872e.jpg",
+        "playlist:f1b11322794daf6393dfc0c298b71e3ec0e94809707bcef1857a7535ef6a08bd": "images/359a04e1e4b0537575cfb13849d58a1818d49f8f5b53ab30e65f57e5b63b25d7.jpg",
+        "playlist:a97ddbfe69fbc0476e03a69140c4b6a7011818a437a444bf130f17c9f842843e": "images/686a61d14cf67c06633e42f527d1a4c6e8150623a972ebba7e6b16bbfb347f76.jpg",
+        "playlist:339ee973c6af948c8d5f8f03c034d9c78a59f558ae4ca341f52caa6a7063e667": "images/b4d1898024048783b64ef5535f1d550b53ff6e7c601139007700937b52a7d58f.jpg",
+        "playlist:4469aaa19018702f6375f62a262c24acafc256523c1a64226ac93bcbfc4d2223": "images/4e2ff64135217367844d0f0f3e946593f66f04a807a1be7f96fa0b7d20b834b0.jpg",
+        "playlist:4928eded7684af4ea792d042d6b3b3ce3917cc49b719ad615a99703be640f962": "images/0151c4c029bcaa1ba4784956c975afbd06e2571400fb75399b8c7484766c80df.jpg",
+        "playlist:40e30afc0da36e3dc39fed710ffe96e0524d5222074202dd781698ca0dc4964c": "images/07bae24f60c0aef34c328ff2b2b63a6d3a0665ee5a6bd6c7310166ee0658c7f3.jpg",
+        "playlist:6873375c7495429fe6a944ab79b806c0ec2ee8b8f8bb30e913ccaffd7bb31367": "images/e3ea75fc49dac1a168e9051a92d23026ba779937191ed39c5675666bf1d6f722.jpg",
+        "playlist:14c766666eaee4bb3fe6a854898f9ce2a9eed788df05aea262dfcb218b1cf9fc": "images/74b8598b2ff4c1f8aec48d72963177bf0730fa7660b2e2f96ca77686de2f68f9.jpg",
+        "playlist:bea188c5d1efed108d830a3e8e7c7af495ef0464821aca4c0a6df968fb763fe2": "images/cb12596f3204096b63849c6b188c44430dc67b01e1ec8e3f8f18f65f793f662c.jpg",
+        "playlist:5d7eff4f414ff515427df1e3e6e0c02b7d5edc8efb2c9aa5a8dd7f958e5569a0": "images/d832ef92d4300614a865235af50bcfa306461ffe39a3fd8a61458f9c91b0a790.jpg",
+        "playlist:39eefff10a98be620a9f183d012c205ceaa6d185808def9c21718bd8a3fb2a23": "images/2a98454e070695321c171df1d18a515752ffa5bfd18577d0a0e4fff52e0e4052.jpg",
+        "playlist:6188688fde21c86a9a15409beba513835e6aa2081d1abb01aac8b7188d24e95a": "images/7a8311eafb57f27eabd285148e492931bf93d214aabaec8c2b6f30d52b838818.jpg",
+        "playlist:05f77f2844b331837fd51b5d6dbf5b790e70641ab917ee5f9fc7d079ff006251": "images/9b359fd83082db1f3dc46f0134504147c9141ef258dbdcebb482b6332a54cf50.jpg",
+        "playlist:bc5399f8713766f806ead27af0fc5a839b2d2e6b9730460b0a962e622be0ffad": "images/d9efcfbe262fe96843f15a18f28c59dee8037ec83b30c7e4296c2a24ba36facd.jpg",
+        "playlist:94f0279aefe1b559b09bf7fbc56c798a0b98ce78761528a786c2720461942d4d": "images/c93cb8641dfd976fba00495b8a2c6f1c76b41cfa517f819f0f60cb1cb29edf9e.jpg",
+        "playlist:c49b81e387707d6f75b74462540564db3bede4b45d6d41fedba3c38fcb506c75": "images/83c2e9c9e9bfe9d6e66b63949a1507b4afe151c1d829986f7f29ca57820d5740.jpg",
+        "playlist:cc62c96910f39e6992cd9aae4698158a2665bd84f2fed2ce29a1a740055ae684": "images/71033c0860b6fe947fe555df8ec4c5c60e93028d738f9a4bd4d287bb38b2c2cc.jpg",
+        "playlist:0773512020ba0867ba25afc23400b8348aab91597924eef10465567e81d12a4e": "images/294ee383c8989176f6e9f4aefbf56e15add9ac8e1faacc9a3efcaca0373273db.jpg",
+        "playlist:56bcce43caec5dc10a95529c4f68331196c50cbdf4099c6bffd7925197ea3a2d": "images/5277b61b475089119cbb95dfdb229466a4424c4c20b34d4848ca363e3d7759e8.jpg",
+        "playlist:4eb4f4dc422fed44e0643dfff39575091c983fb44e5058d3a75a346f4550ba1e": "images/b53669373b3b45c7399d9e6f39c3004bbf63d674049a4ead2dd5f8dd82e8991a.jpg",
+        "playlist:0b8a5834ccf4d7c237db75974fb439fae896de4647eecf8354223463a328ce7c": "images/bc732eed99edef12af6e7b3a52d48fb8582feaff0b6e1bd2358a82b71b432f77.jpg",
+        "playlist:4472c075344ecbc8f06c5ee96c8aa6d0ab02be6af96d6b4ac04f8fdbbc24942f": "images/819f88d2366aad58c74b1cd7b43f47806201c7e0f54c436906dcb5d3e066e35c.jpg",
+        "playlist:7bf559486e36fcf8b5552ee5f9cd1166dd15109bb55ce9200eeb5de4ba0b9664": "images/9fab806a3edeceade2d4b29b26e7e0e58ea102e1f26b38fc154b9d7a2820891a.jpg",
+        "playlist:d90b9bd0a4d4372d077830c72d0aaa960b078daa40ba2512a5abe13ef2b2e13a": "images/c7e1489df9988cba171abda0416f1b1e7bb9ba4a2bd84b9ce4708ef1851d715b.jpg",
+        "playlist:07f3993abac352f09c2907055662c8bdff161c95c9676d05e417a3c2dcf7ef23": "images/35fe32a7afdabbc010c5654d97b19515e68bd56c0edd27bb949675d42b677acc.jpg",
+        "playlist:cc3e6d7dd517be98f3f91b0e958a7a72de8c676b50ec2f2997892e6a601d582f": "images/23b1c401c3e47a36d6832fc4a8740155d38fe352d4f6ebfc772dc5f6088fdb10.jpg",
+        "playlist:55632dbfbe66d167f5613ebbfc89828d52356b6f4683898d7c7af32f774916a2": "images/35c4e7f2c785c9710bfe512ea907820611a4ce39d148e9aead0e1f153ef83015.jpg",
+        "playlist:fc7188f588912b605125bbdf79276d492e207f06fd0b1ea12d601997a9b9ac45": "images/03f86a9fa9e55742fce1e977cc78c347e25faa7692827c66e21e4afaff725557.jpg",
+        "playlist:1f1cf18ba35f521c7ab3a581f7b97d0bbb785d797f839790bdb4dae5f8077438": "images/2f05812ea45a943efa1a2eb196afbe88acde60e98bfd5a7dc31edd72c9064a3c.jpg",
+        "playlist:3c5ea17ce08c68e7e243a2fb0f685c8d0384f2b70c3884542e96b3d0f16a1044": "images/2eccf3c84ade5498dd608f1a22469759f23d0efb41f8110c77affeb8b5b8f8a1.jpg",
+        "playlist:51db253abaff6b07577cd491b5018c367c359227e3e2a95299a36dbd62bfb1c8": "images/5592df9f598e1ef3b0714f368b5b2044450f550e2f255fb391c46f3d0b88d296.jpg",
+        "playlist:610bf9f294f61b4e16c3014367efe57c429315db0c172849e91dcd98d0c94818": "images/3db937db34ad04eef2f67a36af3d7152371a93be875c80b8ba4c038bff61e81b.jpg"
+      }
+    },
+    {
+      "id": "48b685929b54aad4db3f541e990ddd6de78d71c2b67547163fb76b83717f4e9b",
+      "file": "playlists/PLEX.m3u8",
+      "name": "PLEX",
+      "default_type": "tv",
+      "images": {
+        "playlist:d323b16da6a8c25802d6b7ce4f26a40af0b49deb6e60903bf653c4959e68ee9e": "images/e1898f777649c7d78a963a745a94eb1e6380fac8b907ca53a2ec38f4858aa669.jpg",
+        "playlist:b2632a347bd79c9136a3c4879f55afd0d930a660e9274b0101e187546e29df96": "images/70d51c2d6fc60a9949422a7b9774603062d5ef56102b766af0c13ece90b5e263.jpg",
+        "playlist:e2a394383699ba98e157a576e66532b50e45a66f61a7a0b53f40b3d4c477722a": "images/660e342414f57e68983e542a17fd73837235a9ddbb7f80b0dd658f00b19f2dbc.jpg",
+        "playlist:87b3b94adaae8c30968c149219eafdce0c1440fc4d7c225355b914618508a40e": "images/c54c266e5af3ae7791cdfec14d34e87ae311becf0c80064165651a351c9f44e8.jpg",
+        "playlist:d1752c9d326d5f886ac45512b9b436b876bde8ea5f0b49a9fb61d16ee7bc39a8": "images/e66a13d0363501513f8543ea66546a168dddec18242cf17193370cf4e0a8800e.jpg",
+        "playlist:351b63e0adebd43c8a3a1fc3874b9bdf3ef7ecc8afc7d04df1adc91332961fd7": "images/6e17287db0626690206b60ab33c1f90050e45dfb2d3b7926bc0ae352dcea6d43.jpg"
+      }
+    },
+    {
+      "id": "c003cfbb7e7daa5c62d212cdd0a5ae35ea39d8bda1d927a51d4048c2ef04bbee",
+      "file": "playlists/XUMO.m3u8",
+      "name": "XUMO",
+      "default_type": "tv",
+      "images": {
+        "playlist:bc89fb9ca37d84410bc10f8ea4e72a8f69f8c3dc8542388a15dfd0a168a5cb62": "images/26bc1a5a508e561d64092bf7076fc518d0d862ba81ff1e89043da2e1fe852f9a.jpg",
+        "playlist:9ee85d0e3285e99fc27a756d386fb3ef7bb817e4db4ed1cdec0da9bb5b2a844e": "images/e199df248cf853c2ccf07b159be7f20e202641e61d1c28ff6343d165a0f88f49.jpg",
+        "playlist:721ffcde1db0dff32606f271921071b2a4807f8448d3939a97193bed495598a0": "images/98259f7c05230403344da94066fe1fada8c951ce4c7643dabe2d6415767456d1.jpg",
+        "playlist:65fc1f6d11db615c02619ee31c8ab7995186efa9a3e29041bfa21122f46c66b0": "images/2a2e2ef2dd513eab50fc9c3082b427d09456459ab735e5358225b6ecbe75d0c2.jpg",
+        "playlist:4253414687a4ecefff56b83add44f0805f2fc3b7124de07256144c3f1151225c": "images/b1cb8b857839f332852975cfdb7fd6aad46c343ab60fb259acc8c960aacffcdf.jpg",
+        "playlist:d33f9ff34d1067c0bfd7bc1360b10479dbe569983e159bfad487ab542959361a": "images/e665c944e76db1749000a63237eef63f0341916e5fb12f567b8bad6608e33b4e.jpg",
+        "playlist:889756cf898f26169a6a48b5601eba2660d9fd6fa7184420ec3553e94290a872": "images/11825180f7368fae89e456f0b0e28375a362b87f31c8e7de47aa29a35a394134.jpg",
+        "playlist:863366345e1f6285c2c7f812daef0b7acc30fa98f080b73033092ddfc9bcf56a": "images/b4a28976454780bafe72b3d2da0af44fbfc8bf1785941368a2bd71aa849bcc8a.jpg"
+      }
+    },
+    {
+      "id": "73151b825fd3a410a12c0a7c7522fc90645508760e1dd61ada44a59b96d5b632",
+      "file": "playlists/AFTERMATH.m3u8",
+      "name": "AFTERMATH",
+      "default_type": "tv",
+      "images": {
+        "playlist:7faeabf1135077a6ddee7ee2bbf666afb3cc4106ba2b224302c5d8b89b50f0c9": "images/0cd6cec5063c3e049b639fa6f327d89040741de003bdae89f2e0ecb18bcdbc6d.jpg",
+        "playlist:4996248946ef1add074cd9138e0871f4065cfa3191c3832562c6e06267c1af8f": "images/84c67ee297e224b97b19b32badbd820bc6c609e85b7f9ba45c87b724a627d17e.jpg",
+        "playlist:f0f2f774ef9d8762e83692a1fd18923e8c46757dd2129f6e252676664dcf3d3c": "images/55efedf8505025373c8dd2f876d81678d564092723efd726217fa62a29697b2c.jpg",
+        "playlist:c89edd06c4d2697520c30cf995d73fecef9799228ee883e5d5ff64feba99f1cf": "images/f827480c42359928a851dadaca7169cc6319fc813348b9a79f400fb798bdf763.jpg",
+        "playlist:33db9684d17836cc36248e3c118e1699c75032bac5c26e54b03b776dddb1ac2d": "images/94fa5a4f3dc0bcf65c8122e475a86508a2034ef6cc68da3683303738d87b9005.jpg",
+        "playlist:dbffa3dbd352c8d3af6518c4876b75a13a29e14b70ab266dcf354634301407ff": "images/8ab6f7d6ae4be655d7eb2d7f15ae08252d58b121cc3ce62eb935a1c4999b0c69.jpg",
+        "playlist:aae96aacd49d9a918c50e9245f2474e9fda20dc5ae8599b9a4fc9511a20de126": "images/1dd4b80a6d18ee548a5feb300f66a3a72748903a94ddc52e53634ec5e78ca15d.jpg"
+      }
+    },
+    {
+      "id": "af08068147b021cfce93d535e64a7ac87e001c65979867711ac0b0952a34341f",
+      "file": "playlists/VIZIO.m3u8",
+      "name": "VIZIO",
+      "default_type": "tv",
+      "images": {
+        "playlist:ffc5c26b41b77a231ef625ec4700b76e9f8d96f5868fbf93c77a2fa4e3327683": "images/692671c7db070d08e3bd85e0964daaf46fe9be5192e597d7f3a8dc9f04839790.jpg",
+        "playlist:c8bed70691e3a707d651c27bd234651e9c6b93f99f06261c0115044287c17039": "images/5f6236ba9ee960c8e2e8d34e30410513e43760ea7cef52c9a7d9d9e245b00bfe.jpg",
+        "playlist:e8f4416e04d090443f95e4dd4044247b823ceb3d13338c6bd4eea280807a1adb": "images/b6d3abd01e123363a66a71d418bc1a643b7e09109b19e49e1fdabea4268aa998.jpg",
+        "playlist:97d93c73fa5061cc7d58ad637734067f825cc59ea34694f8b269cc49e3c7a181": "images/1dc88f7847fbc3813a7d8ad0b4fbc7346f7a73c1dc920dc5b8e996fb730e620c.jpg",
+        "playlist:f3e00cda1e1ba48a7ae62c5c45649df4de814aa384744c7592ec3c5735052388": "images/56d474c202e6a1816715d9189a3668ec0222c2280c60ed10d86b1dd223cd8f01.jpg",
+        "playlist:904c0012437c5ff842ec2e3664f212b58a3386fb708040cbe8ed55f299673ce4": "images/e93eaaa5eca7c68b83673f9dbf67d09f2d88c3f6c607632a4abda05d408030d1.jpg"
+      }
+    },
+    {
+      "id": "9ec5e749afe0bfd1098dd859b16647e4f0a96cdf872ca5fb40f4c53ce6128f2e",
+      "file": "playlists/LIVE SPORTS.m3u8",
+      "name": "LIVE SPORTS",
+      "default_type": "tv",
+      "images": {
+        "playlist:6bc6e1a220a4fbbc70dafc5ed3ac59ad91add71b34d44f5fd0502c96014e5176": "images/d04a75f89c65ff42fe65aab561792af19ff0b5ac802c15da67fbabfaff06c6ec.jpg",
+        "playlist:2ef44f2a22728e887fc378c0d4eeeefcff5f918800ee5f9f92f391f50bb9ee80": "images/8ca29189e68a81b0b30a0a878490260a6f0a943dc521477c8e657741145b8568.jpg"
+      }
+    },
+    {
+      "id": "d1a636f151fbd5fdb5b81a393b176a3122c98a0bf42cbe17c4183cc1732194ef",
+      "file": "playlists/TCL.m3u8",
+      "name": "TCL",
+      "default_type": "tv",
+      "images": {
+        "playlist:c497ea4b94798287dd99bc6e90ec44f7b356ef645023517be7a6b56bf5227fd6": "images/2cd720f0f0aeff3d727cd7cc6decc8ac0fc3eda5d1c01e18e5150a8525166696.jpg",
+        "playlist:6a02b39fec63467de6acdc681056c577c35684789ddd41cc16f80bb8d9c1d0e9": "images/2a98454e070695321c171df1d18a515752ffa5bfd18577d0a0e4fff52e0e4052.jpg",
+        "playlist:3a6a858f9733cfaa052fa85b8035c79e966251086ba86c0ee81e30e34f1253b5": "images/a996f5de9a95bbd02eea56a102856d0335e1289e75db4092ab16887c673275a9.jpg"
+      }
+    },
+    {
+      "id": "9ea6e7e078f67502468d7641a4526e9d1cda0995fa1fd4be6e92db49100e5e2b",
+      "file": "playlists/TUBI.m3u8",
+      "name": "TUBI",
+      "default_type": "tv",
+      "images": {
+        "playlist:af4d12be8808d50cf98bb6b60a015470628dbad634a3be08254b0e4bac941327": "images/a10a8d0869c87908d9747bdf6a6d09617b27efa599ebb2ef9378e20965f0c03a.jpg",
+        "playlist:70b7c4c14b55fd723aeb52f8d01707183bc731a4fa5e6c97bc2673faabb926ec": "images/cbdfd9b2e182798f6c9e0d69168d86069bfbfb5028e798f572db1021499fc6f5.jpg",
+        "playlist:856e97ce568170a97b34cac9b91e48bffe6367c3cdcf06232593563b08e23bd5": "images/92a4892ab1f0b825a9bcae8b6a3ddc4281b4d27fd57ff9917109545e093ddab1.jpg",
+        "playlist:6db9842505a87ea2c6fbc23f103d9cd5c4342749abb4a09db3219e6d031f9abf": "images/2fab26a8057b3bf4321287233c41a001312e1c4eb475051888aab61b1f0efd33.jpg"
+      }
+    },
+    {
+      "id": "0db790f689a895770ce3d0e6c4f480b7f0523c10cf127f09e5f04a4216a13938",
+      "file": "playlists/LG.m3u8",
+      "name": "LG",
+      "default_type": "tv",
+      "images": {
+        "playlist:d1752c9d326d5f886ac45512b9b436b876bde8ea5f0b49a9fb61d16ee7bc39a8": "images/e66a13d0363501513f8543ea66546a168dddec18242cf17193370cf4e0a8800e.jpg",
+        "playlist:d30755bb30e6581502b55beb07b6a5069625e1d0bc03d7f281fc28db1e7f12b0": "images/75fa193097a37c6e0acea0ea06259f96105f76aede023efc5600e1dbf66b1e5c.jpg",
+        "playlist:01486b674c2baeea25012b1ee4a3036d871b0027f7162c0f01b79b7d96370c95": "images/2a2e2ef2dd513eab50fc9c3082b427d09456459ab735e5358225b6ecbe75d0c2.jpg",
+        "playlist:bf88e4c233ead0859a604bbb71d72367dc79f775d32bf847c7d4e38db1f6ef58": "images/02e70a0354ced53fa90ff1a1f0515fa31a4d5ac455e771ab22c9c60d24fa0663.jpg"
+      }
+    },
+    {
+      "id": "2c86d4fe257de62e78ca451673652dfe172178c1678d2a7fc05723add48047e0",
+      "file": "playlists/VIDA.m3u8",
+      "name": "VIDA",
+      "default_type": "tv"
+    },
+    {
+      "id": "ea10498f3d98cd2acaf51cc1085c36ea774abdc3104fd02de75f913d2046434d",
+      "file": "playlists/PLUTO - LIVE.m3u8",
+      "name": "PLUTO - LIVE",
+      "default_type": "tv",
+      "images": {
+        "playlist:a964ed9f694af5c5ca31ab614e9ea7c72813cdce53c5c5a6c488883bd35361d4": "images/03095a2af17e239fb054e1dc16e5b17742923ce20808ca683d199c80c66b20b3.jpg"
+      }
+    },
+    {
+      "id": "8d22243fb3f4ffe1d1df087d1a2f244aaa409cc39c0cc751225cd10048ec0a92",
+      "file": "playlists/ROKU.m3u8",
+      "name": "ROKU",
+      "default_type": "tv",
+      "images": {
+        "playlist:65fc1f6d11db615c02619ee31c8ab7995186efa9a3e29041bfa21122f46c66b0": "images/2a2e2ef2dd513eab50fc9c3082b427d09456459ab735e5358225b6ecbe75d0c2.jpg"
+      }
+    },
+    {
+      "id": "b7c6d756919970d5cdd71565c850bb813469a14d278f8972dba15ed8de722183",
+      "file": "playlists/AMAZON FIRE.m3u8",
+      "name": "AMAZON FIRE",
+      "default_type": "tv"
+    }
+  ],
+  "categories": [
+    "Weather",
+    "Television",
+    "Anime/Cartoons",
+    "Movies",
+    "Fighting",
+    "News"
+  ],
+  "favorites": [
+    {
+      "id": "playlist:aae96aacd49d9a918c50e9245f2474e9fda20dc5ae8599b9a4fc9511a20de126",
+      "title": "tvg-name=\"Toonami Aftermath Movies\" tvg-logo=\"https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20movies.jpg\" group-title=\"Toonami Aftermath\",Toonami Aftermath Movies",
+      "custom_name": "Toonami Aftermath Movies",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "http://api.toonamiaftermath.com:3000/movies/playlist.m3u8?useHttps=true",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/1dd4b80a6d18ee548a5feb300f66a3a72748903a94ddc52e53634ec5e78ca15d.jpg"
+    },
+    {
+      "id": "playlist:7faeabf1135077a6ddee7ee2bbf666afb3cc4106ba2b224302c5d8b89b50f0c9",
+      "title": "tvg-name=\"Toonami Aftermath East EST\" tvg-logo=\"https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20east.jpg\" group-title=\"Toonami Aftermath\",Toonami Aftermath East EST",
+      "custom_name": "Toonami Aftermath East",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "http://api.toonamiaftermath.com:3000/est/playlist.m3u8?useHttps=true",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/0cd6cec5063c3e049b639fa6f327d89040741de003bdae89f2e0ecb18bcdbc6d.jpg"
+    },
+    {
+      "id": "playlist:4996248946ef1add074cd9138e0871f4065cfa3191c3832562c6e06267c1af8f",
+      "title": "tvg-name=\"Toonami Aftermath West PST\" tvg-logo=\"https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20west.jpg\" group-title=\"Toonami Aftermath\",Toonami Aftermath West PST",
+      "custom_name": "Toonami Aftermath West",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "http://api.toonamiaftermath.com:3000/pst/playlist.m3u8?useHttps=true",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/84c67ee297e224b97b19b32badbd820bc6c609e85b7f9ba45c87b724a627d17e.jpg"
+    },
+    {
+      "id": "playlist:c89edd06c4d2697520c30cf995d73fecef9799228ee883e5d5ff64feba99f1cf",
+      "title": "tvg-logo=\"\" group-title=\"Snickelodeon\",Snickelodeon East EST",
+      "custom_name": "Toonami Aftermath Snickelodeon East",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "http://api.toonamiaftermath.com:3000/snick-est/playlist.m3u8?useHttps=true",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/f827480c42359928a851dadaca7169cc6319fc813348b9a79f400fb798bdf763.jpg"
+    },
+    {
+      "id": "playlist:f0f2f774ef9d8762e83692a1fd18923e8c46757dd2129f6e252676664dcf3d3c",
+      "title": "tvg-logo=\"\" group-title=\"Snickelodeon\",Snickelodeon West PST",
+      "custom_name": "Toonami Aftermath Snickelodeon West",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "http://api.toonamiaftermath.com:3000/snick-pst/playlist.m3u8?useHttps=true",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/55efedf8505025373c8dd2f876d81678d564092723efd726217fa62a29697b2c.jpg"
+    },
+    {
+      "id": "playlist:dbffa3dbd352c8d3af6518c4876b75a13a29e14b70ab266dcf354634301407ff",
+      "title": "tvg-name=\"Toonami Aftermath Radio\" tvg-logo=\"https://raw.githubusercontent.com/kbmystery7/TAM3U8/main/ta%20wall%20thumb%20radio.jpg\" group-title=\"Toonami Aftermath\",Toonami Aftermath Radio",
+      "custom_name": "Toonami Aftermath Radio",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "http://api.toonamiaftermath.com:3000/radio/playlist.m3u8?useHttps=true",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/8ab6f7d6ae4be655d7eb2d7f15ae08252d58b121cc3ce62eb935a1c4999b0c69.jpg"
+    },
+    {
+      "id": "playlist:33db9684d17836cc36248e3c118e1699c75032bac5c26e54b03b776dddb1ac2d",
+      "title": "tvg-logo=\"\" group-title=\"MTV 97\",MTV 97",
+      "custom_name": "Toonami Aftermath MTV 97",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "http://api.toonamiaftermath.com:3000/mtv97/playlist.m3u8?useHttps=true",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/94fa5a4f3dc0bcf65c8122e475a86508a2034ef6cc68da3683303738d87b9005.jpg"
+    },
+    {
+      "id": "iptv-org:MTVClassic.us",
+      "title": "MTV Classic",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-66a01dcb8561260008b0a41d.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/66a01dcb8561260008b0a41d/colorLogoPNG.png",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/fd22c0009c536c905a97c5614311f78cb9aaa73b5f848dc82ec6f0c62590ec6c.jpg"
+    },
+    {
+      "id": "playlist:721ffcde1db0dff32606f271921071b2a4807f8448d3939a97193bed495598a0",
+      "title": "UFC",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://dbrb49pjoymg4.cloudfront.net/10001/99951134/hls/playlist.m3u8?includeAssetTags=true&ads.xumo_channelId=99951134&ads.xumo_streamId=99951134&ads.channelId=99951134&ads.channelName=UFC&ads.caid=UFC&ads.csid=xumo_web_UFC_ssai&ads.genre=Sport,Sports,SA,SC,SE,SN&ads._fw_content_genre=Sport,Sports,SA,SC,SE,SN&ads._fw_coppa=0&ads.xumo_contentId=3345&ads.xumo_contentName=UFC&ads.xumo_providerId=3345&ads.xumo_providerName=UFC&ads.asnw=&ads.xumo_channelName=UFC&ads._fw_h_x_country=US&ads._fw_ifa_type=&ads._fw_did=d126740f-2f9d-46e5-91c1-18f3fde3148f&ads.amznappId=&ads.lat=&ads.lon=&ads.os=&ads.osv=&ads._fw_is_lat=0&ads._fw_us_privacy=&ads._fw_content_category=&ads._fw_content_language=en&ads._fw_content_rating=&ads._fw_deviceMake=GitHubAction&ads._fw_device_model=PythonScript&ads.xumo_platform=web&ads.site_id=&ads.appVersion=1.0.0&ads._fw_app_bundle=web.xumo.com&ads._fw_app_store_url=&ads.appName=xumo",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951134/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://live-manifest.production-public.tubi.io/live/dd6d627f-f0f8-48bb-b627-7f7c4fceec37/playlist.m3u8",
+        "https://linear-893.frequency.stream/dist/lg-us/893/hls/master/playlist.m3u8"
+      ],
+      "image": "images/98259f7c05230403344da94066fe1fada8c951ce4c7643dabe2d6415767456d1.jpg"
+    },
+    {
+      "id": "iptv-org:Cinemax.us",
+      "title": "Cinemax",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "http://23.237.104.106:8080/USA_CINEMAX_WEST/index.m3u8",
+      "artwork_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/66/Cinemax_2016.svg/960px-Cinemax_2016.svg.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/b6d431a5d72258061e53bc42f8073e5d936cdbb8d9758ccf8c86041b35f1ef0b.jpg"
+    },
+    {
+      "id": "iptv-org:CinemaxHits.us",
+      "title": "Cinemax Hits",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "http://23.237.104.106:8080/USA_MOREMAX/index.m3u8",
+      "artwork_url": "https://i.ibb.co/Kp7m2G19/IMG-2477.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/88209c69ce2b53e2bbc01c90463113291552738998a9dd64b9c1b2053a8cbd23.jpg"
+    },
+    {
+      "id": "playlist:c497ea4b94798287dd99bc6e90ec44f7b356ef645023517be7a6b56bf5227fd6",
+      "title": "Miramax Movies -TCL",
+      "custom_name": "Miramax",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://linear-798.frequency.stream/dist/tcltv/798/hls/master/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "TCL",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/2cd720f0f0aeff3d727cd7cc6decc8ac0fc3eda5d1c01e18e5150a8525166696.jpg"
+    },
+    {
+      "id": "iptv-org:SonyMovies.us",
+      "title": "Sony Movies",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://a-cdn.klowdtv.com/live1/smc_720p/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/02c8471b716f8f02ebaa99e06ae43ea7fdb944e0cd10cf11c5fef72799a50b95.jpg"
+    },
+    {
+      "id": "playlist:8e9af951369a71f87e77d9544f9c84f576deda1e4b34921fab50cfc14a1ccf20",
+      "title": "MovieSphere by Lionsgate",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/050aaad2-b60d-4525-9e2e-2465b85cfa43/playlist.m3u8",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951251/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00353-lionsgatestudio-moviesphere-lgus/playlist.m3u8"
+      ],
+      "image": "images/26bc1a5a508e561d64092bf7076fc518d0d862ba81ff1e89043da2e1fe852f9a.jpg"
+    },
+    {
+      "id": "playlist:f86d485e81e3470576413f15663210468525392b5368b7c8804f5fb7f0c0cc18",
+      "title": "Free Movies Plus",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://amg02042-ottstudio-amg02042c15-tcl-us-949.playouts.now.amagi.tv/playlist/amg02042-ottstudiofast-freemoviespluslite-tclus/playlist.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/b927ddc8-1ec7-4e82-896c-77028536e891/Free_Movies_plus_1500x1000rdx.png",
+      "playlist_name": "PLEX",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://amg02042-ottstudio-amg02042c1-lg-us-833.playouts.now.amagi.tv/playlist/amg02042-ottstudiofast-freemoviesplus-lgus/playlist.m3u8"
+      ],
+      "image": "images/70d51c2d6fc60a9949422a7b9774603062d5ef56102b766af0c13ece90b5e263.jpg"
+    },
+    {
+      "id": "pack:d57ed58425ea7ddae832ad66087e01c04a1a7cc7f2af0adf63823e14162da4a5",
+      "title": "Popflix",
+      "custom_name": "Popcorn Flix",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://signatureentertainment-popflix-1-gb.samsung.wurl.tv/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/314261883469fe19eb2dcf4b422cc1731c8589a48e51a1e1bc4286882230dee0.jpg"
+    },
+    {
+      "id": "playlist:856e97ce568170a97b34cac9b91e48bffe6367c3cdcf06232593563b08e23bd5",
+      "title": "CINEVAULT",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/15fe77d7-34df-4384-8180-8c30103139a4/playlist.m3u8",
+      "artwork_url": "https://canvas-lb.tubitv.com/opts/82sRW6C5W2iQ3w==/a5324ff4-3c3b-472f-b6e3-10d6e6e479c6/CHgQeDoFMS4xLjlAAQ==",
+      "playlist_name": "TUBI",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://wurlgameshownetwork.global.transmit.live/hls/68d16f229e868efab9c34b16/v1/gsn_cinevault_80s_1/lg_us/latest/main/hls/playlist.m3u8"
+      ],
+      "image": "images/92a4892ab1f0b825a9bcae8b6a3ddc4281b4d27fd57ff9917109545e093ddab1.jpg"
+    },
+    {
+      "id": "iptv-org:24HourFreeMovies.us",
+      "title": "24 Hour Free Movies",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "",
+      "artwork_url": "https://i.imgur.com/iSVnzR1.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/3126e060b46bbf8fb919853636c3456a2d94edfcdbf9d2c1659f7fee343783c4.jpg"
+    },
+    {
+      "id": "playlist:746f0510752f39fc011d3e0fbe1b1e973a0ff5a07973fdc1ac5eebeb27a1d03d",
+      "title": "Shout! Movies",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://amg00163-amg00163c15-lg-us-7501.playouts.now.amagi.tv/playlist/amg00163-shoutfactory1-shoutmovies-lgus/playlist.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/8baf6922-b7a2-45c8-9b38-394487e67a32/SM_Stacked_WHITEandRED_-_Paige_ShermanRDX.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/e66a13d0363501513f8543ea66546a168dddec18242cf17193370cf4e0a8800e.jpg"
+    },
+    {
+      "id": "playlist:3b281cff16f61b2f6dcfce26ab4568db92dbdb521a92335c45a71508779fb945",
+      "title": "Universal Movies",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99991621/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/a0a2eecd85c618569804ce5dcf00e9182af060a9628ceaf3a2b0afeeada8ce6d.jpg"
+    },
+    {
+      "id": "playlist:c27fd8108e06a1d11548d9d822ab075ba23e2a264bf2f959c23092db79b91e08",
+      "title": "MGM Presents",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951573/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/c924f27af47f333118a579eef42f7f6fede51ba483d0c5a2a3c4ad9d3da0ffb5.jpg"
+    },
+    {
+      "id": "playlist:71d48b0f3f93d34e73f4534ff9bfd2a64358ac0105d4150a20ce0f8562995d7b",
+      "title": "Pluto TV Icons",
+      "custom_name": "Pluto Icons",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/64b585f84ea480000838e446/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/21d756b414534b02ad88c8370eb6b798148aac3627fc8b769a55c6673ea611f8.jpg"
+    },
+    {
+      "id": "playlist:f80c32270e49ce806e207610efc39717b65031c3d386f2130482f1713b1cc51f",
+      "title": "At The Movies",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/c24f15d1-f67e-4534-bfde-76b9a1b74360/playlist.m3u8",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951603/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/e665c944e76db1749000a63237eef63f0341916e5fb12f567b8bad6608e33b4e.jpg"
+    },
+    {
+      "id": "playlist:ecfccc878764c1a9c660f2329fd1b9980d2ae7ff6fb4d5f1fc12f640e8ea47e1",
+      "title": "Pluto TV Fantastic",
+      "custom_name": "Pluto Fantastic",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/5b64a245a202b3337f09e51d/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/5346819dcf5c16d0c12b65f5ed9adeb2885692e76da740b651173a603369a0fa.jpg"
+    },
+    {
+      "id": "playlist:2577fe7fff02728eef302f52abc53cc196883d3719bf493477a25da1873e0de2",
+      "title": "OUTFLIX MOVIES",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/f95fc27d-0f98-4097-bce5-1ea35a0ce0f0/OUTflix-MOVIES_Logo_1500x1000.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/f63e0ef7013481d45f5bdbfd6de7179980eedd0eeb0b00953c82449fe89f28a8.jpg"
+    },
+    {
+      "id": "playlist:2341c28ce126257a2542e5fb877b849685634460c9dd3469eb082f0def6f95f7",
+      "title": "Plex24",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/dffc8d37-e5af-41e1-ade1-b36379ec773c/Plex24-forDarkRDX.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/345075cc023b684a274014dd33b7ac4c57ff8c023b7cee57ca202077f46c326e.jpg"
+    },
+    {
+      "id": "playlist:8cecaf968df74c3ad6d53eca3b479a886539eda280af9c2d7ab9ff5eb49276d4",
+      "title": "MGM Presents: Action",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951572/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/73baaa7340ce498c36f1130b3a7edfaaa365107f3dcd2fa2101074715644c237.jpg"
+    },
+    {
+      "id": "iptv-org:PlutoTVAction.us",
+      "title": "Pluto TV Action",
+      "custom_name": "Pluto Action",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-561d7d484dc7c8770484914a.m3u8",
+      "artwork_url": "https://i.imgur.com/tDapGal.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/2fedb00112fbf589a1a5c96d23c275d5d232d288d7c74b714867fb4f2f2364a9.jpg"
+    },
+    {
+      "id": "playlist:2ef44f2a22728e887fc378c0d4eeeefcff5f918800ee5f9f92f391f50bb9ee80",
+      "title": "Action Plus",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://amg02042-ottstudio-amg02042c4-ottstudios-northamerica-1765.playouts.now.amagi.tv/playlist/amg02042-ottstudiofast-actionplus-ottstudiosnorthamerica/playlist.m3u8?channel_name=Action%20Plus&content_genre=Entertainment&ic=IAB1-7&provider=FreeLiveSports&us_privacy=[US_PRIVACY]&gdpr=[GDPR]&gdpr_consent=[CONSENT_STRING]&coppa=0&content_livestream=1&p=sportstribal&url=[REF]&lmt=[LAT]&did=[DEVICE_ID]",
+      "artwork_url": "https://media.unreel.me/prod/freelivesports/logo/4e2d426e-b1fc-49b3-b937-7ad1d569455a",
+      "playlist_name": "LIVE SPORTS",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/8ca29189e68a81b0b30a0a878490260a6f0a943dc521477c8e657741145b8568.jpg"
+    },
+    {
+      "id": "iptv-org:50CentAction.us",
+      "title": "50 Cent Action",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-68487fb3f212bedacf5a53e3.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/bcfb9977-809f-49ae-acc7-430f2c6ffb26/50CentAction_Logo_1500x1000_DarkBG_-_Chris_Connors.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://amg00353-amg00353c49-lg-us-7640.playouts.now.amagi.tv/playlist/amg00353-lionsgatetvfast-50centaction-lgus/playlist.m3u8"
+      ],
+      "image": "images/b34f08a2f19638b1036f46bba244d3d3359b3ed69ef8806870a936d943926241.jpg"
+    },
+    {
+      "id": "playlist:47f3fb169721ec804d7ce6021622b4fcabe7ae5b2805ddf3281141ff2ceac63a",
+      "title": "Universal Action",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951254/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/77309a5ece64d06ccf0da6ff9fb4ef79cf4419bffffb33c4ce747feb0e44c9d4.jpg"
+    },
+    {
+      "id": "playlist:a20ddf342662f9419a7471c9ab15bc8b43d53bcf2e40c0fe24f9b236803b8d14",
+      "title": "FilmRise Drama",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/bad201f1-05cd-4d1f-be26-3193c343cca2/FilmRise_Drama_1500x1000_Dark_Logo.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/e48cad9e902693308a215064df9df94cb30c97bc134b9b99dbcf3c948c0ba25e.jpg"
+    },
+    {
+      "id": "iptv-org:PlutoTVDramaMovies.us",
+      "title": "Pluto TV Drama Movies",
+      "custom_name": "Pluto Drama",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-62bdb0bcd707b9000739d2e5.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/62bdb0bcd707b9000739d2e5/colorLogoPNG.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/32c29594ff27594ce120da5c87608c419b8f58b87087dfaa4349d831ee68c59c.jpg"
+    },
+    {
+      "id": "iptv-org:AMCThrillers.us",
+      "title": "AMC Thrillers",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://amc-rushbyamc-1-us.vizio.wurl.tv/playlist.m3u8",
+      "artwork_url": "https://i.imgur.com/EVD0aIt.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/4c0fc3a565b1fb2192b008d0e6549d8317d5a9214aea55b81e902b2f4f383aca.jpg"
+    },
+    {
+      "id": "playlist:0bc0334768c99bc33fe532df2f42268455ac85068642c9291b0640caa3f60828",
+      "title": "Pluto TV Thrillers",
+      "custom_name": "Pluto Thrillers",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/5b4e69e08291147bd04a9fd7/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/ef4905cdd434ed023cb794d130fbbcabf85f37ef2d6cf410430371b44b908361.jpg"
+    },
+    {
+      "id": "iptv-org:PlutoTVReaction.us",
+      "title": "Pluto TV Reaction",
+      "custom_name": "Pluto Reaction",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-617b37b361e0fd0008cfd8c5.m3u8",
+      "artwork_url": "https://i.imgur.com/H9k3OXN.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/9d48e19d414847e54e63a8069d308d13de5a6e5789767f787cd546c778f3f0ff.jpg"
+    },
+    {
+      "id": "playlist:4d103b0d7af18afe911ec29fed9f40f8eafb0edbf8598cc4faea428c67a268fd",
+      "title": "FilmRise Sci-Fi",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1736242888/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/0bb1c3710c5837fc9ca6e393d968f0d36e52f8bae8deeab2aae3e7fdff095cf0.jpg"
+    },
+    {
+      "id": "playlist:34aeccffee7c1a93bc65ea6173a85b7e6c914cb1077c10968664bc05ec109aa1",
+      "title": "Xumo Free Sci-Fi & Fantasy Movies",
+      "custom_name": "Xumo Sci-Fi & Fantasy",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1661466360/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/e6f66034bcc970777af9d3eababf3725f8a36c9f0e3b265ca1590119d1bcbaee.jpg"
+    },
+    {
+      "id": "playlist:e1f009e7a74f9449cfbf3031740eb42521922043f8f30884d1b6ee33d98b5e0d",
+      "title": "OuterSphere by Lionsgate",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/ab6d635a-6d89-4228-93a6-c3a98980450c/playlist.m3u8",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951250/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://amg00353-amg00353c17-lg-us-6063.playouts.now.amagi.tv/playlist/amg00353-lionsgatetvfast-outersphere-lgus/playlist.m3u8"
+      ],
+      "image": "images/b1cb8b857839f332852975cfdb7fd6aad46c343ab60fb259acc8c960aacffcdf.jpg"
+    },
+    {
+      "id": "iptv-org:CinemaxClassics.us",
+      "title": "Cinemax Classics",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "http://23.237.104.106:8080/USA_5STARMAX/index.m3u8",
+      "artwork_url": "https://i.ibb.co/m5yymtMw/IMG-2478.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/13454fc344cd440f3f67d6576f8988a7aa5a1201da10d547f2874352edfb8051.jpg"
+    },
+    {
+      "id": "iptv-org:PlutoTVRetroActionMovies.us",
+      "title": "Pluto TV Retro Action Movies",
+      "custom_name": "Pluto Retro Action",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-69a9ae4d3bd16a4ed04240d7.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/69a9ae4d3bd16a4ed04240d7/colorLogoPNG_1774879695281.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/1b8f220adad3972945a1283183b647b0f4eb2442b51186a4beed656fcb7a802b.jpg"
+    },
+    {
+      "id": "playlist:21b9ccdc3f0e866632401b1169246d2dbc81741d0fdf8cdba2063283bf7569b5",
+      "title": "Pluto TV Comedy",
+      "custom_name": "Pluto Comedy",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/5a4d3a00ad95e4718ae8d8db/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/5aa32c79e24f5749578d5e372a84007eb758b60264849c630e1e070485df77ca.jpg"
+    },
+    {
+      "id": "iptv-org:ShowtimeFamilyZone.us",
+      "title": "Showtime Family Zone",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "http://23.237.104.106:8080/USA_SHOWTIME_FAMILY/index.m3u8",
+      "artwork_url": "https://i.imgur.com/qwJUawJ.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/c58fecca120928662d8deececc3b4d5937aaabb4097a668bbf430164814e79cb.jpg"
+    },
+    {
+      "id": "iptv-org:00sReplay.us",
+      "title": "00s Replay",
+      "custom_name": "2000s Replay",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-62ba60f059624e000781c436.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/62ba60f059624e000781c436/colorLogoPNG.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/4e250076c7f653d1e70481c5758b358f1f0f2ff1c9f033335d15e0b0e03bd56f.jpg"
+    },
+    {
+      "id": "iptv-org:90sThrowback.us",
+      "title": "90s Throwback",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-5f4d86f519358a00072b978e.m3u8",
+      "artwork_url": "https://i.imgur.com/KoGko6M.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/d5e483ab3625ed0f3487a7ed1126ca385a4ff636d6a463992efd25d530a908d5.jpg"
+    },
+    {
+      "id": "iptv-org:Cinevault80s.us",
+      "title": "Cinevault 80s",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://gsn-cinevault-80s-2-us.roku.wurl.tv/playlist.m3u8",
+      "artwork_url": "https://i.imgur.com/xaCyyDd.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/8a94c0ff798614c5cae44fa5dba024cf64d7a3b92d3e3b2ef18ae3c3e8a581c7.jpg"
+    },
+    {
+      "id": "iptv-org:80sRewind.us",
+      "title": "80s Rewind",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-5ca525b650be2571e3943c63.m3u8",
+      "artwork_url": "https://i.imgur.com/nkEeYfI.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/de53328abcdc9c0312c79dcb9c9ab1305b6c753a8b5b6ca99c8ab9db32cd2398.jpg"
+    },
+    {
+      "id": "iptv-org:70sCinema.us",
+      "title": "70s Cinema",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-5f4d878d3d19b30007d2e782.m3u8",
+      "artwork_url": "https://i.imgur.com/mgXeEE4.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/afdd363c44671a4a9e9c443f6bcf15968fcc12f71a6ef550ec5f59eea8527411.jpg"
+    },
+    {
+      "id": "playlist:a359e5b09e8531a022e1e597007275f8743356128787e778db12c73416cdf2f5",
+      "title": "Screambox TV",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://wurlcineverse.global.transmit.live/hls/6788648b58870f59fceabf97/v1/cinedigm_entertainment_corp_screamboxtv_1/lg_us/latest/main/hls/playlist.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/9bcf51d4-22a5-4271-9445-21f38e29cf57/scream_box_tv_rdx.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/c54c266e5af3ae7791cdfec14d34e87ae311becf0c80064165651a351c9f44e8.jpg"
+    },
+    {
+      "id": "playlist:8db82331cfa8a29a6d4fb3d948cb1fc72245fd3106e0dd4ed8a8188377921170",
+      "title": "Scream Factory TV",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/9043fa4d-851d-4cca-bc0c-ae48981b91ad/ScreamFactoryTV_logo_light_-_Paige_Sherman.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/f5e323c13abefe4f66cbd01f4e270d3f67668eac9cffe0b51b284cffeb9b1155.jpg"
+    },
+    {
+      "id": "playlist:de56c2977c62a56f05b4a02fdf804dc47000a3c16e074e10939968cd07bf8bf7",
+      "title": "MGM Presents: Horror",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/02b4d3c7-5397-46d6-ba78-811367ced717/MPHorror_Plex_Logo_color_wht_textRDX.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/735590821c82c2e87d8ca359cc2f3c31a2452824ccc5bb6c86215115a2a1eaf8.jpg"
+    },
+    {
+      "id": "playlist:a926ed53c0ea73830a311ade119766eebcee5ad5810f2bb443c4fd76e4d7ec4d",
+      "title": "FilmRise Horror",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/4c82889c-7b9c-4f06-bc61-8f18fd23a49a/playlist.m3u8",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1736242876/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/b6d3abd01e123363a66a71d418bc1a643b7e09109b19e49e1fdabea4268aa998.jpg"
+    },
+    {
+      "id": "playlist:c5f90adff7565540a692fb25fb453400e959a048b5ae5cac8954e6a10df4f561",
+      "title": "Universal Monsters",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://xumo-xumoent-ch824-d4q5c.fast.nbcuni.com/live/master.m3u8",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951264/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/b4a28976454780bafe72b3d2da0af44fbfc8bf1785941368a2bd71aa849bcc8a.jpg"
+    },
+    {
+      "id": "playlist:66d6790aca4042b4f3d4af2558d0c5e810cb494825254ddebdfb6da6ff65e4b9",
+      "title": "Scares by Shudder",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://jmp2.uk/rok-349e0f0840cf21b888bff327b41a2413.m3u8",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951349/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://wurlrainbowmedia.global.transmit.live/hls/68c49e4709574e8405506cb3/v1/amc_scaresbyshudder_1/lg_us/latest/main/hls/playlist.m3u8"
+      ],
+      "image": "images/2a2e2ef2dd513eab50fc9c3082b427d09456459ab735e5358225b6ecbe75d0c2.jpg"
+    },
+    {
+      "id": "playlist:7d2232fb62312285e4af17848e70d2b4fc9fde9fc880e611c9a8ac29a04d0e0d",
+      "title": "Xumo Horror & Thriller",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1736242005/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/8ffffe4ec82150b3919060828f7a56ba25494f9f0f606fffc4af85fbe70ab00e.jpg"
+    },
+    {
+      "id": "playlist:c57b298c60340631a8b1380af588b15d0e7b7a95a80517b76b6b38394b14120f",
+      "title": "Fright Flix",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://s3.amazonaws.com/mtdb.galxy.prod/storage/live-tv/channel-logos/f9UEepb39rmgPQiB16QtkZHnIqDHNRcxNS8O9KYh.png",
+      "playlist_name": "Galaxy",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/f6ade2d7aac398b498083272b54e5ad80b11966750ebd510dd0d47af439f8ae4.jpg"
+    },
+    {
+      "id": "playlist:c37039a83dbe247a658f69d272a7e6e5de74f215c1c59e380e46a4ca4d98d17c",
+      "title": "Pluto TV Horror",
+      "custom_name": "Pluto Horror",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/569546031a619b8f07ce6e25/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/cf16eddbb78cbcdeb689a673821c35c23f0f6f2f2f792ba09663accfb6e698c8.jpg"
+    },
+    {
+      "id": "playlist:d3b799d3ae4ea4a3bf054d49d8f59ec6e0debf29f5d6063e3b1c985f400cae17",
+      "title": "Pluto TV Terror",
+      "custom_name": "Pluto Terror",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/5c6dc88fcd232425a6e0f06e/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/f84fba1ffa8cb99251a2969a6255efd08614dce31470e2069757f2177bb69b28.jpg"
+    },
+    {
+      "id": "playlist:cde68a5b08754262cbc3fdba232c60693bf7f789493c3642495e8a07fb83cc69",
+      "title": "Nip/Tuck",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/455dc800-e86d-422a-9698-2bb2723ad08d/NipTuck_plex_dark_1500x1000.png",
+      "playlist_name": "",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/d0a34b4a1271d4095ec4114692c238b9c60c2b80e2dbcbfb1b156dd3f0f90db3.jpg"
+    },
+    {
+      "id": "iptv-org:ChappellesShow.se",
+      "title": "Chappelle's Show",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-65e976ad0d456100082d9b74.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/65e976ad0d456100082d9b74/colorLogoPNG.png",
+      "playlist_name": "",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/6135b11266b6c6e4540d9d97ef87aa409bc4afc4147c804ce7282c3241646444.jpg"
+    },
+    {
+      "id": "playlist:d1425148959f3c209f8d1491b1e8f272602b677ff855f4588c61118a660e2e58",
+      "title": "The X-Files",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/6913e381b6bf26bb6e798c13/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/9626b9febeaefff23989c54e8d93a89411f31f8e5dcbbbacf4fa399ca00ec5c6.jpg"
+    },
+    {
+      "id": "playlist:955c66c778ad5ec1b461209520943f3695b0385d8b799001d75230d6298c7fba",
+      "title": "Star Trek: The Next Generation",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/695c32e61ca20bb8ca802eb9/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/b1a7b9119b63cf0998fd63c9c5d3506c694dbc88d481d5efb850b7794028da3a.jpg"
+    },
+    {
+      "id": "playlist:9623a644dec48ec2aa8677c5a8a516c15fdceeee0980591eac8372afacbd4df9",
+      "title": "The Twilight Zone",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/67352ed93a61d4000881f9fa/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/c0afa8e13aa3bb61ac040e0d75c7a85092869e278ef78ff3b4a9ddb14ee38e4a.jpg"
+    },
+    {
+      "id": "iptv-org:TNT.us",
+      "title": "TNT",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://turnerlive.warnermediacdn.com/hls/live/2023168/tnteast/slate/VIDEO_0_3564000.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/7be80f5c8a77af83db2297603024082d644660ee40385734f27cd2c761dc9d87.jpg"
+    },
+    {
+      "id": "iptv-org:ComedyCentral.us",
+      "title": "Comedy Central",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-64f8a408bd341e000818fcda.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/64f8a408bd341e000818fcda/colorLogoPNG.png",
+      "playlist_name": "",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/a0b7afe6762bcf977f37ff702f546cb9ba1cd3105e5db601f36c5610b4cb4e3a.jpg"
+    },
+    {
+      "id": "iptv-org:StoriesbyAMC.us",
+      "title": "Stories by AMC",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-62f2ce24f328e00007e7f55a.m3u8",
+      "artwork_url": "https://i.imgur.com/QJtwJoS.png",
+      "playlist_name": "",
+      "categories": [
+        "Television"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://d3pxo1qcgzxtxs.cloudfront.net/10005/99991622/hls/playlist.m3u8?includeAssetTags=true&ads.xumo_channelId=99991622&ads.xumo_streamId=99991622&ads.channelId=99991622&ads.channelName=&ads.csid=xumo_web_storiesbyamc_ssai&ads._fw_coppa=0&ads._fw_content_genre=Action,Drama,GD,GV,Entertainment&ads.xumo_contentId=2656&ads.xumo_contentName=storiesbyamc&ads.xumo_providerId=2656&ads.xumo_providerName=storiesbyamc&ads._fw_is_lat=0&ads._fw_us_privacy=&ads._fw_did=:54fa2dc7-9d03-4cd4-8987-d80d378bdfd7&ads._fw_content_category=&ads._fw_content_language=en&ads._fw_content_rating=&ads._fw_deviceType=3-Connected_TV&ads._fw_deviceMake=GitHubAction&ads._fw_device_model=PythonScript&ads.xumo_platform=web&ads.appVersion=1.0.0&ads._fw_app_bundle=web.xumo.com&ads._fw_app_store_url=&ads._fw_ifa_type="
+      ],
+      "image": "images/575302239cb875d7f335b6b4e8d8e2032642627f50ed94b403a2df6fd7def198.jpg"
+    },
+    {
+      "id": "iptv-org:AdultSwim.us",
+      "title": "Adult Swim",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://turnerlive.warnermediacdn.com/hls/live/2023185/aswest/noslate/VIDEO_1_5128000.m3u8",
+      "artwork_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e4/Adult_Swim_2003_logo.svg/960px-Adult_Swim_2003_logo.svg.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/3f2e82807217138cf6fe07781f0d21d1adf21b8742c784a3b5ecc837c9e22025.jpg"
+    },
+    {
+      "id": "iptv-org:FilmRiseAnime.us",
+      "title": "FilmRise Anime",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://dvu7aia8rjlfm.cloudfront.net/master.m3u8",
+      "artwork_url": "https://i.imgur.com/3wqeGXM.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/6a36156262888d57e502bbc39ffffd63186114c1b6b4777221179e35506ee17a.jpg"
+    },
+    {
+      "id": "iptv-org:PlutoTVAnimeMovies.us",
+      "title": "Pluto TV Anime Movies",
+      "custom_name": "Pluto Anime Movies",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-67ed8f7e443f0671bc2b2368.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/67ed8f7e443f0671bc2b2368/colorLogoPNG.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/8baae70ce81743981bd75d05207e76673b0139a3bf13719cc1cab9b2dd60b10b.jpg"
+    },
+    {
+      "id": "iptv-org:AnimexHIDIVE.us",
+      "title": "Anime x HIDIVE",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-6793eaa4bc03978b9bc63db1.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://wurlrainbowmedia.global.transmit.live/hls/68c497de18e2a74e37774fb3/v1/amc_anime_x_hidive_1/lg_us/latest/main/hls/playlist.m3u8"
+      ],
+      "image": "images/f7e5a4405dc45ae2ab0432c09eb6a5b0d8176119a74251fa7b5afbcd88d01efa.jpg"
+    },
+    {
+      "id": "pack:ef02f2bcce14459f9e63c51bfd14dc1da55a253bcbb1ba70de28485e8c2e664d",
+      "title": "It’s Anime",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://amg27048-amg27048c3-amgplt0022.playout.now3.amagi.tv/ts-us-w2-n2/playlist/amg27048-amg27048c3-amgplt0022/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/d5b4a1c284d99373875263b1e958962aa1bc0156e01f8a420c52300b287863d9.jpg"
+    },
+    {
+      "id": "iptv-org:RetroCrush.us",
+      "title": "RetroCrush",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://linear-899.frequency.stream/dist/cineverse/899/hls/master/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/ab39c19f0e5115555aae9986aea6800d9283e815a4960b99f0635de3b7ecf8d4.jpg"
+    },
+    {
+      "id": "playlist:bf88e4c233ead0859a604bbb71d72367dc79f775d32bf847c7d4e38db1f6ef58",
+      "title": "Crunchyroll",
+      "custom_name": "Crunchyroll - 1",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://wurlgameshownetwork.global.transmit.live/hls/68d1741991b992ec0d46bfea/v1/gsn_crunchyroll_1/lg_us/latest/main/hls/playlist.m3u8",
+      "artwork_url": "http://img.platform.wurl.dev/channel/1467/lg/c26078/LG-Logo-PNG-100x100_v1.png",
+      "playlist_name": "LG",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/02e70a0354ced53fa90ff1a1f0515fa31a4d5ac455e771ab22c9c60d24fa0663.jpg"
+    },
+    {
+      "id": "playlist:b3b41199cb4d0d708ea533911bd2ecc4a90dec72e6b9352af10849fa8c81abc6",
+      "title": "Crunchyroll",
+      "custom_name": "Crunchyroll - 2",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://jmp2.uk/rok-307b3b9ea321539b9688148fc97a8bfd.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/65652f7fc0fc88000883537a/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/03095a2af17e239fb054e1dc16e5b17742923ce20808ca683d199c80c66b20b3.jpg"
+    },
+    {
+      "id": "playlist:a6b95d85c6c874e3e88f647d5e55f6f1fc04100a945074f0a722c7d22d877cdc",
+      "title": "Pluto TV Anime",
+      "custom_name": "Pluto Anime",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/5812b7d3249444e05d09cc49/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/670f5547c23f10ac6ef26fdbcbbeab097646b80272f1893cfa45fb5edbd2b2d9.jpg"
+    },
+    {
+      "id": "playlist:4a8791f966bd158c9e261e41226f47a80873ddd1c397e5e48fa6f928ce49a527",
+      "title": "Big A Anime",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/6a3c5fa46276c42ac6726b27/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/a458c40dbf65a24dd349478d10332b9dadad0494dfa2ac65fd1405e30103d441.jpg"
+    },
+    {
+      "id": "playlist:659f2ef111d595a68535da5dfb8825a538bf00f6ec59d440e63dc310e4754b8e",
+      "title": "Anime 24/7",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/aa882b26-2283-430c-8e7f-8468227ad362/anime247_logo_dark_-_Jason_Hwang.png",
+      "playlist_name": "PLEX",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/db85c621f856f0f3491ccc89029e284055db9968da1e637d6f49552acdfad1ff.jpg"
+    },
+    {
+      "id": "playlist:7372f47e1a26b2c70748684d64b8d446d207a58546b25e34cccac03eeb5a3f85",
+      "title": "Inuyasha",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/67c63b90a20c0399a381b816/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/189d8d2d2d8e00ca5ccfa8841b3e1ee30fc7aabcad796708b26b60d1fa161add.jpg"
+    },
+    {
+      "id": "playlist:94bad5e1e0985ad2ca791d67994be5b805b39fdbc87d78edcf408a1b122e8462",
+      "title": "Sailor Moon",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/637e55347427a40007fac703/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/3c78342decc62c9ac5a0c294cbfe7fd3e988e6021259e961e61ce7a9c57ed3c1.jpg"
+    },
+    {
+      "id": "iptv-org:Boomerang.us",
+      "title": "Boomerang",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "http://23.237.104.106:8080/USA_BOOMERANG/index.m3u8",
+      "artwork_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/35/Boomerang_2014_logo.svg/960px-Boomerang_2014_logo.svg.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/94b06979d59c907931f2fc1b46f90ff6c502c3706790ef1022c9c88c32056bd0.jpg"
+    },
+    {
+      "id": "iptv-org:ComedyCentralAnimation.us",
+      "title": "Comedy Central Animation",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-64f8a949f5b5e4000862467c.m3u8",
+      "artwork_url": "https://i.imgur.com/uENch0P.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/c7fc4bbf3989c45e6f5fd6fc93287cc017a5bdf5f2e18bacef9f332be0a65518.jpg"
+    },
+    {
+      "id": "iptv-org:AnimationPlus.us",
+      "title": "Animation+",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://pb-ioe9d0fpkd6pp.akamaized.net/playlist.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/d3f6d54b-64cf-44ed-a960-2feb1c4b05c7/US_STVP_AnimationPlus_logo_Color_1500x1000_-_Kai_Schneider.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://linear-918.frequency.stream/dist/lg-us/918/hls/master/playlist.m3u8"
+      ],
+      "image": "images/812a7bbcf160cab1ac0d554d6d5b837b5431ae86cb2ea8576c079a37b5e60830.jpg"
+    },
+    {
+      "id": "iptv-org:CartoonCartoons.us",
+      "title": "Cartoon Cartoons",
+      "custom_name": "Cartoon Cartoons Network",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://cartooncartoons.thatsoretro.com/hls/stream.m3u8",
+      "artwork_url": "https://cartooncartoons.thatsoretro.com/logo",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/3db7c23201eb245d7ee64836bf0cd5238407422aee7a8fab9930108ec3e666c7.jpg"
+    },
+    {
+      "id": "iptv-org:90sKids.us",
+      "title": "90's Kids",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-6452c814939a590008567a3b.m3u8",
+      "artwork_url": "https://images.pluto.tv/channels/6452c814939a590008567a3b/colorLogoPNG_1731836283044.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/0f2c299adb94f96b142a21edab1314d1aed5794ab0dddfcae97dfd1d529a293e.jpg"
+    },
+    {
+      "id": "iptv-org:CartoonNetwork.us",
+      "title": "Cartoon Network",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://turnerlive.warnermediacdn.com/hls/live/2023160/tooneast/noslate/VIDEO_3_1928000.m3u8",
+      "artwork_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/80/Cartoon_Network_2010_logo.svg/960px-Cartoon_Network_2010_logo.svg.png",
+      "playlist_name": "",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/676b9b01f0e970e214eba4fb4eb744b6126b9db2807a51e3ce3b9efd711f5fbf.jpg"
+    },
+    {
+      "id": "playlist:6db9842505a87ea2c6fbc23f103d9cd5c4342749abb4a09db3219e6d031f9abf",
+      "title": "Kartoon Channel!",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/ede882c2-43d6-4eca-9351-ea29e84dc217/playlist.m3u8",
+      "artwork_url": "https://canvas-lb.tubitv.com/opts/_oaMTbqkvgy0VA==/4258e598-4722-409b-8e3c-625f800ba9ba/CHgQeDoFMS4xLjlAAQ==",
+      "playlist_name": "TUBI",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/2fab26a8057b3bf4321287233c41a001312e1c4eb475051888aab61b1f0efd33.jpg"
+    },
+    {
+      "id": "playlist:382e54c59af46d376a61549d32850263802fcd81ba727d9701e580eedc740366",
+      "title": "Y2Kids TV",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/56171fafada51f8004c4b40f/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/7d5d7f03b5917870d8fc038716dd3d1adac5cf2d1531f6d671073edc5718160b.jpg"
+    },
+    {
+      "id": "playlist:4e3fa38a0d2d0abc30e84ae319ca7b057473569a1763a805cd0488fcf30f72b0",
+      "title": "Go Go Gadget!",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/667f3852efa2a10008e1e514/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/47765962065f036011628cf1bb081966dd96fef54bdb5b134a4148838e391ade.jpg"
+    },
+    {
+      "id": "playlist:f7b0a2c5b819d85bb98a12631d729cd69cd195bf2ea57a58f8d6d8c22d0a16d8",
+      "title": "Garfield and Friends",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.pluto.tv/channels/60faf9ddfcc1f200070a5932/logo.png?fit=fill&fm=png&h=80&w=280",
+      "playlist_name": "PLUTO - LIVE",
+      "categories": [
+        "Anime/Cartoons"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/24f29cb4dea52f862841e9732ea421c1c20fa0a1813429d2d1def0f2d32e96d8.jpg"
+    },
+    {
+      "id": "playlist:72952c9591d7a18a7b511ae3c0bddfb028d98e51268b94e5218519e22d9e9d99",
+      "title": "MGM Presents: Westerns",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/3e9a3d83-390a-4bb9-93b5-34094f6dc339/MPWesterns_logo_dark_-_Carl_HoffeldeWhite_lettersrRDX.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/ee63c76e8c4ef121b023b20e4803c049687605a5f6d5e2661eb8f17ec23dec11.jpg"
+    },
+    {
+      "id": "iptv-org:CinevaultWesterns.us",
+      "title": "Cinevault Westerns",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://gsn-cinevault-westerns-2-us.roku.wurl.tv/playlist.m3u8",
+      "artwork_url": "https://i.imgur.com/K1W137J.png",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://live-manifest.production-public.tubi.io/live/d2895ecc-d556-481f-bc6f-db71b5366b40/playlist.m3u8",
+        "https://wurlgameshownetwork.global.transmit.live/hls/68d173430531b397b61a7794/v1/gsn_cinevault_westerns_1/lg_us/latest/main/hls/playlist.m3u8"
+      ],
+      "image": "images/f90edc2765f1a16ef2ab5f4e5329d8ed8b32fe101fedf6558c526cffddf09342.jpg"
+    },
+    {
+      "id": "playlist:d66cfe877e82cc327286471fa1e32ec392e6ad89909b60198378f3dcfbe947c9",
+      "title": "Grit XTRA",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/e83c161c-4949-499b-b2b6-195337c7fd18/playlist.m3u8",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1646485706/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "Movies"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://wurlewscripps.global.transmit.live/hls/68f6af393617a3dcae3e8c17/v1/scripps_gritxtra_1/lg_us/latest/main/hls/playlist.m3u8",
+        "https://jmp2.uk/rok-923cd8e7aa1e5a5898aad41fdf6a0f0f.m3u8"
+      ],
+      "image": "images/e93eaaa5eca7c68b83673f9dbf67d09f2d88c3f6c607632a4abda05d408030d1.jpg"
+    },
+    {
+      "id": "iptv-org:BellatorMMA.us",
+      "title": "Bellator MMA",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://jmp2.uk/plu-5ebc8688f3697d00072f7cf8.m3u8",
+      "artwork_url": "https://i.imgur.com/VBKoLHk.png",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/2cee6cbb47ed97b297c34efdbd1c997a2345ac2e2cc6fc5166d2ae81c21336a2.jpg"
+    },
+    {
+      "id": "pack:202274cafbe5709e6aac7c63c5a18da3abc5e381f03d75c2c33cb44d503c3380",
+      "title": "PFL",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://d2w9b8sam7j3zv.cloudfront.net/v1/pfl_pflmma_1/samsungheadend_us/latest/main/hls/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://jmp2.uk/rok-e46ac8cd0299b4c5f1403d999a432561.m3u8",
+        "https://d856dff4.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/U3BvcnRzVHJpYmFsLWdiX1BGTE1NQV9ITFM/playlist.m3u8?ads.wurl_channel=1309&ads.wurl_name=PFLMMA&ads.channel_name=Professional%20Fighters%20League%20PFL&ads.content_genre=MMA%2CMartial%20Arts%2CSport&ads.ic=IAB17%2CIAB17-20&ads.rating=PG-13&ads.language=US&provider=FreeLiveSports&ads.us_privacy=[US_PRIVACY]&ads.gdpr=[GDPR]&ads.consent=[CONSENT_STRING]&ads.coppa=0&ads.content_livestream=1&ads.content_url=[REF]&ads.dnt=[LAT]&ads.device_id=[DEVICE_ID]"
+      ],
+      "image": "images/d16ac024146cfac904b8d8950294f77aad2239b000e8c8eb223efc032fbf6296.jpg"
+    },
+    {
+      "id": "playlist:fd292e171494ecb92dd9ee6880f109e718c2632682593581a5ce5154c019c526",
+      "title": "ONE Championship TV",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://amg12058-amg12058c8-vidaa-ca-8705.playouts.now.amagi.tv/playlist/amg12058-c15medianetworkslimitedfast-onechampionshipcc-vidaaca/playlist.m3u8?ads.dnt=REPLACEME&ads.app_bundle=REPLACEME&ads.brand_name=REPLACEME&ads.ifa=REPLACEME&ads.ifa_type=REPLACEME&ads.vauth=REPLACEME&ads.device_type=REPLACEME&ads.device_country=REPLACEME&ads.device_language=REPLACEME&ads.device_osv=REPLACEME&ads.app_name=REPLACEME&ads.app_store_url=REPLACEME&ads.us_privacy=REPLACEME&ads.gdpr=REPLACEME&ads.gdpr_consent=REPLACEME&ads.w=REPLACEME&ads.h=REPLACEME&ads.vidaa_ads_contentType=600007&ads.vidaa_ads_contentId=9047",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/a3b45d90-8290-4886-8017-d55ed6517f6c/ONE_1500x1000_for_dark_bgd_-_Eddie_Hunter-HigginsRDX.png",
+      "playlist_name": "PLEX",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/e1898f777649c7d78a963a745a94eb1e6380fac8b907ca53a2ec38f4858aa669.jpg"
+    },
+    {
+      "id": "playlist:af4d12be8808d50cf98bb6b60a015470628dbad634a3be08254b0e4bac941327",
+      "title": "Stadium",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/30fec756-4948-4ecb-98ae-2fda1cd0ee95/playlist.m3u8",
+      "artwork_url": "https://canvas-lb.tubitv.com/opts/-NtXXHY5Foetwg==/ffec7159-bf94-4c51-9544-5162e5a57b2f/CHgQeDoFMS4xLjlAAQ==",
+      "playlist_name": "TUBI",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://wurl120sports.global.transmit.live/hls/6863f426233e6604b8b45832/v1/stadium_gracenote/lg_us/latest/main/hls/playlist.m3u8",
+        "https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00585-sportstribaltv-stadium-sportstribal/playlist.m3u8?channel_name=Stadium&content_genre=Sport&ic=IAB17&provider=FreeLiveSports&us_privacy=[US_PRIVACY]&gdpr=[GDPR]&gdpr_consent=[CONSENT_STRING]&coppa=0&content_livestream=1&p=sportstribal&url=[REF]&lmt=[LAT]&did=[DEVICE_ID]"
+      ],
+      "image": "images/a10a8d0869c87908d9747bdf6a6d09617b27efa599ebb2ef9378e20965f0c03a.jpg"
+    },
+    {
+      "id": "iptv-org:GloryKickboxing.us",
+      "title": "Glory Kickboxing",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://6f972d29.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWV1X0dsb3J5S2lja2JveGluZ19ITFM/playlist.m3u8",
+      "artwork_url": "https://i.imgur.com/tS7Ub7i.png",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://6ada88b3.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/U3BvcnRzVHJpYmFsLWV1X0dsb3J5S2lja2JveGluZ19ITFM/playlist.m3u8?ads.wurl_channel=1360&ads.wurl_name=GloryKickboxing&ads.channel_name=GLORY%20Kickboxing&ads.content_genre=MMA%2CMartial%20Arts%2CSport&ads.ic=IAB17%2CIAB17-20&ads.rating=PG-13&ads.language=US&provider=FreeLiveSports&ads.us_privacy=[US_PRIVACY]&ads.gdpr=[GDPR]&ads.consent=[CONSENT_STRING]&ads.coppa=0&ads.content_livestream=1&ads.content_url=[REF]&ads.dnt=[LAT]&ads.device_id=[DEVICE_ID]",
+        "https://dbrb49pjoymg4.cloudfront.net/10001/99991278/hls/playlist.m3u8?ads.xumo_channelId=99991278&ads._fw_ifa_type=&ads._fw_did=724ed2a3-2e59-4e19-8a60-80c9d27279af&ads.amznappId=&ads.lat=&ads.lon=&ads.os=&ads.osv=&ads.asnw=&ads.caid=Glory&ads.csid=xumo_web_Glory_ssai&ads._fw_is_lat=0&ads._fw_us_privacy=&ads._fw_coppa=0&ads.genre=Sport,Sports,SA,SC,SE,SN&ads._fw_content_category=&ads._fw_content_language=en&ads._fw_content_genre=Sport,Sports,SA,SC,SE,SN&ads._fw_content_rating=&ads.xumo_contentId=203&ads.xumo_contentName=Glory&ads.xumo_providerId=203&ads.xumo_providerName=Glory&ads._fw_deviceMake=GitHubAction&ads._fw_device_model=PythonScript&ads.channelId=99991278&ads.xumo_platform=web&ads.site_id=&ads.appName=xumo&ads.appVersion=1.0.0&ads._fw_app_bundle=web.xumo.com&ads._fw_app_store_url=",
+        "https://28f44db7.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/VmlkYWFfR2xvcnlLaWNrYm94aW5nX0hMUw/playlist.m3u8?ads.wurl_channel=1360&ads.wurl_name=GloryKickboxing&ads.coppa=0&ads.vidaa_ads_param=1190406319&ads.vidaa_ads_contentType=600007&ads.vidaa_ads_contentId=5901"
+      ],
+      "image": "images/605b07b7400f18e64d748c8ac5fb881f3a101aab45efb5e74b8286dbf5532443.jpg"
+    },
+    {
+      "id": "playlist:6bc6e1a220a4fbbc70dafc5ed3ac59ad91add71b34d44f5fd0502c96014e5176",
+      "title": "FIGHT NETWORK",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://amg00966-amg00966c10-amgplt0201.playout.now3.amagi.tv/playlist/amg00966-amg00966c10-amgplt0201/playlist.m3u8?channel_name=Fight%20Network&content_genre=MMA%2CSport&ic=IAB17%2CIAB17-20&provider=FreeLiveSports&us_privacy=[US_PRIVACY]&gdpr=[GDPR]&gdpr_consent=[CONSENT_STRING]&coppa=0&content_livestream=1&p=sportstribal&url=[REF]&lmt=[LAT]&did=[DEVICE_ID]",
+      "artwork_url": "https://media.unreel.me/prod/sportsplus/logo/7607dd92-7305-4bab-886e-c38fe745fff7",
+      "playlist_name": "LIVE SPORTS",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/d04a75f89c65ff42fe65aab561792af19ff0b5ac802c15da67fbabfaff06c6ec.jpg"
+    },
+    {
+      "id": "iptv-org:FITE247.us",
+      "title": "FITE 24/7",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://a-cdn.klowdtv.com/live2/fite247_720p/playlist.m3u8",
+      "artwork_url": "https://i.imgur.com/ESV6qgH.png",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://amg26268-amg26268c18-freelivesports-emea-10883.playouts.now.amagi.tv/ts-eu-w1-n2/playlist/amg26268-sportsstudio-ssfite247-freelivesportsemea/playlist.m3u8?channel_name=Fite%2024x7&content_genre=Boxing%2CMMA%2CSport&ic=IAB17%2CIAB17-20%2CIAB17-5&provider=FreeLiveSports&us_privacy=[US_PRIVACY]&gdpr=[GDPR]&gdpr_consent=[CONSENT_STRING]&coppa=0&content_livestream=1&p=sportstribal&url=[REF]&lmt=[LAT]&did=[DEVICE_ID]"
+      ],
+      "image": "images/b09d08a0c1325f014d65a063f708465b96e40eeaed742be4e612c689ffdf511b.jpg"
+    },
+    {
+      "id": "playlist:d30755bb30e6581502b55beb07b6a5069625e1d0bc03d7f281fc28db1e7f12b0",
+      "title": "Swerve Combat",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://linear-253.frequency.stream/dist/lg-us/253/hls/master/playlist.m3u8",
+      "artwork_url": "https://d1biytugnv36sr.cloudfront.net/resize?width=400&height=200&url=https://static.frequency.com/studio/swerve/channels/swerve-white-400x200.png",
+      "playlist_name": "LG",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://2be36a631c3043158c8ebfec4f421eb0.mediatailor.us-west-2.amazonaws.com/v1/master/ba62fe743df0fe93366eba3a257d792884136c7f/LINEAR-253-SWERVESPORTS-SPORTSSTUDIO/mt/sportsstudio/253/hls/master/playlist.m3u8?ads.channel_name=Swerve%20Combat&ads.content_genre=MMA%2CMartial%20Arts%2CSport&ads.iab_category=IAB17%2CIAB17-20&provider=FreeLiveSports&ads.us_privacy=[US_PRIVACY]&ads.gdpr=[GDPR]&ads.gdpr_consent=[CONSENT_STRING]&ads.coppa=0&ads.content_livestream=1&ads.content_url=[REF]&ads.lmt=[LAT]&ads.device_id=[DEVICE_ID]",
+        "https://jmp2.uk/rok-8c48bcf59acd57779977b83a41fac919.m3u8"
+      ],
+      "image": "images/75fa193097a37c6e0acea0ea06259f96105f76aede023efc5600e1dbf66b1e5c.jpg"
+    },
+    {
+      "id": "pack:bf300b26c84dcdad3bc1ac33ced218c5d6330b0190e2f332e9c42bf918667b3d",
+      "title": "WBTV HBO Boxing",
+      "custom_name": "HBO Boxing",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/9fe78734-1db2-49b4-af7b-3c89f5f256ad/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://amg00136-wbd-amg00136c41-firetv-us-10116.playouts.now.amagi.tv/playlist.m3u8"
+      ],
+      "image": "images/3da3467611ff48a7b35d866e59573f78593b1173c2a2afb8091c31196b7f6411.jpg"
+    },
+    {
+      "id": "playlist:597097cb1d50c93921a0ceb73d09c5ab52bbc49d3fac9b769673f89c424b2be3",
+      "title": "DAZN Ringside",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/c92d028f-fd29-4925-9c4d-271bfe4262ec/playlist.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/a80e755e-06ee-438a-9b24-628f0ebb1c81/PLEX-Channel_Logos-1500x1000WHITE.png",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg00451-dazn-daznringside-lgus/playlist.m3u8"
+      ],
+      "image": "images/6e17287db0626690206b60ab33c1f90050e45dfb2d3b7926bc0ae352dcea6d43.jpg"
+    },
+    {
+      "id": "playlist:3fa590c7f79427d42c4710bc1f1e4dee455d8cde73f50e276b7eec4c86bd2f72",
+      "title": "Fubo Sports Network",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/cfadd98c-b8e5-4150-af1a-aad9487a82ee/playlist.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/a/epg/channels/logos/gracenote/ac0e90e4853f26cfbcfd401790e7ab28.png",
+      "playlist_name": "",
+      "categories": [
+        "Fighting"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://jmp2.uk/rok-b4273871759a5631bd536d2214f175e5.m3u8"
+      ],
+      "image": "images/660e342414f57e68983e542a17fd73837235a9ddbb7f80b0dd658f00b19f2dbc.jpg"
+    },
+    {
+      "id": "playlist:861d3c453a3e9ca8f9cadfced442c957ca97537d1f5129014ac1bf9e01d24e9f",
+      "title": "News 12 New York",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/3b3697be-6add-4564-abb1-9358014f2d3a/playlist.m3u8",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1736241901/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://wurlnews12ny.global.transmit.live/hls/68c48577268ca4398b084116/v1/alticeusanewsinc_news12newyork_1/lg_us/latest/main/hls/playlist.m3u8",
+        "https://jmp2.uk/rok-6abe7dcc96d5d834853c8d1c93d97230.m3u8"
+      ],
+      "image": "images/56d474c202e6a1816715d9189a3668ec0222c2280c60ed10d86b1dd223cd8f01.jpg"
+    },
+    {
+      "id": "playlist:0b0c6894f28df3e3f1e65065cb468d90ea2efc05ece3e75044ae61bf7585be9e",
+      "title": "FOX LOCAL New York",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/7d346182-3c47-4c64-b8d6-cca75b5c8cd7/playlist.m3u8",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1736185155/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/1dc88f7847fbc3813a7d8ad0b4fbc7346f7a73c1dc920dc5b8e996fb730e620c.jpg"
+    },
+    {
+      "id": "playlist:5f5927228f47d0dc3efe1bc1307cb3474286dfc87cbe8cf05b404e832e364c1a",
+      "title": "NBC 4 New York News",
+      "custom_name": "NBC 4 New York",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99951163/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/a6936a1263c7f677c66322901c36a68cfb6b14359787a6d1b2e0ddd28597e4c6.jpg"
+    },
+    {
+      "id": "iptv-org:FoxNewsChannel.us",
+      "title": "Fox News Channel",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://tvsen6.aynaott.com/foxnews/index.m3u8",
+      "artwork_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/67/Fox_News_Channel_logo.svg/960px-Fox_News_Channel_logo.svg.png",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/ebeeda6ca4127f44a3efad6ec839ee37403e805e51cfea2642fe2016f35a3729.jpg"
+    },
+    {
+      "id": "playlist:c2cf8a07ef289a8c9066f20056d6d055b7a7b964f6d47a676e7173476fe80a24",
+      "title": "OAN Plus",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://oan-plus-tcl.amagi.tv/playlist.m3u8",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1646488871/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://jmp2.uk/rok-e29e205ea1fb529f996ad862a2d6724e.m3u8"
+      ],
+      "image": "images/692671c7db070d08e3bd85e0964daaf46fe9be5192e597d7f3a8dc9f04839790.jpg"
+    },
+    {
+      "id": "playlist:f0ee31bfcd0c88fac90119f32d709ef337869e699dde1ea288877778b3699428",
+      "title": "Real America's Voice",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1646513361/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "needs_url": true,
+      "delivery": "live",
+      "image": "images/94656f3cfa74130ab402c742a261fdc24967dfa860dc5cdcc0bb0ab25d203f01.jpg"
+    },
+    {
+      "id": "playlist:9ee85d0e3285e99fc27a756d386fb3ef7bb817e4db4ed1cdec0da9bb5b2a844e",
+      "title": "Newsmax2",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://dbrb49pjoymg4.cloudfront.net/10001/99991194/hls/index.m3u8?ads.xumo_channelId=99991194&ads._fw_ifa_type=&ads._fw_did=67348540-9596-438d-92b9-82ba3b3b1840&ads.amznappId=&ads.lat=&ads.lon=&ads.os=&ads.osv=&ads.asnw=&ads.caid=Newsmax&ads.csid=xumo_web_Newsmax_ssai&ads._fw_is_lat=0&ads._fw_us_privacy=&ads._fw_coppa=0&ads.genre=News,N,DN,Local,LocalNews,News-Local&ads._fw_content_category=&ads._fw_content_language=en&ads._fw_content_genre=News,N,DN,Local,LocalNews,News-Local&ads._fw_content_rating=&ads.xumo_contentId=141&ads.xumo_contentName=Newsmax&ads.xumo_providerId=141&ads.xumo_providerName=Newsmax&ads._fw_deviceMake=GitHubAction&ads._fw_device_model=PythonScript&ads.channelId=99991194&ads.xumo_platform=web&ads.site_id=&ads.appName=xumo&ads.appVersion=1.0.0&ads._fw_app_bundle=web.xumo.com&ads._fw_app_store_url=",
+      "artwork_url": "https://image.xumo.com/v1/channels/channel/99991194/168x168.png?type=color_onBlack",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://amg00217-newsmax-amg00217c3-lg-us-4270.playouts.now.amagi.tv/playlist/amg00217-newsmaxmediafast-newsmaxottall-lgus/playlist.m3u8",
+        "https://jmp2.uk/rok-28844a800a4e54909eec9695aa3762b2.m3u8"
+      ],
+      "image": "images/e199df248cf853c2ccf07b159be7f20e202641e61d1c28ff6343d165a0f88f49.jpg"
+    },
+    {
+      "id": "iptv-org:CNNHeadlines.us",
+      "title": "CNN Headlines",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://amg01918-cnnus-amg01918c1-vizio-us-1813.playouts.now.amagi.tv/playlist/amg01918-cnnus-cnnheadlines-vizious/playlist.m3u8",
+      "artwork_url": "https://provider-static.plex.tv/epg/cms/production/de3851fb-9598-4d13-8e03-f421418c9b5b/CNN_Headlines_ChannelLogo_Dark_1500x1000_2025_-_Grace_Hartwig.png",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://amg01918-cnnus-amg01918c1-firetv-us-10200.playouts.now.amagi.tv/playlist.m3u8"
+      ],
+      "image": "images/71456abf00876474abd23d7f0b5ec3247ea0bc0ca6b1a56cdc95ba8afddd7a36.jpg"
+    },
+    {
+      "id": "playlist:3a6a858f9733cfaa052fa85b8035c79e966251086ba86c0ee81e30e34f1253b5",
+      "title": "Reuters -TCL",
+      "custom_name": "Reuters",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://amg00453-reuters-amg00453c1-tcl-us-3947.playouts.now.amagi.tv/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "TCL",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://amg00453-reuters-amg00453c1-lg-us-2227.playouts.now.amagi.tv/playlist/amg00453-reuters-reuters-lgus/playlist.m3u8"
+      ],
+      "image": "images/a996f5de9a95bbd02eea56a102856d0335e1289e75db4092ab16887c673275a9.jpg"
+    },
+    {
+      "id": "playlist:6a02b39fec63467de6acdc681056c577c35684789ddd41cc16f80bb8d9c1d0e9",
+      "title": "GB News -TCL",
+      "custom_name": "GB News",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://amg01076-lightning-amg01076c7-tcl-us-2467.playouts.now.amagi.tv/playlist/amg01076-lightning-gbnews-tclus/playlist.m3u8",
+      "artwork_url": "",
+      "playlist_name": "TCL",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://amg01076-lightning-amg01076c9-tcl-us-2480.playouts.now.amagi.tv/playlist/amg01076-lightning-gbnews-tclus/playlist.m3u8"
+      ],
+      "image": "images/2a98454e070695321c171df1d18a515752ffa5bfd18577d0a0e4fff52e0e4052.jpg"
+    },
+    {
+      "id": "iptv-org:BBCNews.uk",
+      "title": "BBC News",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://vs-hls-push-ww-live.akamaized.net/x=4/i=urn:bbc:pips:service:bbc_news_channel_hd/mobile_wifi_main_hd_abr_v2.m3u8",
+      "artwork_url": "https://dtil.tmsimg.com/assets/s158142_ld_h15_aa.png?lock=720x540",
+      "playlist_name": "",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [
+        "https://wurlrainbowmedia.global.transmit.live/hls/68c49fa109574e8405506cb6/v1/amcnetworks_bbcnews_1/lg_us/latest/main/hls/playlist.m3u8"
+      ],
+      "image": "images/a6d8aed2f73fe75236a81f55249342a734c8fa005313de0f572c895c53de4c20.jpg"
+    },
+    {
+      "id": "playlist:70b7c4c14b55fd723aeb52f8d01707183bc731a4fa5e6c97bc2673faabb926ec",
+      "title": "Euronews",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://live-manifest.production-public.tubi.io/live/c841471d-dc14-43fb-9ba5-c266e7edcce4/playlist.m3u8",
+      "artwork_url": "https://canvas-lb.tubitv.com/opts/9sem5esRDztU_g==/bac08913-5ae4-4e98-8a24-18f143bd6e25/CHgQeDoFMS4xLjlAAQ==",
+      "playlist_name": "TUBI",
+      "categories": [
+        "News"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://euronews-euronews-world-1-us.tcl.wurl.tv/playlist.m3u8"
+      ],
+      "image": "images/cbdfd9b2e182798f6c9e0d69168d86069bfbfb5028e798f572db1021499fc6f5.jpg"
+    },
+    {
+      "id": "iptv-org:TheWeatherChannel.us",
+      "title": "The Weather Channel",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://twcprod-live.twc-tv.com/v1/manifest/b4d4d63a49309cc5140171fb2e92485c31be1e9e/DSP_6228e4760505741a116f1ba2_twcprod-live/6bf09ce5-366b-463c-b67e-c4b799f73c3f/4.m3u8",
+      "artwork_url": "https://i.imgur.com/PIaNjfa.png",
+      "playlist_name": "",
+      "categories": [
+        "Weather"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": [],
+      "image": "images/6528c014f773e9f4b062340a43ded93defc669cd9912d4d1cc5e127de50291bc.jpg"
+    },
+    {
+      "id": "playlist:6fee4000a3f41465cc2b18b9e7a475695c63b0e916f9c973ff8f30083b753475",
+      "title": "WeatherNation",
+      "custom_name": "",
+      "type": "tv",
+      "source": "playlist",
+      "stream_url": "https://jmp2.uk/rok-a1e38b83ae2a56f09f4d2ee8ed206b35.m3u8",
+      "artwork_url": "https://images.vizio.com/v4/btv/1/1736243128/1/267/150/0.jpg",
+      "playlist_name": "",
+      "categories": [
+        "Weather"
+      ],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/5f6236ba9ee960c8e2e8d34e30410513e43760ea7cef52c9a7d9d9e245b00bfe.jpg"
+    },
+    {
+      "id": "iptv-org:AccuWeatherNOW.us",
+      "title": "AccuWeather NOW",
+      "custom_name": "",
+      "type": "tv",
+      "source": "iptv-org",
+      "stream_url": "https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00684-accuweather-accuweather-plex/playlist.m3u8",
+      "artwork_url": "https://i.imgur.com/M8wbVYK.png",
+      "playlist_name": "",
+      "categories": [
+        "Weather"
+      ],
+      "content_rating": "not-explicit",
+      "backup_urls": []
+    },
+    {
+      "id": "playlist:3c5ea17ce08c68e7e243a2fb0f685c8d0384f2b70c3884542e96b3d0f16a1044",
+      "title": "Pulse87",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://s2.yesstreaming.net:17039/PULSE-87",
+      "artwork_url": "",
+      "playlist_name": "WEB RADIO",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "http://s2.yesstreaming.net:7039/PULSE-87"
+      ],
+      "image": "images/2eccf3c84ade5498dd608f1a22469759f23d0efb41f8110c77affeb8b5b8f8a1.jpg"
+    },
+    {
+      "id": "playlist:0773512020ba0867ba25afc23400b8348aab91597924eef10465567e81d12a4e",
+      "title": "DKFM",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://kathy.torontocast.com:2005/stream",
+      "artwork_url": "",
+      "playlist_name": "WEB RADIO",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/294ee383c8989176f6e9f4aefbf56e15add9ac8e1faacc9a3efcaca0373273db.jpg"
+    },
+    {
+      "id": "playlist:c49b81e387707d6f75b74462540564db3bede4b45d6d41fedba3c38fcb506c75",
+      "title": "DKFM - Edge",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://radio.streemlion.com:4405/stream",
+      "artwork_url": "",
+      "playlist_name": "WEB RADIO",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "http://radio.streemlion.com:4400/stream"
+      ],
+      "image": "images/83c2e9c9e9bfe9d6e66b63949a1507b4afe151c1d829986f7f29ca57820d5740.jpg"
+    },
+    {
+      "id": "playlist:cc62c96910f39e6992cd9aae4698158a2665bd84f2fed2ce29a1a740055ae684",
+      "title": "DKFM - Classic",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://radio.streemlion.com:4180/stream",
+      "artwork_url": "",
+      "playlist_name": "WEB RADIO",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/71033c0860b6fe947fe555df8ec4c5c60e93028d738f9a4bd4d287bb38b2c2cc.jpg"
+    },
+    {
+      "id": "playlist:bea188c5d1efed108d830a3e8e7c7af495ef0464821aca4c0a6df968fb763fe2",
+      "title": "SomaFM - PopTron",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://ice5.somafm.com/poptron-128-aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://ice2.somafm.com/poptron-128-aac"
+      ],
+      "image": "images/cb12596f3204096b63849c6b188c44430dc67b01e1ec8e3f8f18f65f793f662c.jpg"
+    },
+    {
+      "id": "playlist:14c766666eaee4bb3fe6a854898f9ce2a9eed788df05aea262dfcb218b1cf9fc",
+      "title": "SomaFM - Lush",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://ice5.somafm.com/lush-128-aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://ice3.somafm.com/lush-128-aac",
+        "https://ice6.somafm.com/lush-128-mp3"
+      ],
+      "image": "images/74b8598b2ff4c1f8aec48d72963177bf0730fa7660b2e2f96ca77686de2f68f9.jpg"
+    },
+    {
+      "id": "playlist:6873375c7495429fe6a944ab79b806c0ec2ee8b8f8bb30e913ccaffd7bb31367",
+      "title": "SomaFM - The Trip",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://ice6.somafm.com/thetrip-128-aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://ice5.somafm.com/thetrip-128-aac"
+      ],
+      "image": "images/e3ea75fc49dac1a168e9051a92d23026ba779937191ed39c5675666bf1d6f722.jpg"
+    },
+    {
+      "id": "playlist:40e30afc0da36e3dc39fed710ffe96e0524d5222074202dd781698ca0dc4964c",
+      "title": "SomaFM - Indie Pop Rocks!",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://ice2.somafm.com/indiepop-128-aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://ice5.somafm.com/indiepop-128-aac"
+      ],
+      "image": "images/07bae24f60c0aef34c328ff2b2b63a6d3a0665ee5a6bd6c7310166ee0658c7f3.jpg"
+    },
+    {
+      "id": "playlist:5d7eff4f414ff515427df1e3e6e0c02b7d5edc8efb2c9aa5a8dd7f958e5569a0",
+      "title": "SomaFM - Groove Salad Classic",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://ice5.somafm.com/gsclassic-128-aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://ice2.somafm.com/gsclassic-128-aac"
+      ],
+      "image": "images/d832ef92d4300614a865235af50bcfa306461ffe39a3fd8a61458f9c91b0a790.jpg"
+    },
+    {
+      "id": "playlist:0b8a5834ccf4d7c237db75974fb439fae896de4647eecf8354223463a328ce7c",
+      "title": "Dork Radio",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://s2.radio.co/s3e57f0675/listen",
+      "artwork_url": "",
+      "playlist_name": "WEB RADIO",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/bc732eed99edef12af6e7b3a52d48fb8582feaff0b6e1bd2358a82b71b432f77.jpg"
+    },
+    {
+      "id": "playlist:51db253abaff6b07577cd491b5018c367c359227e3e2a95299a36dbd62bfb1c8",
+      "title": "Loaded Radio",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://s2.radio.co/sad782b7f8/listen",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/5592df9f598e1ef3b0714f368b5b2044450f550e2f255fb391c46f3d0b88d296.jpg"
+    },
+    {
+      "id": "playlist:6188688fde21c86a9a15409beba513835e6aa2081d1abb01aac8b7188d24e95a",
+      "title": "BAGeL RADIO",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://ais-sa3.cdnstream1.com/2606_128.aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "https://ais-sa3.cdnstream1.com/2606_128.mp3"
+      ],
+      "image": "images/7a8311eafb57f27eabd285148e492931bf93d214aabaec8c2b6f30d52b838818.jpg"
+    },
+    {
+      "id": "playlist:94f0279aefe1b559b09bf7fbc56c798a0b98ce78761528a786c2720461942d4d",
+      "title": "KissFM - Romania",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://live.kissfm.ro/kissfm.aacp",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/c93cb8641dfd976fba00495b8a2c6f1c76b41cfa517f819f0f60cb1cb29edf9e.jpg"
+    },
+    {
+      "id": "playlist:610bf9f294f61b4e16c3014367efe57c429315db0c172849e91dcd98d0c94818",
+      "title": "RADIO BOB! - Alternative Rock",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://regiocast.streamabc.net/regc-radiobobalternativerock9577444-mp3-192-2041777",
+      "artwork_url": "",
+      "playlist_name": "WEB RADIO",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [
+        "http://streams.radiobob.de/bob-alternative/mp3-192/mediaplayer"
+      ],
+      "image": "images/3db937db34ad04eef2f67a36af3d7152371a93be875c80b8ba4c038bff61e81b.jpg"
+    },
+    {
+      "id": "playlist:af60208844df0e5889c697e409eb28478a55441d343d0784859f41f1736e3e75",
+      "title": "RadioRecord - Main",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://radiorecord.hostingradio.ru/rr_main96.aacp",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/7f9435e53ca6f70cd642fe89d0204fb1715d0c57d36b4e2926c560492338a0ec.jpg"
+    },
+    {
+      "id": "playlist:1809165441e2beffb2b5271997947cf41cb116952a0b5710a6da50b1a1af188e",
+      "title": "RadioRecord - Eurodance",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://radiorecord.hostingradio.ru/eurodance96.aacp",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/fb7204ddf96488b0953746e435a8140dda0652e51b875bbef771b0c823c22e16.jpg"
+    },
+    {
+      "id": "playlist:c28b782eff64a463cc82ffe856092003797afaa9e913f91e2d080af6d9b79ea6",
+      "title": "RadioRecord - Dream Pop",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://radiorecord.hostingradio.ru/dreampop96.aacp",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/e456f70b00deda6a16c7e6b658b5ab1863c4f6b841470ea7adc372418c87cf9e.jpg"
+    },
+    {
+      "id": "playlist:8a9300ff06df7a171776b5f93ad2758970d0e0e6f7cb49901d5d9275db18f899",
+      "title": "RadioRecord - Russian Mix",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://radiorecord.hostingradio.ru/rus96.aacp",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/d219c2304b89256916c31664f586dddd3624faae0c4c75495730a06f4183662d.jpg"
+    },
+    {
+      "id": "playlist:5f67906d373a3b7d940d10304b9d8be3773a60279cdf4dcc3d24a06d1f0ebf17",
+      "title": "RadioRecord - Foucault's Pendulum",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://radiorecord.hostingradio.ru/mf96.aacp",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/349296a5c31b41f380d8589da4dcf4129965d3e85b825d803653554a5ea1e1b3.jpg"
+    },
+    {
+      "id": "playlist:fd9dacf43638343c28cadf2bfc929098d82cb1603b33622a8bbb418b9167bdd5",
+      "title": "Radio Caprice - Trip Hop",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.111.14.76:9013/",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/27ef006aac64d44831c07c2e61ad79b04a7f24306099cb2886380ef9c31e554a.jpg"
+    },
+    {
+      "id": "playlist:7000bf8e01b08b0b7320cc25b946beee630ed43fb7d457b25ef7d719cd40614a",
+      "title": "Radio Caprice - Post Rock",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.111.14.76:8002/postrock",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/ddd057440751858cd383452223253ca06b5589ddf6b518415a8f6cc971991c89.jpg"
+    },
+    {
+      "id": "playlist:f1ce7033e2d371b3ac7e97e8f5593fa31ce4a29adf0f2fb76d7778b9239fcd81",
+      "title": "Radio Caprice - Futurepop",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.120.39.202:8004/futurepop",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/6d7775d31aa546001b60c7499cecf244335407c6766d4a3456f5f5dba53b912e.jpg"
+    },
+    {
+      "id": "playlist:c6553ee072bc8f5003279d4f69877ee565e9eddaeb2d813b8f221bf63e2de21e",
+      "title": "Radio Caprice - Eurodance",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.120.39.202:9003/",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/532f52042e5a5eea52403b92a30d6b2f24f053ddce26ed99501a525f9f916550.jpg"
+    },
+    {
+      "id": "playlist:aa58dc764a70cd60644793d8edc55a09eef38e01aff26b042555409afeaee213",
+      "title": "Radio Caprice - Indie Rock",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.120.39.202:8004/indierock",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/eb1d0dfbdb6d3f4c7890272e6710dd5c2e7e843921d7d34ed09e11b3db2eff33.jpg"
+    },
+    {
+      "id": "playlist:01d6337fc7e81891001ead0d7679a165766e276a7c2be4fe05f58a55a817cb2f",
+      "title": "Radio Caprice - Dream Pop",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.111.14.76:8002/dreampop",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/3c856b145f768d735bbde9e5c56ca2406000c259930c07e98f04f9e8feb50ae3.jpg"
+    },
+    {
+      "id": "playlist:66880f6bfb04f389a0bd6d8c17e3ed22629c965def48e493ec187843e218e027",
+      "title": "Radio Caprice - Shoegazing",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.111.119.111:8002/shoegazing",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/458fcc8ddd14fa097b46ce3f64a58693bf06261ce52c082fb4f17ed9612578c0.jpg"
+    },
+    {
+      "id": "playlist:bfbe520786e3ceecb142b08821cfc88a0986e68d5ae022650279bda7002250e0",
+      "title": "Radio Caprice - Post Grunge",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.111.119.111:9073/",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/9bc7fe4c7ae3c6f4d48a027044f4090b81273eb02a6806cb69e8c07f8f2c872e.jpg"
+    },
+    {
+      "id": "playlist:f1b11322794daf6393dfc0c298b71e3ec0e94809707bcef1857a7535ef6a08bd",
+      "title": "Radio Caprice - Vocal Trance",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.120.39.202:9031/;",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/359a04e1e4b0537575cfb13849d58a1818d49f8f5b53ab30e65f57e5b63b25d7.jpg"
+    },
+    {
+      "id": "playlist:339ee973c6af948c8d5f8f03c034d9c78a59f558ae4ca341f52caa6a7063e667",
+      "title": "Radio Caprice - Alternative & Nu-Metal",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.111.14.76:8002/numetal",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/b4d1898024048783b64ef5535f1d550b53ff6e7c601139007700937b52a7d58f.jpg"
+    },
+    {
+      "id": "playlist:a97ddbfe69fbc0476e03a69140c4b6a7011818a437a444bf130f17c9f842843e",
+      "title": "Radio Caprice - Female Vocal in Metal",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://79.111.14.76:8000/femalemetal?type=.mp3",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/686a61d14cf67c06633e42f527d1a4c6e8150623a972ebba7e6b16bbfb347f76.jpg"
+    },
+    {
+      "id": "playlist:4469aaa19018702f6375f62a262c24acafc256523c1a64226ac93bcbfc4d2223",
+      "title": "Radio Caprice - Symphonic Gothic Metal",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://213.141.131.10:8002/symphogoth",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/4e2ff64135217367844d0f0f3e946593f66f04a807a1be7f96fa0b7d20b834b0.jpg"
+    },
+    {
+      "id": "playlist:07f3993abac352f09c2907055662c8bdff161c95c9676d05e417a3c2dcf7ef23",
+      "title": "Live365 - Alt Radio",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://das-edge63-live365-dal03.cdnstream.com/a16976",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/35fe32a7afdabbc010c5654d97b19515e68bd56c0edd27bb949675d42b677acc.jpg"
+    },
+    {
+      "id": "playlist:fc7188f588912b605125bbdf79276d492e207f06fd0b1ea12d601997a9b9ac45",
+      "title": "Live365 - Dark Symphony Radio",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://das-edge14-live365-dal02.cdnstream.com/a02267",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/03f86a9fa9e55742fce1e977cc78c347e25faa7692827c66e21e4afaff725557.jpg"
+    },
+    {
+      "id": "playlist:cc3e6d7dd517be98f3f91b0e958a7a72de8c676b50ec2f2997892e6a601d582f",
+      "title": "Rock Antenne - Gothic",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://s3-webradio.rockantenne.de/gothic",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/23b1c401c3e47a36d6832fc4a8740155d38fe352d4f6ebfc772dc5f6088fdb10.jpg"
+    },
+    {
+      "id": "playlist:1f1cf18ba35f521c7ab3a581f7b97d0bbb785d797f839790bdb4dae5f8077438",
+      "title": "Rock Antenne - Grunge",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://stream.rockantenne.de/grunge/stream/mp3",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/2f05812ea45a943efa1a2eb196afbe88acde60e98bfd5a7dc31edd72c9064a3c.jpg"
+    },
+    {
+      "id": "playlist:7bf559486e36fcf8b5552ee5f9cd1166dd15109bb55ce9200eeb5de4ba0b9664",
+      "title": "Rock Antenne - Alternative",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://stream.rockantenne.de/alternative",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/9fab806a3edeceade2d4b29b26e7e0e58ea102e1f26b38fc154b9d7a2820891a.jpg"
+    },
+    {
+      "id": "playlist:4472c075344ecbc8f06c5ee96c8aa6d0ab02be6af96d6b4ac04f8fdbbc24942f",
+      "title": "Rock Antenne - Modern Metal",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://stream.rockantenne.de/modern-metal/stream/mp3",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/819f88d2366aad58c74b1cd7b43f47806201c7e0f54c436906dcb5d3e066e35c.jpg"
+    },
+    {
+      "id": "playlist:d90b9bd0a4d4372d077830c72d0aaa960b078daa40ba2512a5abe13ef2b2e13a",
+      "title": "NY - Z100",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://stream.revma.ihrhls.com/zc1469",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/c7e1489df9988cba171abda0416f1b1e7bb9ba4a2bd84b9ce4708ef1851d715b.jpg"
+    },
+    {
+      "id": "playlist:4928eded7684af4ea792d042d6b3b3ce3917cc49b719ad615a99703be640f962",
+      "title": "NY - WNYC",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "http://fm939.wnyc.org/wnycfm.aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/0151c4c029bcaa1ba4784956c975afbd06e2571400fb75399b8c7484766c80df.jpg"
+    },
+    {
+      "id": "playlist:4eb4f4dc422fed44e0643dfff39575091c983fb44e5058d3a75a346f4550ba1e",
+      "title": "NY - 1010 Wins",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://live.amperwave.net/direct/audacy-winsamaac-imc",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/b53669373b3b45c7399d9e6f39c3004bbf63d674049a4ead2dd5f8dd82e8991a.jpg"
+    },
+    {
+      "id": "playlist:bc5399f8713766f806ead27af0fc5a839b2d2e6b9730460b0a962e622be0ffad",
+      "title": "NY - AM 970 - The Answer",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WNYMAMAAC.aac",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/d9efcfbe262fe96843f15a18f28c59dee8037ec83b30c7e4296c2a24ba36facd.jpg"
+    },
+    {
+      "id": "playlist:55632dbfbe66d167f5613ebbfc89828d52356b6f4683898d7c7af32f774916a2",
+      "title": "NY - WRRV",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://live.amperwave.net/direct/townsquare-wrrvfmaac-ibc3",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/35c4e7f2c785c9710bfe512ea907820611a4ce39d148e9aead0e1f153ef83015.jpg"
+    },
+    {
+      "id": "playlist:39eefff10a98be620a9f183d012c205ceaa6d185808def9c21718bd8a3fb2a23",
+      "title": "GB News",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://listen-gbnews.sharp-stream.com/gbnews.mp3",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/2a98454e070695321c171df1d18a515752ffa5bfd18577d0a0e4fff52e0e4052.jpg"
+    },
+    {
+      "id": "playlist:05f77f2844b331837fd51b5d6dbf5b790e70641ab917ee5f9fc7d079ff006251",
+      "title": "BBC News",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://as-hls-ww-live.akamaized.net/pool_87948813/live/ww/bbc_world_service/bbc_world_service.isml/bbc_world_service-audio=320000.norewind.m3u8",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/9b359fd83082db1f3dc46f0134504147c9141ef258dbdcebb482b6332a54cf50.jpg"
+    },
+    {
+      "id": "playlist:56bcce43caec5dc10a95529c4f68331196c50cbdf4099c6bffd7925197ea3a2d",
+      "title": "Talk Radio Europe",
+      "custom_name": "",
+      "type": "radio",
+      "source": "playlist",
+      "stream_url": "https://playerservices.streamtheworld.com/api/livestream-redirect/TALK_RADIO_EUROPE_SC",
+      "artwork_url": "",
+      "playlist_name": "",
+      "categories": [],
+      "content_rating": "unrated",
+      "backup_urls": [],
+      "image": "images/5277b61b475089119cbb95dfdb229466a4424c4c20b34d4848ca363e3d7759e8.jpg"
+    }
+  ]
+}

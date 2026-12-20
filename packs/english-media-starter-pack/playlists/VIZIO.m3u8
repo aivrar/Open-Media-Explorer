@@ -1,0 +1,18 @@
+#EXTM3U
+#WORLDMEDIA-BACKUP:https://jmp2.uk/rok-e29e205ea1fb529f996ad862a2d6724e.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-delivery="live" tvg-name="OAN Plus" tvg-logo="https://images.vizio.com/v4/btv/1/1646488871/1/267/150/0.jpg" group-title="NEWS + OPINION",OAN Plus
+https://oan-plus-tcl.amagi.tv/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-delivery="live" tvg-name="WeatherNation" tvg-logo="https://images.vizio.com/v4/btv/1/1736243128/1/267/150/0.jpg" group-title="NEWS + OPINION",WeatherNation
+https://jmp2.uk/rok-a1e38b83ae2a56f09f4d2ee8ed206b35.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-delivery="live" tvg-name="FOX LOCAL New York" tvg-logo="https://images.vizio.com/v4/btv/1/1736185155/1/267/150/0.jpg" group-title="LOCAL CHANNELS",FOX LOCAL New York
+https://live-manifest.production-public.tubi.io/live/7d346182-3c47-4c64-b8d6-cca75b5c8cd7/playlist.m3u8
+#WORLDMEDIA-BACKUP:https://wurlnews12ny.global.transmit.live/hls/68c48577268ca4398b084116/v1/alticeusanewsinc_news12newyork_1/lg_us/latest/main/hls/playlist.m3u8
+#WORLDMEDIA-BACKUP:https://jmp2.uk/rok-6abe7dcc96d5d834853c8d1c93d97230.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-delivery="live" tvg-name="News 12 New York" tvg-logo="https://images.vizio.com/v4/btv/1/1736241901/1/267/150/0.jpg" group-title="LOCAL CHANNELS",News 12 New York
+https://live-manifest.production-public.tubi.io/live/3b3697be-6add-4564-abb1-9358014f2d3a/playlist.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-delivery="live" tvg-name="FilmRise Horror" tvg-logo="https://images.vizio.com/v4/btv/1/1736242876/1/267/150/0.jpg" group-title="MOVIES",FilmRise Horror
+https://live-manifest.production-public.tubi.io/live/4c82889c-7b9c-4f06-bc61-8f18fd23a49a/playlist.m3u8
+#WORLDMEDIA-BACKUP:https://wurlewscripps.global.transmit.live/hls/68f6af393617a3dcae3e8c17/v1/scripps_gritxtra_1/lg_us/latest/main/hls/playlist.m3u8
+#WORLDMEDIA-BACKUP:https://jmp2.uk/rok-923cd8e7aa1e5a5898aad41fdf6a0f0f.m3u8
+#EXTINF:-1 radio="false" worldmedia-type="tv" worldmedia-delivery="live" tvg-name="Grit XTRA" tvg-logo="https://images.vizio.com/v4/btv/1/1646485706/1/267/150/0.jpg" group-title="WESTERNS + CLASSICS",Grit XTRA
+https://live-manifest.production-public.tubi.io/live/e83c161c-4949-499b-b2b6-195337c7fd18/playlist.m3u8

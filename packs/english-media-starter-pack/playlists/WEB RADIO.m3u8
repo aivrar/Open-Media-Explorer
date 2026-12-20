@@ -1,0 +1,101 @@
+#EXTM3U
+#WORLDMEDIA-BACKUP:http://s2.yesstreaming.net:7039/PULSE-87
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Pulse87",Pulse87
+https://s2.yesstreaming.net:17039/PULSE-87
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="DKFM",DKFM
+https://kathy.torontocast.com:2005/stream
+#WORLDMEDIA-BACKUP:http://radio.streemlion.com:4400/stream
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="DKFM - Edge",DKFM - Edge
+https://radio.streemlion.com:4405/stream
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="DKFM - Classic",DKFM - Classic
+http://radio.streemlion.com:4180/stream
+#WORLDMEDIA-BACKUP:https://ice3.somafm.com/lush-128-aac
+#WORLDMEDIA-BACKUP:https://ice6.somafm.com/lush-128-mp3
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="SomaFM - Lush",SomaFM - Lush
+https://ice5.somafm.com/lush-128-aac
+#WORLDMEDIA-BACKUP:https://ice5.somafm.com/thetrip-128-aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="SomaFM - The Trip",SomaFM - The Trip
+https://ice6.somafm.com/thetrip-128-aac
+#WORLDMEDIA-BACKUP:https://ice2.somafm.com/poptron-128-aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="SomaFM - PopTron",SomaFM - PopTron
+https://ice5.somafm.com/poptron-128-aac
+#WORLDMEDIA-BACKUP:https://ice5.somafm.com/indiepop-128-aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="SomaFM - Indie Pop Rocks!",SomaFM - Indie Pop Rocks!
+https://ice2.somafm.com/indiepop-128-aac
+#WORLDMEDIA-BACKUP:https://ice2.somafm.com/gsclassic-128-aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="SomaFM - Groove Salad Classic",SomaFM - Groove Salad Classic
+https://ice5.somafm.com/gsclassic-128-aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Dork Radio",Dork Radio
+https://s2.radio.co/s3e57f0675/listen
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Loaded Radio",Loaded Radio
+https://s2.radio.co/sad782b7f8/listen
+#WORLDMEDIA-BACKUP:https://ais-sa3.cdnstream1.com/2606_128.mp3
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="BAGeL RADIO",BAGeL RADIO
+https://ais-sa3.cdnstream1.com/2606_128.aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="KissFM - Romania",KissFM - Romania
+https://live.kissfm.ro/kissfm.aacp
+#WORLDMEDIA-BACKUP:http://streams.radiobob.de/bob-alternative/mp3-192/mediaplayer
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="RADIO BOB! - Alternative Rock",RADIO BOB! - Alternative Rock
+https://regiocast.streamabc.net/regc-radiobobalternativerock9577444-mp3-192-2041777
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="RadioRecord - Main",RadioRecord - Main
+https://radiorecord.hostingradio.ru/rr_main96.aacp
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="RadioRecord - Eurodance",RadioRecord - Eurodance
+https://radiorecord.hostingradio.ru/eurodance96.aacp
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="RadioRecord - Dream Pop",RadioRecord - Dream Pop
+https://radiorecord.hostingradio.ru/dreampop96.aacp
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="RadioRecord - Russian Mix",RadioRecord - Russian Mix
+https://radiorecord.hostingradio.ru/rus96.aacp
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="RadioRecord - Foucault's Pendulum",RadioRecord - Foucault's Pendulum
+https://radiorecord.hostingradio.ru/mf96.aacp
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Trip Hop",Radio Caprice - Trip Hop
+http://79.111.14.76:9013/
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Post Rock",Radio Caprice - Post Rock
+http://79.111.14.76:8002/postrock
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Futurepop",Radio Caprice - Futurepop
+http://79.120.39.202:8004/futurepop
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Eurodance",Radio Caprice - Eurodance
+http://79.120.39.202:9003/
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Indie Rock",Radio Caprice - Indie Rock
+http://79.120.39.202:8004/indierock
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Dream Pop",Radio Caprice - Dream Pop
+http://79.111.14.76:8002/dreampop
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Shoegazing",Radio Caprice - Shoegazing
+http://79.111.119.111:8002/shoegazing
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Post Grunge",Radio Caprice - Post Grunge
+http://79.111.119.111:9073/
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Vocal Trance",Radio Caprice - Vocal Trance
+http://79.120.39.202:9031/;
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Alternative & Nu-Metal",Radio Caprice - Alternative & Nu-Metal
+http://79.111.14.76:8002/numetal
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Female Vocal in Metal",Radio Caprice - Female Vocal in Metal
+http://79.111.14.76:8000/femalemetal?type=.mp3
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Radio Caprice - Symphonic Gothic Metal",Radio Caprice - Symphonic Gothic Metal
+http://213.141.131.10:8002/symphogoth
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Live365 - Alt Radio",Live365 - Alt Radio
+https://das-edge63-live365-dal03.cdnstream.com/a16976
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Live365 - Dark Symphony Radio",Live365 - Dark Symphony Radio
+https://das-edge14-live365-dal02.cdnstream.com/a02267
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Rock Antenne - Gothic",Rock Antenne - Gothic
+https://s3-webradio.rockantenne.de/gothic
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Rock Antenne - Grunge",Rock Antenne - Grunge
+https://stream.rockantenne.de/grunge/stream/mp3
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Rock Antenne - Alternative",Rock Antenne - Alternative
+http://stream.rockantenne.de/alternative
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Rock Antenne - Modern Metal",Rock Antenne - Modern Metal
+https://stream.rockantenne.de/modern-metal/stream/mp3
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="NY - Z100",NY - Z100
+https://stream.revma.ihrhls.com/zc1469
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="NY - WNYC",NY - WNYC
+http://fm939.wnyc.org/wnycfm.aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="NY - 1010 Wins",NY - 1010 Wins
+https://live.amperwave.net/direct/audacy-winsamaac-imc
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="NY - AM 970 - The Answer",NY - AM 970 - The Answer
+https://playerservices.streamtheworld.com/api/livestream-redirect/WNYMAMAAC.aac
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="NY - WRRV",NY - WRRV
+https://live.amperwave.net/direct/townsquare-wrrvfmaac-ibc3
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="GB News",GB News
+https://listen-gbnews.sharp-stream.com/gbnews.mp3
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="hls" worldmedia-delivery="live" tvg-name="BBC News",BBC News
+https://as-hls-ww-live.akamaized.net/pool_87948813/live/ww/bbc_world_service/bbc_world_service.isml/bbc_world_service-audio=320000.norewind.m3u8
+#EXTINF:-1 radio="true" worldmedia-type="radio" worldmedia-kind="audio" worldmedia-delivery="live" tvg-name="Talk Radio Europe",Talk Radio Europe
+https://playerservices.streamtheworld.com/api/livestream-redirect/TALK_RADIO_EUROPE_SC
