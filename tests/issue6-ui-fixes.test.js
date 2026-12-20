@@ -473,8 +473,7 @@ test('Issue 6: the Wikipedia text box keeps a steady height and its fade respect
   assert.match(wide, /\.np-layout \{\s*flex: 1 1 auto;\s*height: 100%;\s*min-height: 0;\s*grid-template-rows: minmax\(0, 1fr\);\s*align-items: safe center;\s*padding-block: clamp\(14px, 2\.8cqh, 64px\);\s*\}/);
   // .np-info stays vertically centered with 1, 2 or 3 sections, falls back to
   // start on overflow, shrinks .np-wiki-body first, and scrolls inside its own
-  // card so Stream Details never spills past the rounded border when height is
-  // capped (e.g. above a Large video dock).
+  // card so Stream Details stays inside the rounded border in short windows.
   assert.doesNotMatch(wide, /\.np-info \{[^}]*align-self: start;/);
   assert.match(css, /\.np-info \{\s*align-self: safe center;/);
   assert.match(wide, /\.np-info \{\s*max-height: 100%;\s*min-height: 0;\s*overflow-y: auto;\s*overscroll-behavior: contain;\s*\}/);
@@ -483,19 +482,18 @@ test('Issue 6: the Wikipedia text box keeps a steady height and its fade respect
   assert.match(css, /\.np-wiki\[hidden\] \{ display: none; \}/);
   assert.match(wide, /\.np-wiki > \* \{ flex: 0 0 auto; \}/);
   assert.match(wide, /\.np-wiki > \.np-wiki-body \{\s*flex: 0 1 auto;\s*min-height: 4\.5em;\s*\}/);
-  assert.match(css, /#app\.has-video\.video-large \.np-info \{\s*gap: clamp\(8px, 1\.4cqmin, 24px\);\s*\}/);
-  assert.match(css, /#app\.has-video\.video-large \.np-meter \.np-meter-canvas \{\s*height: clamp\(56px, 8cqmin, 160px\);\s*\}/);
-  // The scroller reserves the dock's room with padding, never a margin that
-  // would cut the bottom off the stage (Issue 6 visual QA).
-  assert.match(css, /\.np-scroll \{[^}]*padding-bottom: var\(--video-clearance\);/);
-  assert.match(css, /\.np-root:has\(> \.np-surprise:not\(\[hidden\]\)\) > \.np-scroll \{ padding-bottom: 0; \}/);
-  assert.doesNotMatch(css, /\.np-scroll \{[^}]*margin-bottom/);
-  assert.match(css, /#app\.has-video:not\(\.video-large\) \.np-wiki \{\s*max-width: max\(240px, calc\(100% - var\(--video-w, 0px\) - 24px\)\);/);
+  // Issue 10: both dock sizes use the same card geometry as audio.
+  assert.match(css, /\.np-info \{[^}]*gap: clamp\(10px, 2\.2cqmin, 40px\);/);
+  assert.match(css, /\.np-meter \.np-meter-canvas \{[^}]*height: clamp\(56px, 13cqmin, 300px\);/);
+  assert.match(css, /\.np-wiki \{[^}]*max-width: clamp\(320px, 56cqw, 1200px\);/);
+  assert.doesNotMatch(css, /\.(?:has-video|video-large|is-mpv)[^{]*\.np-(?:layout|art|info|meter|wiki|scroll)\b/);
   assert.match(css, /\.np-wiki-body \{[^}]*overscroll-behavior: contain;/);
   assert.doesNotMatch(wide, /height: clamp/, 'the steady height itself stays on .np-wiki-body');
   // The stacked layout keeps growing with its content and scrolls the page.
   const narrow = css.match(/@container np \(max-width: 760px\) \{([\s\S]*?)\n\}/)?.[1];
   assert.ok(narrow);
+  assert.match(narrow, /\.np-scroll::after \{\s*content: "";\s*flex: 0 0 var\(--video-clearance\);/);
+  assert.doesNotMatch(css, /\.np-scroll \{[^}]*(?:padding|margin)-bottom/);
   assert.doesNotMatch(narrow, /max-height|overflow/);
   assert.match(css, /\.np-layout \{\s*flex: 1 0 auto;/);
   assert.match(css, /\.np-wiki\.is-leaving \{\s*opacity: 0;\s*transition: opacity 240ms ease;/);

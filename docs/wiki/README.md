@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.79. Learn to install the app, browse ten public sources,
+It covers version 0.2.80. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.79
+## New in 0.2.16 to 0.2.80
+
+- **Steady Now Playing, Playlist Drag Scroll & Alphabetical Smart Playlists (v0.2.80):**
+  The floating video dock no longer shifts, shrinks, or forces scrollbars on the
+  wide Now Playing LED/Wiki info card, playlist drag-and-drop auto-scrolls
+  smoothly both up past the sticky header and down, the `X` remove button no
+  longer stays highlighted after mouse reordering, and Smart Playlist artist
+  and genre choices now sort alphabetically by default.
 
 - **Hover-Only Computer Card Controls (v0.2.79):**
   Unstarred Favorite star buttons on Computer media cards now stay hidden at

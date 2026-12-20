@@ -12,8 +12,10 @@ function count(map, name) {
   return id;
 }
 
-function ranked(map) {
-  return [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+const names = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+function alphabetical(map) {
+  return [...map.values()].sort((a, b) => names.compare(a.name, b.name) || a.name.localeCompare(b.name));
 }
 
 // Build facets only when the source, type or favorites change. Selecting one
@@ -39,7 +41,7 @@ export function smartPlaylistPool(items, favorites = new Set(), {
       genres: Array.from(musicGenreNames(entry), name => count(genres, name)),
     });
   }
-  return { rows, artists: ranked(artists), genres: ranked(genres) };
+  return { rows, artists: alphabetical(artists), genres: alphabetical(genres) };
 }
 
 export function smartPlaylistMatches(pool, { artists = [], genres = [] } = {}) {

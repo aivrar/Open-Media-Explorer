@@ -14,13 +14,27 @@ const items = [
 test('smart facets count distinct genres, normalize accents and combine any artists with any genres', () => {
   const pool = smartPlaylistPool(items);
   assert.deepEqual(pool.artists.map(({ key, count }) => [key, count]), [['alpha', 2], ['beta', 1]]);
-  assert.deepEqual(pool.genres.map(({ key }) => key), ['rock', 'indie', 'jazz', 'pop', 'r&b']);
-  assert.equal(pool.genres[0].count, 2);
+  assert.deepEqual(pool.genres.map(({ key }) => key), ['indie', 'jazz', 'pop', 'r&b', 'rock']);
+  assert.equal(pool.genres.at(-1).count, 2);
   const stats = smartPlaylistMatches(pool, { artists: ['alpha'], genres: new Set(['POP', 'jazz']) });
   assert.equal(stats.matchCount, 2);
   assert.equal(stats.totalDuration, 360);
   assert.deepEqual(stats.matches.map(row => row.entry.id), ['a', 'c']);
   assert.equal(smartPlaylistMatches(pool, { artists: ['alpha', 'beta'], genres: ['rock'] }).matchCount, 2);
+});
+
+test('smart choices use natural alphabetical order regardless of track counts', () => {
+  const records = ['Zebra', 'Band 10', 'Zebra', 'band 2', 'alice', 'AC/DC', '', 'Band 10', 'Zebra'];
+  const pool = smartPlaylistPool(records.map((artist, i) => song(String(i), {
+    artist, genre: artist === 'AC/DC' ? 'Acid' : artist || 'Urban',
+  })));
+  const choices = options => options.map(({ name, count }) => [name, count]);
+  assert.deepEqual(choices(pool.artists), [
+    ['AC/DC', 1], ['alice', 1], ['band 2', 1], ['Band 10', 2], ['Unknown', 1], ['Zebra', 3],
+  ]);
+  assert.deepEqual(choices(pool.genres), [
+    ['Acid', 1], ['alice', 1], ['band 2', 1], ['Band 10', 2], ['Urban', 1], ['Zebra', 3],
+  ]);
 });
 
 test('media types, author, favorites, exclusions, duplicate ids and unavailable files', () => {

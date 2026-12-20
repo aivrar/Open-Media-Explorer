@@ -376,6 +376,7 @@ export function mountComputerPlaylist(host, hooks) {
     dragSource: () => (current ? { list: 'playlist', playlistId: current.id } : null),
     reorderDrop: {
       accepts: samePlaylist,
+      acceptsCopy: hooks.acceptsDrop,
       read: (event) => hooks.readPayload?.(event),
       onDrop(payload, toIndex) {
         if (current) hooks.onReorder?.(current, payload?.source?.keys || [], toIndex);
@@ -390,6 +391,7 @@ export function mountComputerPlaylist(host, hooks) {
   let builder;
   function showBuilder(open) {
     if (open && !builder) {
+      table.hideDropLine();
       builder = smartBuilder(doc, () => ({
         items: [], ...hooks.smartSource?.(), excludeIds: new Set(currentEntries.map(entry => entry.id)),
       }), (picked, duration, type, replace) => {
@@ -544,6 +546,7 @@ export function mountComputerPlaylist(host, hooks) {
       const switched = current?.id !== playlist.id;
       const filled = entries.length > 0 && !currentEntries.length;
       if (switched) {
+        table.hideDropLine();
         editing = false;
         showBuilder(false);
       }

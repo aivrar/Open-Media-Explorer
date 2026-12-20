@@ -302,47 +302,144 @@ export function mountComputerTable(host, {
     viewport.className = `${viewport.className} computer-reorder-host`;
     viewport.append(dropLine);
   }
-  function hideDropLine() {
-    if (!dropLine) return;
-    dropLine.className = 'computer-drop-line';
-  }
   let data = [];
   let leading = [];
+  let hideDropLine = () => {};
   const dropListeners = dropLine ? new AbortController() : null;
   if (dropListeners) {
     const options = { signal: dropListeners.signal };
-    function handleReorder(event) {
-      const payload = reorderDrop.read?.(event) || peekComputerDragPayload();
-      if (!reorderDrop.accepts(payload)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      let row = event.target;
-      while (row && row !== viewport && row.tagName !== 'TR') row = row.parentElement;
-      const raw = row?.dataset?.index;
-      const onRow = raw != null && row.tagName === 'TR';
-      const toIndex = onRow ? computerRowInsertionIndex(row, event.clientY) : data.length;
-      const target = onRow ? rowAt(Number(raw)) : null;
-      const key = target?.key ?? target?.entry?.id;
-      if (event.type === 'drop') {
-        hideDropLine();
-        if (!onRow || !payload.items.some((item) => item?.key === key)) reorderDrop.onDrop(payload, toIndex);
-        return;
+    const win = windowOptions?.win || doc.defaultView;
+    const cancel = windowOptions?.cancelFrame || win?.cancelAnimationFrame?.bind(win);
+    const request = cancel && (windowOptions?.requestFrame || win?.requestAnimationFrame?.bind(win));
+    let frame = null;
+    let pointer = null;
+    function stopScroll() {
+      if (frame !== null) cancel(frame);
+      frame = null;
+    }
+    hideDropLine = () => {
+      stopScroll();
+      pointer = null;
+      viewport.classList.remove('is-drag-scrolling');
+      dropLine.className = 'computer-drop-line';
+    };
+
+    function bounds() {
+      const rect = viewport.getBoundingClientRect?.();
+      const head = thead.getBoundingClientRect?.();
+      const height = head?.height || 0;
+      const start = (rect?.top ?? 0) + (viewport.clientTop || 0);
+      const bottom = start + viewport.clientHeight;
+      return { start, top: Math.max(start, head?.bottom ?? start + height), bottom, height };
+    }
+
+    // During scrolling the original drag target may have been recycled. Use
+    // the virtual row stride for frames between native dragover events.
+    function insertion(y, { start, top, height }, row) {
+      while (row && row !== viewport && row !== thead && row.tagName !== 'TR') row = row.parentElement;
+      const index = row?.tagName === 'TR' && row.dataset.index != null ? Number(row.dataset.index) : null;
+      if (index != null) {
+        const rect = row.getBoundingClientRect?.();
+        if (!rect?.height || !Number.isFinite(y) || (y >= rect.top && y < rect.bottom)) {
+          return { toIndex: computerRowInsertionIndex(row, y), index };
+        }
       }
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      const rect = (onRow ? row : table).getBoundingClientRect?.();
-      const hostRect = viewport.getBoundingClientRect?.();
-      if (rect && hostRect) {
-        const y = onRow && toIndex === Number(raw) ? rect.top : rect.bottom;
-        dropLine.style.top = `${Math.max(0, y - hostRect.top + viewport.scrollTop)}px`;
+      const offset = viewport.scrollTop;
+      let toIndex = data.length;
+      if (row === thead || row === header || y <= top) {
+        toIndex = Math.floor((offset + top - start - height) / ROW_HEIGHT);
+      } else if (Number.isFinite(y - start)) {
+        const rowOffset = (offset + y - start - height) / ROW_HEIGHT;
+        toIndex = Math.round(rowOffset);
+        if (rowOffset >= 0 && rowOffset < data.length) {
+          return { toIndex, index: Math.floor(rowOffset) };
+        }
       }
+      return { toIndex: Math.max(0, Math.min(data.length, toIndex)) };
+    }
+    function showInsertion({ toIndex }, { start, top, height }) {
+      const offset = viewport.scrollTop;
+      const line = Math.max(top - start, height + toIndex * ROW_HEIGHT - offset);
+      dropLine.style.top = `${offset + Math.min(line, viewport.clientHeight - 1)}px`;
       dropLine.className = 'computer-drop-line is-visible';
       dropLine.setAttribute('data-drop-index', String(toIndex));
     }
+
+    function autoScroll(area, advance) {
+      const { y, move } = pointer;
+      const zone = Math.min(48, (area.bottom - area.top) / 2);
+      const up = y - area.top;
+      const down = area.bottom - y;
+      const distance = Math.max(0, Math.min(up, down));
+      const limit = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      if (!(y >= area.start && y < area.bottom && distance < zone && limit > 0)) return stopScroll();
+      const direction = up < down ? -1 : 1;
+      const speed = Math.ceil(16 * (1 - distance / zone));
+      const before = viewport.scrollTop;
+      if (direction < 0 ? before <= 0 : before >= limit) return stopScroll();
+      if (advance) {
+        viewport.scrollTop = Math.max(0, Math.min(limit, before + speed * direction));
+        if (move) {
+          const updated = bounds();
+          showInsertion(insertion(y, updated), updated);
+        }
+        if (viewport.scrollTop === before) return stopScroll();
+        if (direction < 0 ? viewport.scrollTop <= 0 : viewport.scrollTop >= limit) return stopScroll();
+      }
+      if (request && frame === null) frame = request(tick);
+    }
+    function tick() {
+      frame = null;
+      if (pointer) autoScroll(bounds(), true);
+    }
+
+    function handleReorder(event) {
+      const payload = reorderDrop.read?.(event) || peekComputerDragPayload();
+      const move = reorderDrop.accepts(payload);
+      const y = event.clientY;
+      if (!move && (event.type === 'drop' || !reorderDrop.acceptsCopy?.(event))) return hideDropLine();
+      if (event.type !== 'drop') viewport.classList.add('is-drag-scrolling');
+      const area = bounds();
+      if (move) {
+        event.preventDefault();
+        event.stopPropagation();
+        const place = insertion(y, area, event.target);
+        if (event.type === 'drop') {
+          hideDropLine();
+          const target = place.index == null ? null : rowAt(place.index);
+          const key = target?.key ?? target?.entry?.id;
+          if (!target || !payload.items.some((item) => item?.key === key)) reorderDrop.onDrop(payload, place.toIndex);
+          if (layout === 'playlist' && doc.activeElement === doc.body
+            && computerSelection()?.owns(selectionListToken())) viewport.focus?.({ preventScroll: true });
+          return;
+        }
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        if (layout === 'playlist') viewport.classList.add('is-reordering');
+        showInsertion(place, area);
+      } else {
+        // Copy drops append through the playlist view and have no insertion line.
+        dropLine.className = 'computer-drop-line';
+      }
+      pointer = { y, move };
+      autoScroll(area, !request);
+    }
+    viewport.addEventListener('dragenter', handleReorder, options);
     viewport.addEventListener('dragover', handleReorder, options);
     viewport.addEventListener('drop', handleReorder, options);
     viewport.addEventListener('dragleave', (event) => {
       if (!event.relatedTarget || !viewport.contains(event.relatedTarget)) hideDropLine();
     }, options);
+    viewport.addEventListener('scroll', () => {
+      if (!pointer?.move) return;
+      const area = bounds();
+      showInsertion(insertion(pointer.y, area), area);
+    }, { ...options, passive: true });
+    if (layout === 'playlist') {
+      viewport.addEventListener('pointermove', () => viewport.classList.remove('is-reordering'), options);
+    }
+    doc.addEventListener?.('drop', hideDropLine, { ...options, capture: true });
+    doc.addEventListener?.('dragend', hideDropLine, { ...options, capture: true });
+    win?.addEventListener?.('blur', hideDropLine, options);
   }
   const tableToken = Symbol(label);
   function isMediaRow(row) {
@@ -481,6 +578,8 @@ export function mountComputerTable(host, {
       const selection = computerSelection();
       const items = selection?.has(boundKey, selectionListToken()) ? selection.items() : [boundDrag];
       if (!items.length) return;
+      // Do not let the virtual window restore pointer focus to a recycled row.
+      if (layout === 'playlist' && body.contains(doc.activeElement)) doc.activeElement.blur?.();
       event.stopPropagation?.();
       const described = typeof dragSource === 'function' ? dragSource() : null;
       const payload = { kind: 'tracks', items, count: items.length };
@@ -835,6 +934,7 @@ export function mountComputerTable(host, {
       picker?.destroy();
       wheel(0);
       sizing.destroy();
+      hideDropLine();
       dropListeners?.abort();
       unwatchMulti();
       const selection = computerSelection();

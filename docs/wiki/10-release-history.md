@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.80 (2026-12-19)
+
+**Steady Now Playing Video Layout, Upward Playlist Drag Scroll, Clean Remove `X` & Alphabetical Smart Playlists (Issue #10):**
+Stopped the floating video player (Small, Large, or MPV) and player drawer transitions from shifting, resizing, or forcing scrollbars on the wide Now Playing LED/Wiki info card while preserving narrow stacked clearance and short-window card containment. Added smooth upward and downward playlist drag-and-drop auto-scrolling past the sticky header with accurate top-row drop targeting, prevented mouse drag-and-drop from leaving the playlist `X` remove button highlighted (while keeping hover, keyboard `:focus-visible`, `Alt+Arrow` reorder, and multi-select `Delete` intact), and sorted Smart Playlist artist and genre choices alphabetically by default.
+[Release notes](../RELEASE_NOTES_0.2.80.md)
+
 ## v0.2.79 (2026-12-19)
 
 **Hover-Only Computer Card Favorite Buttons (Issue #10):**

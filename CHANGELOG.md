@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.80 - 2026-12-19
+
+Usability and polish release keeping the Now Playing LED/Wiki info card rock-steady when a floating video plays, adding smooth upward and downward playlist drag-and-drop auto-scrolling past the sticky header, clearing the stuck `X` remove highlight after pointer reordering, and sorting Smart Playlist artists and genres alphabetically by default (Issue #10).
+
+### Steady Now Playing Layout, Upward Playlist Drag Scroll, Clean Remove `X` & Alphabetical Smart Playlists (Issue #10)
+- **Steady wide Now Playing LED/Wiki card (`src/styles/now-playing.css`, `tests/issue6-ui-fixes.test.js`, `tests/now-playing-tab.test.js`):** Kept wide Now Playing card geometry, LED meter height, spacing, and Wikipedia width identical across audio, Small/Large floating video, MPV, and player drawer transitions without forcing card scrollbars, while preserving narrow stacked clearance, Surprise bar and wide-waveform clearance, and short-window card containment.
+- **Upward & downward playlist drag auto-scroll + clean `X` highlight (`src/modes/computer-table.js`, `src/modes/computer-playlist-view.js`, `src/styles/computer.css`, `tests/issue10-playlist-favorites.test.js`):** Added smooth bidirectional edge auto-scroll around the sticky header and bottom edge with accurate top-row insertion markers, suppressed native drag-scroll jitter, switched `.computer-playlist-remove` highlighting from `tr:focus-within` to hover/`:focus-visible`, and preserved keyboard `Alt+Arrow` reorder and immediate `Delete` on multi-selected blocks after pointer drops.
+- **Alphabetical Smart Playlist choices (`src/lib/computer-smart-playlist.js`, `tests/computer-smart-playlist.test.js`):** Changed default Smart Playlist Artists/Bands and Genres sorting from descending count to case-insensitive, numeric-aware alphabetical order while retaining item counts.
+
 ## 0.2.79 - 2026-12-19
 
 Computer card overlay polish release fixing unstarred Favorite buttons staying permanently visible on hybrid mouse+touch Windows machines so Favorite, Rename, and EQ card buttons all appear cleanly on hover or keyboard focus (Issue #10).

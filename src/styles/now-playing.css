@@ -26,6 +26,20 @@
      that keeps 7:1 over any picture. */
   --np-dim: var(--text-dim);
 }
+/* The tab fills the viewport width. While an item is loaded, size the wide
+   container for the open drawer throughout its slide. The host already lost
+   the animated --player-h to the app grid, so add it back first. */
+@media (width > 760px) {
+  #app.has-player:not(.player-collapsed) .np-root[data-state="playing"] {
+    height: calc(100% + var(--player-h) - var(--np-drawer-h, 74px));
+    max-height: 100%;
+  }
+  #app.player-stacked { --np-drawer-h: 120px; }
+  #app.has-capture-only { --np-drawer-h: 72px; }
+  #app.has-player:not(.player-collapsed):has(.np-root[data-state="playing"]) #video-dock {
+    --np-dock-floor: max(var(--player-h), var(--np-drawer-h, 74px));
+  }
+}
 :root[data-theme='light'] .np-root { --np-accent: var(--accent-strong); --np-dim: #33363d; }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) .np-root { --np-accent: var(--accent-strong); --np-dim: #33363d; }
@@ -91,10 +105,7 @@
   display: flex;
   flex-direction: column;
   overflow: auto;
-  padding-bottom: var(--video-clearance);
 }
-/* The Surprise bar reserves the dock's space below it instead. */
-.np-root:has(> .np-surprise:not([hidden])) > .np-scroll { padding-bottom: 0; }
 
 /* The options button: small and quiet, at the top right of the tab. Its
    popover's styles load with the tab (now-playing-options.css). */
@@ -130,37 +141,38 @@
   .np-options-btn { border-color: ButtonText; }
 }
 
-/* The Surprise bar, docked at the bottom of the tab. On wide windows a
-   floating video sits beside it on the right; on narrow windows it lifts above
-   the video without pushing off the top of the tab. */
+/* The dock and artwork share the height of the visible bottom bars. */
+#app:has(.np-root > .np-surprise:not([hidden])) { --np-surprise-h: 47px; }
+#app:has(.np-root > .np-surprise.is-active:not([hidden])) { --np-surprise-h: 81px; }
+#app #view-host[data-mode="now-playing"] ~ #video-dock:not(:fullscreen) {
+  --np-dock-offset: calc(var(--wide-waveform-h, 0px) + var(--np-surprise-h, 0px));
+  --np-dock-bottom: calc(var(--np-dock-floor, var(--player-h)) + var(--np-dock-offset));
+  bottom: calc(var(--np-dock-bottom) + var(--video-gap));
+  --dock-height-limit: calc(100vh - var(--np-dock-bottom) - 96px);
+}
+#app.player-collapsed #view-host[data-mode="now-playing"] ~ #video-dock {
+  --np-dock-floor: 24px;
+}
+
+/* Keep the toggle visible while the expanded controls wrap and scroll. */
 .np-surprise {
   position: relative;
   z-index: 2;
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
-  padding: 10px 18px;
-  margin-bottom: min(var(--video-clearance), max(0px, calc(100cqh - 140px)));
+  height: var(--np-surprise-h);
+  padding: 4px 18px;
   font-size: 12px;
   background: color-mix(in srgb, var(--bg-elev-1) 88%, transparent);
   border-top: 1px solid var(--border);
   border-bottom: 0;
 }
-#app.has-video .np-surprise {
-  padding-right: min(calc(var(--video-w, 0px) + 24px), max(18px, calc(100cqw - 220px)));
-}
-@container np (min-width: 720px) {
-  /* The bar sits beside the dock. */
-  #app.has-video .np-surprise {
-    margin-bottom: 0;
-    padding-right: calc(var(--video-w, 0px) + 34px);
-  }
-}
 .np-surprise[hidden] { display: none; }
 .np-surprise-toggle {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   font-weight: 600;
@@ -168,15 +180,26 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.np-surprise-area { display: contents; }
+.np-surprise-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+  max-height: 100%;
+  padding: 2px;
+  overflow-y: auto;
+}
 .np-surprise-area[hidden] { display: none; }
 .np-surprise-group {
   display: inline-flex;
   flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: 6px;
 }
 .np-surprise .chip {
+  max-width: 100%;
   min-height: 28px;
   padding: 4px 9px;
   white-space: nowrap;
@@ -206,6 +229,7 @@
 .np-surprise-status {
   flex-basis: 100%;
   color: var(--np-dim);
+  overflow-wrap: anywhere;
 }
 .np-surprise-status:empty { display: none; }
 
@@ -792,12 +816,6 @@
     color-mix(in srgb, var(--np-accent) 28%, transparent) 100%);
   box-shadow: 0 0 8px color-mix(in srgb, var(--np-accent) 42%, transparent);
 }
-#app.has-video.video-large .np-info {
-  gap: clamp(8px, 1.4cqmin, 24px);
-}
-#app.has-video.video-large .np-meter .np-meter-canvas {
-  height: clamp(56px, 8cqmin, 160px);
-}
 /* Sits inside the fixed-height .np-meter-bar row opposite the meter toggle so
    showing or clearing "Muted" or "Loudness" never changes the meter block's height. */
 .np-meter-muted,
@@ -850,6 +868,8 @@
 }
 .np-convert-badge {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 0.45em;
   margin: 0.55em 0 0;
@@ -863,7 +883,7 @@
   font-weight: 600;
   letter-spacing: 0.05em;
   line-height: 1.25;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   user-select: none;
 }
 .np-convert-badge[hidden] { display: none; }
@@ -927,10 +947,6 @@
 .np-wiki {
   min-width: 0;
   max-width: clamp(320px, 56cqw, 1200px);
-}
-/* Keep the box to the left of a floating video dock. */
-#app.has-video:not(.video-large) .np-wiki {
-  max-width: max(240px, calc(100% - var(--video-w, 0px) - 24px));
 }
 /* No entry for the new track: fade out like the video dock, then hide. */
 .np-wiki.is-leaving {
@@ -1108,12 +1124,9 @@
   .np-wiki-menu-btn { border-color: ButtonText; opacity: 1; }
 }
 
-/* Bound the wide grid to the scroller. The bio gives up height first.
-   When its minimum and the other details still exceed the available height
-   (for example above a Large video dock), .np-info scrolls cleanly inside its
-   own rounded card so Stream Details and other children never spill past the
-   bottom border. Columns stay vertically centered with 1, 2 or 3 sections, and
-   "safe" falls back to start so the top stays reachable in very short windows. */
+/* In the wide layout the dock floats over the tab. The bio gives up height
+   first. In very short windows the card scrolls inside its rounded border
+   and safe centering keeps the top reachable. */
 @container np (width > 760px) {
   .np-layout {
     flex: 1 1 auto;
@@ -1122,6 +1135,9 @@
     grid-template-rows: minmax(0, 1fr);
     align-items: safe center;
     padding-block: clamp(14px, 2.8cqh, 64px);
+  }
+  .np-art {
+    max-width: max(0px, calc(100cqh - var(--np-surprise-h, 0px) - var(--wide-waveform-h, 0px) - 2 * clamp(14px, 2.8cqh, 64px)));
   }
   .np-info {
     max-height: 100%;
@@ -1143,8 +1159,26 @@
   }
 }
 
+/* Short cards can pair facts when both value columns have room. */
+@container np (width > 760px) and (height < 640px) {
+  .np-details { container: np-details / inline-size; }
+  @container np-details (width >= 30em) {
+    .np-root:has(> .np-surprise:not([hidden])) .np-facts,
+    #app.player-stacked .np-facts {
+      grid-template-columns: repeat(2, max-content minmax(0, 1fr));
+      gap: 0.2em 0.65em;
+    }
+  }
+}
+
 /* Little width, or a tall room: the picture goes above the text. */
 @container np (max-width: 760px) {
+  /* Put dock clearance inside the scrollable content so even a tall dock
+     leaves the bottom bars in view. */
+  .np-scroll::after {
+    content: "";
+    flex: 0 0 var(--video-clearance);
+  }
   .np-layout {
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;

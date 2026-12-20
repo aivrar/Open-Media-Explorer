@@ -32,6 +32,12 @@ test('a playlist reorder outlines the row, not the whole playlist view', () => {
   assert.equal(css.includes('.computer-playlist-view.is-drop-target'), false);
 });
 
+test('playlist remove highlights follow hover and visible keyboard focus only', () => {
+  assert.doesNotMatch(css, /tr:focus-within\s+\.computer-playlist-remove\b/);
+  assert.match(css, /@media \(hover: hover\)\s*\{\s*\.computer-reorder-host:not\(\.is-reordering\) \.computer-table-playlist :is\(tr:hover \.computer-playlist-remove, \.computer-playlist-remove:hover\)\s*\{/);
+  assert.match(css, /\.computer-table-playlist tr:focus-visible \.computer-playlist-remove,\s*\.computer-playlist-remove:focus-visible\s*\{/);
+});
+
 test('reorder moves a playlist block without duplicating keys', () => {
   resetComputerSessionPlaylistsForTests();
   ensureComputerSessionPlaylists([], () => {});
@@ -100,6 +106,7 @@ class Node extends FakeElement {
     return node === this || this.children.some((child) => child.contains?.(node));
   }
   focus() { this.ownerDocument.activeElement = this; }
+  blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body; }
   select() { this.selected = true; }
 }
 
@@ -206,7 +213,13 @@ function setup(t, items, { realState = false } = {}) {
     clearComputerDragPayload();
   });
   return {
-    host, doc, win, app, play, emit, mount, appNode, observers,
+    host, doc, win, app, play, emit, mount, appNode, observers, frames,
+    step(pending = 1) {
+      assert.equal(frames.size, pending);
+      const [[id, callback]] = frames;
+      frames.delete(id);
+      callback();
+    },
     destroy() { destroy(); },
     flush() { for (const fn of [...frames.values()]) fn(); frames.clear(); },
     size(width) {
@@ -240,6 +253,149 @@ function keysOf(id) {
 function box(node, top, height) {
   node.getBoundingClientRect = () => ({ top, height, bottom: top + height, left: 0, right: 240, width: 240 });
 }
+
+function scrollablePlaylist(t) {
+  const items = Array.from({ length: 30 }, (_, i) => song('Track ' + i));
+  const ui = setup(t, items);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: items.map(({ id }) => ({ ref: id })) });
+  openPlaylist(ui.host, list.id);
+  ui.flush();
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  const head = walk(viewport).find(node => node.tagName === 'THEAD');
+  const line = klass(viewport, 'computer-drop-line');
+  box(viewport, 100, viewport.clientHeight);
+  box(head, 100, 34);
+  viewport.scrollHeight = 34 + items.length * 36;
+  viewport.scrollTop = 144;
+  const dataTransfer = dragTransfer();
+  const source = fileRows(viewport)[8];
+  const over = (target, clientY) => event(target, 'dragover', { dataTransfer, clientY });
+  return { ui, list, viewport, head, line, dataTransfer, source, over };
+}
+
+test('drag scroll ramps up below the sticky header, continues on it and drops at the first row', t => {
+  const { ui, list, viewport, head, line, dataTransfer, source, over } = scrollablePlaylist(t);
+  const row = fileRows(viewport)[4];
+  box(row, 134, 36);
+  event(source, 'dragstart', { dataTransfer });
+  over(row, 166);
+  ui.step();
+  const slow = 144 - viewport.scrollTop;
+  assert.ok(slow > 0);
+  const before = viewport.scrollTop;
+  over(row, 136);
+  ui.step();
+  assert.ok(before - viewport.scrollTop > slow);
+  const th = head.children[0].children[0];
+  event(viewport, 'dragleave', { relatedTarget: th });
+  over(th, 113);
+  assert.equal(line.getAttribute('data-drop-index'), '3');
+  assert.equal(line.style.top, (viewport.scrollTop + 34) + 'px');
+  for (let i = 0; i < 20 && ui.frames.size; i++) ui.step();
+  assert.equal(viewport.scrollTop, 0);
+  assert.equal(ui.frames.size, 0);
+  assert.equal(line.style.top, '34px');
+  assert.equal(line.getAttribute('data-drop-index'), '0');
+  event(th, 'drop', { dataTransfer, clientY: 113 });
+  assert.equal(refsOf(list.id)[0], 'Track 8');
+  assert.doesNotMatch(line.className, /is-visible/);
+});
+
+test('drag scrolling updates the insertion line between events and stops at the bottom or in the middle', t => {
+  const { ui, viewport, line, dataTransfer, source, over } = scrollablePlaylist(t);
+  event(source, 'dragstart', { dataTransfer });
+  over(viewport, 495);
+  const start = Number(line.getAttribute('data-drop-index'));
+  ui.step();
+  ui.step();
+  assert.ok(viewport.scrollTop > 144);
+  assert.ok(Number(line.getAttribute('data-drop-index')) > start);
+  over(viewport, 300);
+  assert.equal(ui.frames.size, 0);
+  const limit = viewport.scrollHeight - viewport.clientHeight;
+  viewport.scrollTop = limit - 2;
+  over(viewport, 494);
+  ui.step();
+  assert.equal(viewport.scrollTop, limit);
+  assert.equal(line.getAttribute('data-drop-index'), '30');
+  assert.equal(ui.frames.size, 0);
+});
+
+test('dragenter retargets edge scrolling and viewport scroll repaints the line', t => {
+  const { ui, viewport, head, line, dataTransfer, source, over } = scrollablePlaylist(t);
+  viewport.clientTop = 1;
+  box(viewport, 100, viewport.clientHeight + 2);
+  box(head, 101, 34);
+  event(source, 'dragstart', { dataTransfer });
+  over(viewport, 495);
+  viewport.scrollTop += 10;
+  event(viewport, 'scroll');
+  assert.equal(line.getAttribute('data-drop-index'), '14');
+  ui.step(2);
+  assert.equal(viewport.scrollTop, 170);
+  ui.step(2);
+  box(source, 253, 36);
+  over(source, 495);
+  assert.equal(line.getAttribute('data-drop-index'), '15');
+  event(head, 'dragenter', { dataTransfer, clientY: 120 });
+  ui.step();
+  assert.equal(viewport.scrollTop, 154);
+  assert.equal(line.getAttribute('data-drop-index'), '4');
+  assert.equal(line.style.top, '188px');
+});
+
+test('playlist edge scrolling cancels its pending frame on every exit', t => {
+  const { ui, viewport, head, line, dataTransfer, source, over } = scrollablePlaylist(t);
+  const [reorderDragover] = getEventListeners(viewport, 'dragover');
+  for (const exit of ['dragleave', 'dragend', 'blur', 'drop', 'destroy']) {
+    event(source, 'dragstart', { dataTransfer });
+    over(head, 115);
+    over(head, 116);
+    event(viewport, 'dragleave', { relatedTarget: source });
+    assert.equal(ui.frames.size, 1);
+    assert.equal(viewport.classList.contains('is-drag-scrolling'), true);
+    if (exit === 'destroy') ui.destroy();
+    else if (exit === 'blur') event(ui.win, exit);
+    else if (exit === 'dragend') event(ui.doc, exit);
+    else if (exit === 'drop') event(source, exit, { dataTransfer });
+    else event(viewport, exit, { relatedTarget: ui.doc.body });
+    assert.equal(ui.frames.size, 0, exit);
+    assert.equal(viewport.classList.contains('is-drag-scrolling'), false, exit);
+    assert.doesNotMatch(line.className, /is-visible/, exit);
+  }
+  assert.equal(getEventListeners(viewport, 'dragover').includes(reorderDragover), false);
+  assert.equal(getEventListeners(viewport, 'scroll').length, 0);
+  assert.equal(getEventListeners(ui.doc, 'dragend').length, 0);
+  assert.equal(getEventListeners(ui.win, 'blur').length, 0);
+});
+
+test('only accepted playlist copies scroll, with no reorder marker or move effect', t => {
+  const { ui, viewport, head, line, over } = scrollablePlaylist(t);
+  const nonMedia = over(head, 115);
+  assert.equal(nonMedia.defaultPrevented, false);
+  assert.equal(nonMedia.cancelBubble, false);
+  assert.equal(ui.frames.size, 0);
+  const files = { types: ['Files'] };
+  event(head, 'dragover', { dataTransfer: files, clientY: 115 });
+  ui.step();
+  assert.ok(viewport.scrollTop < 144);
+  assert.equal(files.dropEffect, 'copy');
+  assert.doesNotMatch(line.className, /is-visible/);
+  event(viewport, 'drop', { dataTransfer: files });
+  assert.equal(ui.frames.size, 0);
+  const copy = dragTransfer();
+  copy.setData(COMPUTER_DRAG_TYPE, JSON.stringify({ kind: 'tracks', items: [{ ref: 'Track 0' }],
+    source: { list: 'playlist', playlistId: 'other' } }));
+  const before = viewport.scrollTop;
+  event(viewport, 'dragover', { dataTransfer: copy, clientY: 488 });
+  ui.step();
+  assert.ok(viewport.scrollTop > before);
+  assert.equal(copy.dropEffect, 'copy');
+  assert.doesNotMatch(line.className, /is-visible/);
+  event(viewport, 'dragleave');
+  assert.equal(ui.frames.size, 0);
+});
 
 test('dragging inside a playlist moves the row and a multi-selected block', (t) => {
   const ui = setup(t, [song('Song A'), song('Song B'), song('Song C'), song('Song D'), song('Song E')]);
@@ -513,6 +669,51 @@ test('Delete and Backspace remove the playlist selection and skip the rename fie
   assert.deepEqual(refsOf(refilled.id), ['Song A', 'Song B']);
   event(input, 'keydown', { key: 'Enter' });
   assert.equal(computerSessionPlaylist(refilled.id).name, 'Renamed');
+});
+
+test('pointer reorders release playlist focus while Alt+Arrow keeps focus on the moved track', t => {
+  const ui = setup(t, [song('A'), song('B'), song('C')]);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: [{ ref: 'A' }, { ref: 'B' }, { ref: 'C' }] });
+  openPlaylist(ui.host, list.id);
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  for (const focusButton of [false, true]) {
+    const [first, , last] = fileRows(viewport);
+    (focusButton ? klass(first, 'computer-playlist-remove') : first).focus();
+    const dataTransfer = dragTransfer();
+    event(first, 'dragstart', { dataTransfer });
+    event(last, 'dragover', { dataTransfer });
+    event(last, 'drop', { dataTransfer });
+    assert.equal(viewport.contains(ui.doc.activeElement), false);
+    assert.equal(viewport.classList.contains('is-reordering'), true);
+    event(viewport, 'pointermove');
+    assert.equal(viewport.classList.contains('is-reordering'), false);
+  }
+  fileRows(viewport)[0].focus();
+  for (const [key, index] of [['ArrowDown', 1], ['ArrowUp', 0]]) {
+    event(ui.doc.activeElement, 'keydown', { key, altKey: true });
+    assert.equal(ui.doc.activeElement === fileRows(viewport)[index], true, key);
+    assert.equal(columnText(ui.doc.activeElement, 'title'), 'A');
+  }
+});
+
+test('Delete still removes the selected block immediately after a pointer reorder', t => {
+  const ui = setup(t, [song('A'), song('B'), song('C'), song('D')]);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: ['A', 'B', 'C', 'D'].map(ref => ({ ref })) });
+  openPlaylist(ui.host, list.id);
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  const [first, second] = fileRows(viewport);
+  event(first, 'click', { ctrlKey: true });
+  event(second, 'click', { shiftKey: true });
+  const dataTransfer = dragTransfer();
+  event(first, 'dragstart', { dataTransfer });
+  event(viewport, 'drop', { dataTransfer });
+  assert.deepEqual(refsOf(list.id), ['C', 'D', 'A', 'B']);
+  assert.equal(ui.doc.activeElement, viewport);
+  checkSelection(ui.host, [2, 3]);
+  event(ui.doc.activeElement, 'keydown', { key: 'Delete' });
+  assert.deepEqual(refsOf(list.id), ['C', 'D']);
 });
 
 test('Alt+Arrow reorders playlist rows and the row controls are a grip plus x', (t) => {
@@ -958,6 +1159,36 @@ test('Recently Added drops onto the Favorites pill', async (t) => {
   await idle();
   assert.equal(isFavorite('computer:Film'), true);
   assert.match(walk(ui.host).map((node) => node.textContent).join('\n'), /Added 1 item to Favorites/);
+});
+
+test('Computer Favorites scrolls per dragover without RAF and drops at the top visible index', async t => {
+  const items = Array.from({ length: 20 }, (_, i) => song('Song ' + i));
+  const ui = await starred(t, items);
+  addFavorites(items.map(entry => makeComputerItem(entry)));
+  await idle();
+  delete ui.win.requestAnimationFrame;
+  event(favoriteChip(ui.host), 'click');
+  ui.flush();
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  const head = walk(viewport).find(node => node.tagName === 'THEAD');
+  box(viewport, 100, viewport.clientHeight);
+  box(head, 100, 36);
+  viewport.scrollHeight = 36 + items.length * 36;
+  viewport.scrollTop = 144;
+  const source = fileRows(viewport)[8];
+  const title = columnText(source, 'title');
+  const dataTransfer = dragTransfer();
+  event(source, 'dragstart', { dataTransfer });
+  event(viewport, 'dragover', { dataTransfer, clientY: 494 });
+  assert.ok(viewport.scrollTop > 144);
+  event(head, 'dragover', { dataTransfer, clientY: 110 });
+  event(head, 'dragover', { dataTransfer, clientY: 110 });
+  assert.ok(viewport.scrollTop < 144);
+  assert.equal(ui.frames.size, 0);
+  assert.equal(klass(viewport, 'computer-drop-line').getAttribute('data-drop-index'), '3');
+  event(head, 'drop', { dataTransfer, clientY: 110 });
+  const moved = fileRows(viewport).find(row => Number(row.dataset.index) === 3);
+  assert.equal(columnText(moved, 'title'), title);
 });
 
 test('Computer Favorites rows reorder and the order survives a reload', async (t) => {

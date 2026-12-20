@@ -1908,7 +1908,21 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.computer-reorder-host { position: relative; }
+.computer-reorder-host {
+  position: relative;
+  scrollbar-gutter: stable;
+}
+
+/* Leave scrollTop writable while Chromium's native drag scroll is disabled. */
+.computer-reorder-host.is-drag-scrolling {
+  overflow-y: hidden;
+  overscroll-behavior-y: contain;
+}
+
+/* Chromium can otherwise scroll an ancestor at the browser's edge. */
+:is(html, body, .computer-root):has(.computer-reorder-host.is-drag-scrolling) {
+  overflow-y: hidden;
+}
 
 .computer-drop-line {
   display: none;
@@ -1953,9 +1967,14 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   cursor: pointer;
 }
 
-.computer-table-playlist tr:hover .computer-playlist-remove,
-.computer-table-playlist tr:focus-within .computer-playlist-remove,
-.computer-playlist-remove:hover,
+@media (hover: hover) {
+  .computer-reorder-host:not(.is-reordering) .computer-table-playlist :is(tr:hover .computer-playlist-remove, .computer-playlist-remove:hover) {
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+}
+
+.computer-table-playlist tr:focus-visible .computer-playlist-remove,
 .computer-playlist-remove:focus-visible {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 16%, transparent);

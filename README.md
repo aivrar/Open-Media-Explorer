@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.79 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.79/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.79/WorldMediaWindows-0.2.79-portable.zip)
-&middot; [What's new in v0.2.79](docs/RELEASE_NOTES_0.2.79.md)
+[**Download v0.2.80 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.80/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.80/WorldMediaWindows-0.2.80-portable.zip)
+&middot; [What's new in v0.2.80](docs/RELEASE_NOTES_0.2.80.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.79:** **Consistent Hover-Only Computer Card Controls (Issue #10)**
-> (unstarred Favorite buttons on Computer media cards now hide at rest and fade in on hover or keyboard focus right alongside the Rename and EQ buttons - even on hybrid mouse+touch Windows systems - while keeping active favorites, pinned EQ badges, touch-only access, high contrast, and reduced motion intact).
-> See the [v0.2.79 Release Notes](docs/RELEASE_NOTES_0.2.79.md)
+> **New in v0.2.80:** **Steady Now Playing Video Layout, Upward Playlist Drag Scroll, Clean Remove `X` & Alphabetical Smart Playlists (Issue #10)**
+> (the floating video dock no longer moves, shrinks, or forces scrollbars on the wide Now Playing LED/Wiki info card, playlist drag-and-drop now auto-scrolls smoothly both up past the sticky header and down, the `X` remove button no longer stays highlighted after mouse reordering, and Smart Playlist artist/genre choices now sort alphabetically by default).
+> See the [v0.2.80 Release Notes](docs/RELEASE_NOTES_0.2.80.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

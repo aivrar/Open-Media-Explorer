@@ -2171,7 +2171,7 @@ test('only the Wikipedia exit and conversion badge chevrons animate, and the bac
   assert.match(css, /\.np-root \{[^}]*container: np \/ size;/);
   assert.match(css, /\.np-art \{[^}]*width: clamp\(150px, min\(42cqw, 68cqh\), 1280px\);/);
   assert.match(css, /\.np-title \{[^}]*font-size: clamp\(22px, [\d.]+cqmin, 88px\);/);
-  assert.match(css, /\.np-scroll \{[^}]*padding-bottom: var\(--video-clearance\);/);
+  assert.match(css, /@container np \(max-width: 760px\) \{[^{}]*\.np-scroll::after \{\s*content: "";\s*flex: 0 0 var\(--video-clearance\);/);
 });
 
 test('Surprise bar groups controls cleanly and places optional status on its own line', async () => {
@@ -3129,9 +3129,9 @@ test('the styles: the bottom Surprise bar, the options button, the plate, and th
   assert.match(css, /\.np-root \{[^}]*display: flex;\s*flex-direction: column;/);
   assert.match(css, /\.np-scroll \{[^}]*flex: 1 1 auto;\s*min-height: 0;/);
   assert.match(css, /\.np-surprise \{[^}]*border-top: 1px solid var\(--border\);[^}]*border-bottom: 0;/);
-  assert.match(css, /\.np-surprise \{[^}]*margin-bottom: min\(var\(--video-clearance\),/);
-  assert.match(css, /#app\.has-video \.np-surprise \{\s*padding-right: min\(calc\(var\(--video-w, 0px\) \+ 24px\), max\(18px, calc\(100cqw - 220px\)\)\);/);
-  assert.match(css, /#app\.has-video \.np-surprise \{[^}]*padding-right: calc\(var\(--video-w, 0px\) \+ 34px\);/);
+  assert.match(css, /\.np-surprise \{[^}]*height: var\(--np-surprise-h\);/);
+  assert.match(css, /\.np-surprise-area \{[^}]*flex-wrap: wrap;[^}]*min-width: 0;[^}]*max-height: 100%;[^}]*overflow-y: auto;/);
+  assert.match(css, /#view-host\[data-mode="now-playing"\] ~ #video-dock:not\(:fullscreen\) \{[^}]*--np-dock-offset: calc\(var\(--wide-waveform-h, 0px\) \+ var\(--np-surprise-h, 0px\)\);[^}]*bottom: calc\(var\(--np-dock-bottom\) \+ var\(--video-gap\)\);/);
   assert.match(css, /\.np-options-btn \{[^}]*position: absolute;\s*top: 10px;\s*right: 12px;\s*z-index: 3;[^}]*width: 32px;\s*height: 32px;/);
   assert.match(css, /\.np-backdrop \{[^}]*opacity: var\(--np-cover-opacity, 0\.6\);/);
   assert.match(css, /\.np-info \{[^}]*padding: [^;]+;\s*border-radius: [^;]+;/, 'the plate never moves the layout');
@@ -3142,18 +3142,43 @@ test('the styles: the bottom Surprise bar, the options button, the plate, and th
   assert.doesNotMatch(sheet, /backdrop-filter/);
 });
 
-test('Now Playing .np-info contains overflow cleanly inside its rounded card when video dock caps height', async () => {
+test('Issue 10: floating video and drawer travel cannot resize the wide Now Playing grid or force scrolling', async () => {
+  const css = await read('src/styles/now-playing.css');
+  const rules = cssRules(css);
+  const stacked = '@container np (max-width: 760px)';
+  for (const { media, selectors, decls } of rules) {
+    if (media === stacked) continue;
+    for (const selector of selectors) {
+      if (!/\.np-(?:root|scroll|layout|art|info|meter|wiki)\b/.test(selector)) continue;
+      assert.doesNotMatch(selector, /has-video|video-large|is-mpv|video-switching|data-video-clearance/);
+      for (const value of decls.values()) assert.doesNotMatch(value, /var\(--video-/, selector);
+      for (const axis of ['overflow', 'overflow-x', 'overflow-y']) {
+        assert.notEqual(decls.get(axis), 'scroll', selector);
+      }
+    }
+  }
+  // The grid loses the interpolated drawer height. Cancel it for the loaded
+  // wide tab, including the two-row footer, without changing the drawer.
+  assert.match(css, /@media \(width > 760px\) \{\s*#app\.has-player:not\(\.player-collapsed\) \.np-root\[data-state="playing"\] \{\s*height: calc\(100% \+ var\(--player-h\) - var\(--np-drawer-h, 74px\)\);\s*max-height: 100%;/);
+  assert.match(css, /#app\.player-stacked \{ --np-drawer-h: 120px; \}/);
+  assert.match(css, /#app\.has-capture-only \{ --np-drawer-h: 72px; \}/);
+  assert.doesNotMatch(css, /#app\.has-video[^{}]*\.np-surprise/);
+  assert.match(css, /@container np-details \(width >= 30em\) \{[^{}]*\.np-facts \{\s*grid-template-columns: repeat\(2, max-content minmax\(0, 1fr\)\);/);
+});
+
+test('Now Playing shrinks the Wiki body first and contains short-window overflow inside the rounded card', async () => {
   const css = await read('src/styles/now-playing.css');
   const wide = css.match(/@container np \(width > 760px\) \{([\s\S]*?)\n\}/)?.[1];
   assert.ok(wide, 'wide container block exists');
   const infoRule = wide.match(/\.np-info \{([^}]*)\}/)?.[1];
   assert.ok(infoRule, '.np-info rule in wide container exists');
   assert.match(infoRule, /max-height: 100%;/);
+  assert.match(infoRule, /min-height: 0;/);
   assert.match(infoRule, /overflow-y: auto;/);
   assert.match(infoRule, /overscroll-behavior: contain;/);
+  assert.match(wide, /\.np-art \{[^}]*max-width: max\(0px, calc\(100cqh - var\(--np-surprise-h, 0px\) - var\(--wide-waveform-h, 0px\)/);
+  assert.match(wide, /\.np-wiki > \.np-wiki-body \{\s*flex: 0 1 auto;\s*min-height: 4\.5em;/);
   assert.match(css, /\.np-meter\[hidden\] \{ display: none; \}/);
-  assert.match(css, /#app\.has-video\.video-large \.np-info \{[^}]*gap: clamp\(8px, 1\.4cqmin, 24px\);/);
-  assert.match(css, /#app\.has-video\.video-large \.np-meter \.np-meter-canvas \{[^}]*height: clamp\(56px, 8cqmin, 160px\);/);
 });
 
 /* ---------------- Embedded pictures (issue #6) ---------------- */
