@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.83 (2026-12-20)
+
+**Hardened MPV Install & Version Probe (Issue #11):**
+Fixed false `"mpv version output is invalid."` failures during MPV setup on Windows by passing `--no-config` and case-insensitively stripping `MPV_VERBOSE`/`MPV_LEAK_REPORT`/`MPV_HOME` during `mpv --version` probing, parsing verbose `[cplayer]` prefixes, BOMs, CRLF, leading warnings, and `stderr` fallback (with bounded 64 KiB stream caps), retrying transient Windows antivirus `PermissionError` locks, falling back to verified sibling `mpv.com` when GUI `mpv.exe` returns exit code `0` with empty/unparseable output, preferring sibling `mpv.exe` on Windows `PATH`, and reporting distinct safe error messages for empty output, invalid banners, and nonzero exits.
+[Release notes](../RELEASE_NOTES_0.2.83.md)
+
 ## v0.2.82 (2026-12-20)
 
 **Balanced Equal-Weight Smart Playlists & Zero-Shift Tuner Tone Knobs (Issue #10):**

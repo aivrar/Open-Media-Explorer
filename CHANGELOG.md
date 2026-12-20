@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.83 - 2026-12-20
+
+MPV setup reliability release hardening `mpv --version` detection on Windows so installing or selecting MPV no longer triggers false version output errors (Issue #11).
+
+### Hardened MPV Install & Version Probe (Issue #11)
+- **Robust MPV version parsing, probe isolation, and `mpv.com` fallback (`worldmedia_mpv.py`, `tests_python/test_mpv.py`):** Passed `--no-config` and case-insensitively stripped `MPV_VERBOSE`, `MPV_LEAK_REPORT`, and `MPV_HOME` during version probing, capped stdout/stderr capture to 64 KiB per stream, parsed verbose `[cplayer]` prefixes, UTF-8 BOMs, CRLF, leading warnings, and `stderr` fallback while strictly rejecting non-mpv banners, added bounded retries for transient Windows antivirus `PermissionError` locks, added verified sibling `mpv.com` fallback when GUI-subsystem `mpv.exe` returns exit code `0` with empty/unparseable output (without masking nonzero exits), preferred sibling `mpv.exe` on Windows `PATH` when `shutil.which("mpv")` resolves `mpv.com`, and distinguished empty-output, invalid-output, and nonzero-exit probe failures cleanly without leaking paths or raw output.
+
 ## 0.2.82 - 2026-12-20
 
 Smart Playlist balance and Tuner Tone Knobs polish release giving each selected artist and genre equal weight in Smart Playlists and eliminating the horizontal pixel shift when toggling Tuner Tone Knobs (Issue #10).

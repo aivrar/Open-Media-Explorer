@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.82. Learn to install the app, browse ten public sources,
+It covers version 0.2.83. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.82
+## New in 0.2.16 to 0.2.83
+
+- **Hardened MPV Install & Version Probe (v0.2.83):**
+  MPV setup now isolates `mpv --version` with `--no-config` and clean MPV
+  environment overrides, parses verbose/prefixed/warning/stderr banners safely,
+  retries transient Windows antivirus file locks, and falls back to sibling
+  `mpv.com` when GUI `mpv.exe` returns empty console output.
 
 - **Balanced Smart Playlists & Zero-Shift Tuner Tone Knobs (v0.2.82):**
   Every selected Artist/Band and Genre in Smart Playlists now receives an equal

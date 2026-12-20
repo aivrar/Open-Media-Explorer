@@ -24,6 +24,7 @@ import hmac
 import json
 import math
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -55,9 +56,10 @@ MAX_ARCHIVE_FILES = 5000
 MAX_ARCHIVE_EXPANDED_BYTES = 1024 * 1024 * 1024
 TAR_OUTPUT_LIMIT = 8 * 1024 * 1024
 PROBE_TIMEOUT = 15
+PROBE_OUTPUT_LIMIT = 64 * 1024
 LISTING_TIMEOUT = 30
 EXTRACT_TIMEOUT = 120
-USER_AGENT = "WorldMediaWindows/0.2.82"
+USER_AGENT = "WorldMediaWindows/0.2.83"
 ALLOWED_CONTENT_TYPES = frozenset({
     "application/x-7z-compressed",
     "application/octet-stream",
@@ -76,7 +78,14 @@ _TAR_LISTING_RE = re.compile(
     r"\s+[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4})"
     r" (?P<name>.+)$"
 )
-_VERSION_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
+_VERSION_BANNER_RE = re.compile(
+    r"^[ \t]*(?:\ufeff[ \t]*)?(?:\[[A-Za-z0-9_./-]{1,64}\][ \t]+)?mpv[ \t]+"
+    r"(?P<version>[A-Za-z0-9][A-Za-z0-9._+-]{0,127})"
+    r"(?=[ \t]|\Z)"
+)
+_VERSION_TOKEN_RE = re.compile(
+    r"(?:v?[0-9]+(?:[._+-][A-Za-z0-9._+-]+)?|git-[A-Za-z0-9][A-Za-z0-9._+-]*|unknown)"
+)
 _TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _TEMP_PREFIXES = (".staging-mpv-", ".download-mpv-", ".previous-mpv-")
 
@@ -136,6 +145,10 @@ class ProbeResult:
     ready: bool
     version: str | None
     reason: str | None = None
+
+    @classmethod
+    def failure(cls, reason: str) -> ProbeResult:
+        return cls(False, None, safe_message(reason))
 
 
 @dataclass(slots=True)
@@ -268,43 +281,157 @@ def managed_directory(paths: RuntimePaths, destination: str) -> tuple[Path, str,
     return root, source, boundary
 
 
-def _version_from_output(stdout: str) -> str | None:
-    if not stdout.startswith("mpv "):
-        return None
-    first = stdout.splitlines()[0].strip()
-    parts = first.split()
-    if len(parts) >= 2 and _VERSION_TOKEN_RE.fullmatch(parts[1]):
-        return parts[1]
-    return first[:200]
+def _version_from_output(stdout: str, stderr: str = "") -> str | None:
+    for output in (stdout, stderr):
+        if len(output) > PROBE_OUTPUT_LIMIT:
+            continue
+        for line in output.split("\n"):
+            banner = _VERSION_BANNER_RE.match(line.rstrip("\r"))
+            if banner:
+                version = banner.group("version")
+                if _VERSION_TOKEN_RE.fullmatch(version):
+                    return version
+    return None
 
 
-def probe_mpv(mpv_path: Path, runner: Callable = subprocess.run, *, managed: bool = False) -> ProbeResult:
-    if managed and _is_reparse(mpv_path):
-        return ProbeResult(False, None, "Managed mpv.exe cannot be a link.")
-    if not mpv_path.is_file():
-        return ProbeResult(False, None, "mpv.exe was not found.")
-    command = [str(mpv_path), "--version"]
+def _mpv_sibling(path: Path, suffix: str) -> Path | None:
+    sibling = path.with_suffix(suffix)
     try:
-        completed = runner(
-            command,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=PROBE_TIMEOUT,
-            stdin=subprocess.DEVNULL,
-            shell=False,
-            creationflags=_windows_process_flags(),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ProbeResult(False, None, "mpv version probe could not run.")
-    if getattr(completed, "returncode", 1) != 0:
-        return ProbeResult(False, None, "mpv version probe returned an error.")
-    version = _version_from_output(getattr(completed, "stdout", "") or "")
-    if not version:
-        return ProbeResult(False, None, "mpv version output is invalid.")
-    return ProbeResult(True, version)
+        if (path.is_file() and sibling.is_file() and not _is_reparse(sibling)
+                and sibling.resolve(strict=True).parent == path.resolve(strict=True).parent):
+            return sibling
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+def _probe_env() -> dict[str, str]:
+    blocked = {"mpv_verbose", "mpv_leak_report", "mpv_home"}
+    return {name: value for name, value in os.environ.items() if name.casefold() not in blocked}
+
+
+def _capture_version(command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess:
+    process = subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        shell=False, creationflags=_windows_process_flags(), env=env,
+    )
+    deadline = time.monotonic() + PROBE_TIMEOUT
+    results: queue.SimpleQueue = queue.SimpleQueue()
+
+    def read_stream(pipe, name: str) -> None:
+        try:
+            with pipe:
+                output = pipe.read(PROBE_OUTPUT_LIMIT + 1)
+        except OSError:
+            results.put((name, None))
+        else:
+            results.put((name, output))
+
+    # Read both pipes concurrently. Keep the deadline even if a child inherits a pipe.
+    output = {}
+    try:
+        for name, pipe in (("stdout", process.stdout), ("stderr", process.stderr)):
+            threading.Thread(target=read_stream, args=(pipe, name), daemon=True).start()
+        for _ in range(2):
+            try:
+                name, data = results.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise subprocess.TimeoutExpired(command, PROBE_TIMEOUT) from None
+            if data is None:
+                raise subprocess.SubprocessError("mpv version output could not be read.")
+            if len(data) > PROBE_OUTPUT_LIMIT:
+                raise OverflowError
+            output[name] = data.decode("utf-8", "replace")
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        return subprocess.CompletedProcess(command, code, output["stdout"], output["stderr"])
+    finally:
+        if process.poll() is None:
+            try:
+                process.kill()
+                process.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+
+def _run_version_probe(
+    path: Path, runner: Callable, env: dict[str, str], *, staged: bool,
+) -> subprocess.CompletedProcess:
+    # Windows scanners can briefly lock a freshly extracted executable.
+    retries = 2 if staged else 0
+    command = [str(path), "--no-config", "--version"]
+    while True:
+        try:
+            if runner is subprocess.run:
+                return _capture_version(command, env)
+            return runner(
+                command,
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=PROBE_TIMEOUT,
+                stdin=subprocess.DEVNULL,
+                shell=False,
+                creationflags=_windows_process_flags(),
+                env=env,
+            )
+        except OSError as error:
+            winerror = getattr(error, "winerror", None)
+            locked = os.name == "nt" and (
+                winerror in (5, 32) or (winerror is None and isinstance(error, PermissionError))
+            )
+            if not retries or not locked:
+                raise
+            retries -= 1
+            time.sleep(0.2)
+            if not path.is_file() or _is_reparse(path):
+                raise
+
+
+def probe_mpv(
+    mpv_path: Path, runner: Callable = subprocess.run, *, managed: bool = False, staged: bool = False,
+) -> ProbeResult:
+    env = _probe_env()
+    try:
+        path = mpv_path.absolute()
+    except OSError:
+        return ProbeResult.failure("mpv version probe could not run.")
+    while True:
+        try:
+            linked = _is_reparse(path)
+            if linked and (managed or path.suffix.casefold() == ".com"):
+                reason = "Managed mpv.exe cannot be a link." if managed else "mpv executable cannot be a link."
+                return ProbeResult.failure(reason)
+            if not path.is_file():
+                return ProbeResult.failure("mpv.exe was not found.")
+            completed = _run_version_probe(path, runner, env, staged=staged)
+        except OverflowError:
+            return ProbeResult.failure("mpv version output is too large.")
+        except (OSError, subprocess.SubprocessError):
+            return ProbeResult.failure("mpv version probe could not run.")
+        code = getattr(completed, "returncode", 1)
+        if type(code) is not int or not -(2**31) <= code < 2**32:
+            return ProbeResult.failure("mpv version probe returned an error.")
+        if code != 0:
+            return ProbeResult.failure(f"mpv version probe returned an error (exit {code}).")
+        stdout = getattr(completed, "stdout", "") or ""
+        stderr = getattr(completed, "stderr", "") or ""
+        if max(len(stdout), len(stderr)) > PROBE_OUTPUT_LIMIT:
+            return ProbeResult.failure("mpv version output is too large.")
+        version = _version_from_output(stdout, stderr)
+        if version:
+            return ProbeResult(True, version)
+        # The GUI executable may only expose console output through mpv.com.
+        sibling = None
+        if not linked and path.name.casefold() == "mpv.exe" and not _is_reparse(path):
+            sibling = _mpv_sibling(path, ".com")
+        if sibling is not None:
+            path = sibling
+            continue
+        if stdout.strip() or stderr.strip():
+            return ProbeResult.failure("mpv version output is invalid.")
+        return ProbeResult.failure("mpv version probe returned empty output.")
 
 
 def _override_candidate() -> MpvCandidate | None:
@@ -364,13 +491,16 @@ def discovery_candidates(paths: RuntimePaths | None = None) -> list[MpvCandidate
             candidates.append(user)
     system = shutil.which("mpv") or shutil.which("mpv.exe")
     if system:
-        candidates.append(MpvCandidate("PATH", Path(system), False))
+        executable = Path(system)
+        if executable.name.casefold() == "mpv.com":
+            executable = _mpv_sibling(executable, ".exe") or executable
+        candidates.append(MpvCandidate("PATH", executable, False))
     unique: list[MpvCandidate] = []
     seen: set[str] = set()
     for candidate in candidates:
         try:
             key = str(candidate.mpv_path.resolve()).casefold()
-        except OSError:
+        except (OSError, RuntimeError):
             key = str(candidate.mpv_path).casefold()
         if key not in seen:
             seen.add(key)
@@ -389,7 +519,7 @@ def discover_mpv(
         if probe.ready:
             try:
                 located = str(candidate.mpv_path.resolve())
-            except OSError:
+            except (OSError, RuntimeError):
                 located = str(candidate.mpv_path)
             return MpvStatus(
                 state="ready",
@@ -1213,7 +1343,7 @@ def install_managed(
         if progress:
             progress(0.84)
         payload, executable = _locate_staged_executable(staging)
-        probe = probe_mpv(executable, runner, managed=True)
+        probe = probe_mpv(executable, runner, managed=True, staged=True)
         if not probe.ready:
             raise MpvError(probe.reason or "Staged mpv failed its version probe.", code="PROBE_FAILED")
         if cancellation.is_set():

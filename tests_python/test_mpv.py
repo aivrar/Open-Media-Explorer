@@ -10,6 +10,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -31,6 +32,7 @@ from worldmedia_mpv import (
     GITHUB_REPOSITORY,
     MAX_ARCHIVE_EXPANDED_BYTES,
     MAX_ARCHIVE_FILES,
+    PROBE_OUTPUT_LIMIT,
     SEVEN_ZIP_MAX_BYTES,
     SEVEN_ZIP_MIN_BYTES,
     SEVEN_ZIP_RELEASE_API,
@@ -43,8 +45,10 @@ from worldmedia_mpv import (
     _extract_with_7zip,
     _find_local_7zip,
     _activate_payload,
+    _probe_env,
     _run_captured,
     _safe_remove_tree,
+    _version_from_output,
     audit_tar_listing,
     discover_mpv,
     discovery_candidates,
@@ -993,6 +997,25 @@ class SevenZipFallbackTests(TempRuntimeTest):
 
 
 class ManagedInstallTests(TempRuntimeTest):
+    def test_staged_probe_retries_lock_then_uses_console_banner_for_exe(self) -> None:
+        content = make_package({"pkg/mpv.exe": b"gui", "pkg/mpv.com": b"console"})
+        runner = mock.Mock(side_effect=[
+            PermissionError("scanner lock"),
+            SimpleNamespace(returncode=0, stdout="", stderr=""),
+            SimpleNamespace(returncode=0, stdout="", stderr="[cplayer] mpv v0.42.0-test\n"),
+        ])
+        status, candidate, manifest = install_managed(
+            self.paths, "portable", connector=self.connector_for(content), runner=runner,
+            minimum_asset_size=1, maximum_asset_size=len(content) + 1,
+        )
+        self.assertEqual([Path(call.args[0][0]).name for call in runner.call_args_list],
+                         ["mpv.exe", "mpv.exe", "mpv.com"])
+        self.assertEqual(status.state, "ready")
+        self.assertEqual(status.version, "v0.42.0-test")
+        self.assertEqual(manifest["version"], status.version)
+        self.assertEqual(candidate.mpv_path.name, "mpv.exe")
+        self.assertEqual(candidate.mpv_path.read_bytes(), b"gui")
+
     def test_install_verifies_digest_extracts_with_tar_and_activates(self) -> None:
         content = make_package()
         progress = []
@@ -1097,7 +1120,7 @@ class ManagedInstallTests(TempRuntimeTest):
         content = make_package()
 
         def incapable(command, **_kwargs):
-            return SimpleNamespace(returncode=1, stdout="", stderr="no")
+            return SimpleNamespace(returncode=1, stdout="mpv v1", stderr=f"{managed} token=private")
 
         with self.assertRaises(MpvError) as error:
             install_managed(
@@ -1109,6 +1132,7 @@ class ManagedInstallTests(TempRuntimeTest):
                 maximum_asset_size=len(content) + 1,
             )
         self.assertEqual(error.exception.code, "PROBE_FAILED")
+        self.assertEqual(str(error.exception), "mpv version probe returned an error (exit 1).")
         self.assertEqual((managed / "mpv.exe").read_bytes(), b"old-mpv")
         self.assertEqual((managed / "marker.txt").read_text(encoding="utf-8"), "keep")
         tools = managed.parent
@@ -1247,34 +1271,245 @@ class DiscoveryTests(TempRuntimeTest):
         path.write_bytes(b"exe")
         return path
 
-    def test_probe_requires_mpv_banner_and_does_not_use_a_shell(self) -> None:
+    def test_version_banner_handles_verbose_warnings_bom_and_stderr(self) -> None:
+        verbose = ("[cplayer] Command line options: '--version'\r\n"
+                   "[cplayer] mpv v0.42.0-269-gafd386480 Copyright\n")
+        for stdout, stderr, expected in (
+            ("mpv v0.42.0-269-gafd386480 Copyright mpv", "", "v0.42.0-269-gafd386480"),
+            (verbose, "", "v0.42.0-269-gafd386480"),
+            ("\ufeff\r\n  DLL warning\n \t\ufeff  mpv 0.39.0 Copyright\n", "", "0.39.0"),
+            ("\n  [cplayer]\tmpv unknown  \n", "", "unknown"),
+            ("mpv git-2026-12-10-abcdef\r\n", "", "git-2026-12-10-abcdef"),
+            ("driver warning", verbose, "v0.42.0-269-gafd386480"),
+            ("", "\ufeffmpv v1.0+build", "v1.0+build"),
+            ("mpv (custom) token=private", "mpv v2", "v2"),
+            ("mpv v1", "mpv v2", "v1"),
+        ):
+            with self.subTest(stdout=stdout, stderr=stderr):
+                self.assertEqual(_version_from_output(stdout, stderr), expected)
+        for invalid in (
+            "ffmpeg version 7.1", "Error: mpv not found", "something mpv 1.0", "mpv.exe v1",
+            "[cplayer] not mpv v1", "mpv not found", "mpv", "mpv   ", "[tag] mpv\t",
+            "[tag]mpv v1", "[[tag] mpv v1", "[Error: not mpv] mpv v1", "\x1bmpv v1",
+            "warning\x0bmpv v1", "mpv (custom) C:\\private token=private", "mpv v1<script>",
+            "mpv v1\0trailing", "mpv 1fake", "mpv v1" + "a" * 129,
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(_version_from_output(invalid, invalid))
+
+    def test_version_banner_rejects_oversized_and_malformed_output(self) -> None:
+        huge = "[" * 2_000_000 + "] mpv v1"
+        self.assertIsNone(_version_from_output(huge, huge))
+        self.assertEqual(_version_from_output(huge, "mpv v2"), "v2")
+        for line in (" " * (PROBE_OUTPUT_LIMIT - 1) + "x", "[" * PROBE_OUTPUT_LIMIT):
+            self.assertIsNone(_version_from_output(line))
+
+    def test_probe_environment_filters_keys_case_insensitively(self) -> None:
+        essential = {"SystemRoot": "root", "Path": "bin", "TEMP": "temp", "WINDIR": "windows"}
+        ambient = {**essential, "mpv_verbose": "1", "mPv_LeAk_RePoRt": "1", "Mpv_Home": "private"}
+        with mock.patch("worldmedia_mpv.os.environ", ambient):
+            self.assertEqual(_probe_env(), essential)
+        self.assertIn("Mpv_Home", ambient)
+
+    def test_probe_ignores_user_config_and_environment_and_does_not_use_a_shell(self) -> None:
         executable = self.write_exe(self.base / "bin" / "mpv.exe")
-        seen = {}
-
-        def runner(command, **kwargs):
-            seen["command"] = command
-            seen["kwargs"] = kwargs
-            return SimpleNamespace(returncode=0, stdout="mpv v0.40.0-365-gafd386480c Copyright\n", stderr="")
-
-        probe = probe_mpv(executable, runner)
+        self.write_exe(executable.with_suffix(".com"))
+        runner = mock.Mock(wraps=capable_runner)
+        overrides = {"MPV_VERBOSE": "1", "MPV_LEAK_REPORT": "1", "MPV_HOME": str(self.base)}
+        with mock.patch.dict(os.environ, overrides):
+            probe = probe_mpv(executable, runner)
+            for name, value in overrides.items():
+                self.assertEqual(os.environ[name], value)
+                self.assertNotIn(name, runner.call_args.kwargs["env"])
+            for name in ("SYSTEMROOT", "PATH", "TEMP", "WINDIR"):
+                if name in os.environ:
+                    self.assertEqual(runner.call_args.kwargs["env"][name], os.environ[name])
         self.assertTrue(probe.ready)
-        self.assertEqual(probe.version, "v0.40.0-365-gafd386480c")
-        self.assertEqual(seen["command"], [str(executable), "--version"])
-        self.assertEqual(seen["kwargs"]["timeout"], 15)
-        self.assertIs(seen["kwargs"]["stdin"], subprocess.DEVNULL)
-        self.assertFalse(seen["kwargs"]["shell"])
-        self.assertEqual(seen["kwargs"]["creationflags"], subprocess.CREATE_NO_WINDOW)
-        bad = probe_mpv(executable, lambda command, **kwargs: SimpleNamespace(
-            returncode=0, stdout="ffmpeg version\n", stderr="",
-        ))
-        self.assertFalse(bad.ready)
-        failed = probe_mpv(executable, lambda command, **kwargs: SimpleNamespace(
-            returncode=1, stdout="mpv v1\n", stderr="",
-        ))
-        self.assertFalse(failed.ready)
+        self.assertEqual(probe.version, "v0.40.0-test")
+        runner.assert_called_once()
+        self.assertEqual(runner.call_args.args[0], [str(executable), "--no-config", "--version"])
+        kwargs = runner.call_args.kwargs
+        self.assertEqual(kwargs["timeout"], 15)
+        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertFalse(kwargs["shell"])
+        self.assertEqual(kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
+
+    def test_default_probe_captures_both_streams_with_a_byte_limit(self) -> None:
+        executable = self.write_exe(self.base / "mpv.exe")
+        popen = subprocess.Popen
+        for script, expected, reason in (
+            ("import sys; print('driver warning'); print('mpv v1', file=sys.stderr)", "v1", None),
+            (f"print('mpv v1'); print('x' * {PROBE_OUTPUT_LIMIT})", None, "mpv version output is too large."),
+            (f"import sys; print('x' * {PROBE_OUTPUT_LIMIT}, file=sys.stderr)", None,
+             "mpv version output is too large."),
+        ):
+            with self.subTest(script=script), mock.patch("worldmedia_mpv.subprocess.Popen") as launch:
+                launch.side_effect = lambda _command, **kwargs: popen([sys.executable, "-I", "-c", script], **kwargs)
+                probe = probe_mpv(executable)
+                self.assertEqual((probe.version, probe.reason), (expected, reason))
+                launch.assert_called_once()
+
+    def test_default_probe_timeout_stops_the_child_without_console_fallback(self) -> None:
+        executable = self.write_exe(self.base / "mpv.exe")
+        self.write_exe(executable.with_suffix(".com"))
+        popen = subprocess.Popen
+        processes = []
+
+        def slow_process(_command, **kwargs):
+            process = popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"], **kwargs)
+            processes.append(process)
+            return process
+
+        with mock.patch("worldmedia_mpv.PROBE_TIMEOUT", 0.2), mock.patch(
+            "worldmedia_mpv.subprocess.Popen", side_effect=slow_process,
+        ) as launch:
+            probe = probe_mpv(executable, managed=True, staged=True)
+            launch.assert_called_once()
+        self.assertEqual(probe.reason, "mpv version probe could not run.")
+        self.assertIsNotNone(processes[0].poll())
+
+    def test_probe_console_fallback_uses_identical_options_and_requires_success(self) -> None:
+        executable = self.write_exe(self.base / "mpv.EXE")
+        console = self.write_exe(executable.with_suffix(".com"))
+        for output, code, banner, expected in (
+            ("", 0, "[cplayer] mpv v1", "v1"),
+            ("warning", 0, "mpv v2", "v2"),
+            ("", 1, "mpv v3", None),
+            ("", 0, "ffmpeg version 7", None),
+        ):
+            with self.subTest(output=output, code=code, banner=banner):
+                runner = mock.Mock(side_effect=[
+                    SimpleNamespace(returncode=0, stdout=output, stderr=""),
+                    SimpleNamespace(returncode=code, stdout=banner, stderr=""),
+                ])
+                probe = probe_mpv(executable, runner, managed=True)
+                self.assertEqual(probe.version, expected)
+                self.assertEqual(probe.ready, expected is not None)
+                first, second = runner.call_args_list
+                self.assertEqual(first.args[0], [str(executable), "--no-config", "--version"])
+                self.assertEqual(second.args[0], [str(console), "--no-config", "--version"])
+                self.assertEqual(first.kwargs, second.kwargs)
+
+    def test_probe_never_uses_linked_console_or_bypasses_managed_exe_checks(self) -> None:
+        executable = self.base / "mpv.exe"
+        console = self.write_exe(executable.with_suffix(".com"))
+        runner = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=""))
+        self.assertFalse(probe_mpv(executable, runner, managed=True).ready)
+        executable.mkdir()
+        self.assertFalse(probe_mpv(executable, runner, managed=True).ready)
+        executable.rmdir()
+        self.write_exe(executable)
+        with mock.patch("worldmedia_mpv._is_reparse", side_effect=lambda path: path == executable):
+            self.assertFalse(probe_mpv(executable, runner, managed=True).ready)
+        runner.assert_not_called()
+        for managed in (False, True):
+            runner.reset_mock()
+            with mock.patch("worldmedia_mpv._is_reparse", side_effect=lambda path: path == console):
+                self.assertFalse(probe_mpv(executable, runner, managed=managed).ready)
+            runner.assert_called_once()
+
+    def test_probe_stops_after_primary_failure_even_with_console_sibling(self) -> None:
+        executable = self.write_exe(self.base / "mpv.exe")
+        self.write_exe(executable.with_suffix(".com"))
+        for code in (1, 0xC0000135):
+            for output in ("", "mpv v1"):
+                with self.subTest(code=code, output=output):
+                    runner = mock.Mock(return_value=SimpleNamespace(returncode=code, stdout=output, stderr=""))
+                    probe = probe_mpv(executable, runner)
+                    self.assertEqual(probe.reason, f"mpv version probe returned an error (exit {code}).")
+                    runner.assert_called_once()
+
+    def test_probe_does_not_use_a_console_for_an_exe_alias_or_directory(self) -> None:
+        alias = self.write_exe(self.base / "alias.exe")
+        self.write_exe(alias.with_suffix(".com"))
+        executable = self.write_exe(self.base / "mpv.exe")
+        executable.with_suffix(".com").mkdir()
+        for path in (alias, executable):
+            with self.subTest(path=path):
+                runner = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=""))
+                self.assertFalse(probe_mpv(path, runner).ready)
+                runner.assert_called_once()
+
+    def test_probe_retries_only_transient_staging_locks_and_stops_after_three_attempts(self) -> None:
+        executable = self.write_exe(self.base / "mpv.exe")
+        denied, busy, other = OSError(), OSError(), PermissionError()
+        denied.winerror, busy.winerror = 5, 32
+        other.winerror = 1314
+        for error, staged, attempts in (
+            (denied, True, 3), (busy, True, 3), (PermissionError(), True, 3),
+            (PermissionError(), False, 1), (FileNotFoundError(), True, 1), (other, True, 1),
+            (subprocess.TimeoutExpired(str(executable), 15), True, 1),
+        ):
+            with self.subTest(error=error, staged=staged), mock.patch("worldmedia_mpv.time.sleep") as sleep:
+                runner = mock.Mock(side_effect=error)
+                probe = probe_mpv(executable, runner, managed=True, staged=staged)
+                self.assertEqual(probe.reason, "mpv version probe could not run.")
+                self.assertEqual(runner.call_count, attempts)
+                self.assertEqual(sleep.call_args_list, [mock.call(0.2)] * (attempts - 1))
+
+    def test_probe_diagnostics_never_echo_paths_or_output(self) -> None:
+        executable = self.write_exe(self.base / "mpv.exe")
+        private = f"{executable} token=private"
+        for code, stdout, stderr, reason in (
+            (0, "", "", "mpv version probe returned empty output."),
+            (0, "ffmpeg version 7", private, "mpv version output is invalid."),
+            (0, "", private, "mpv version output is invalid."),
+            (7, "mpv v1", private, "mpv version probe returned an error (exit 7)."),
+            (private, "", "", "mpv version probe returned an error."),
+        ):
+            with self.subTest(reason=reason):
+                runner = mock.Mock(return_value=SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr))
+                probe = probe_mpv(executable, runner, managed=True, staged=True)
+                self.assertFalse(probe.ready)
+                self.assertEqual(probe.reason, reason)
+                runner.assert_called_once()
+
+    def test_path_prefers_exe_over_console_only_for_safe_sibling(self) -> None:
+        console = self.write_exe(self.base / "bin" / "mpv.COM")
+        with mock.patch("worldmedia_mpv.shutil.which", return_value=str(console)):
+            self.assertEqual(discovery_candidates(self.paths)[0].mpv_path, console)
+            console.with_suffix(".exe").mkdir()
+            self.assertEqual(discovery_candidates(self.paths)[0].mpv_path, console)
+            console.with_suffix(".exe").rmdir()
+            executable = self.write_exe(console.with_suffix(".exe"))
+            status, candidate = discover_mpv(self.paths, runner=capable_runner)
+            self.assertEqual(candidate.source, "PATH")
+            self.assertEqual(candidate.mpv_path, executable)
+            self.assertEqual(status.mpv_path, str(executable.resolve()))
+            with mock.patch("worldmedia_mpv._is_reparse", side_effect=lambda path: path == executable):
+                self.assertEqual(discovery_candidates(self.paths)[0].mpv_path, console)
+
+    def test_siblings_must_resolve_to_the_same_directory(self) -> None:
+        executable = self.write_exe(self.base / "bin" / "mpv.exe")
+        console = self.write_exe(executable.with_suffix(".com"))
+        resolve = Path.resolve
+
+        def resolve_elsewhere(path, **kwargs):
+            if path == console:
+                return self.base / "other" / console.name
+            return resolve(path, **kwargs)
+
+        with mock.patch.object(Path, "resolve", resolve_elsewhere):
+            runner = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=""))
+            self.assertFalse(probe_mpv(executable, runner).ready)
+            runner.assert_called_once()
+            with mock.patch("worldmedia_mpv.shutil.which", return_value=str(console)):
+                self.assertEqual(discovery_candidates(self.paths)[0].mpv_path, console)
+
+    def test_override_accepts_a_direct_console_path(self) -> None:
+        executable = self.write_exe(self.base / "mpv.exe")
+        console = self.write_exe(executable.with_suffix(".com"))
+        runner = mock.Mock(wraps=capable_runner)
+        with mock.patch.dict(os.environ, {"WORLDMEDIA_MPV_PATH": str(console)}):
+            status, candidate = discover_mpv(self.paths, runner=runner)
+        self.assertEqual((status.state, status.source, status.mpv_path), ("ready", "override", str(console.resolve())))
+        self.assertEqual(candidate.mpv_path, console)
+        self.assertEqual(runner.call_args.args[0][0], str(console))
+        runner.assert_called_once()
+        runner.reset_mock()
         with mock.patch("worldmedia_mpv._is_reparse", return_value=True):
-            linked = probe_mpv(executable, capable_runner, managed=True)
-        self.assertFalse(linked.ready)
+            self.assertFalse(probe_mpv(console, runner).ready)
+        runner.assert_not_called()
 
     def test_discovery_order_and_fallthrough(self) -> None:
         override = self.write_exe(self.base / "override" / "mpv.exe")
