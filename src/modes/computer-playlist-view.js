@@ -89,14 +89,16 @@ function smartBuilder(doc, source, submit) {
   heading.append(element(doc, 'strong', '', 'Smart Playlist'), segments('Playlist media type', [
     ['music', 'Music'], ['videos', 'Videos'], ['audiobooks', 'Audiobooks'], ['all', 'All'],
   ], value => {
+    if (mediaType === value) return;
     mediaType = value;
     artists.clear();
     genres.clear();
+    setMode(mode);
     refresh();
   }), label);
   const filters = element(doc, 'div', 'computer-smart-filters');
   function filter(name) {
-    const selected = new Set();
+    const selected = new Map();
     const section = element(doc, 'div', 'computer-smart-filter');
     const bar = element(doc, 'div', 'computer-smart-row');
     const clearButton = button('Clear', () => {
@@ -114,27 +116,34 @@ function smartBuilder(doc, source, submit) {
     list.setAttribute('aria-label', name);
     section.append(bar, search, list);
     filters.append(section);
-    let options = [];
+    let options = new Map();
     function clear() {
       selected.clear();
       search.value = '';
     }
     function draw() {
       clearButton.hidden = !selected.size;
+      const focused = list.contains(doc.activeElement) ? doc.activeElement.dataset?.facet : undefined;
       list.replaceChildren();
       list.scrollTop = 0;
       const query = normalizeCatalogKey(search.value.trim());
-      const visible = options.filter(option => option.key.includes(query));
+      // Keep a narrowed-out selection visible and removable without broadening the query.
+      const unavailable = Array.from(selected, ([key, name]) => ({ key, name, count: 0 }))
+        .filter(option => !options.has(option.key));
+      const visible = [...options.values(), ...unavailable].filter(option => option.key.includes(query));
       let offset = 0;
       function more() {
         const batch = visible.slice(offset, offset + 100);
         for (const option of batch) {
           const row = element(doc, 'label');
           const check = input('checkbox', option.name);
+          check.dataset.facet = option.key;
+          check.setAttribute('aria-description', option.count + ' available');
           check.checked = selected.has(option.key);
           check.addEventListener('change', () => {
-            if (check.checked) selected.add(option.key);
+            if (check.checked) selected.set(option.key, option.name);
             else selected.delete(option.key);
+            if (!option.count) draw();
             clearButton.hidden = !selected.size;
             summarize();
           });
@@ -154,12 +163,19 @@ function smartBuilder(doc, source, submit) {
       }
       more();
       if (!visible.length) list.append(element(doc, 'span', '', 'No results'));
+      if (focused !== undefined) {
+        const checkbox = Array.from(list.children, row => row.querySelector('input'))
+          .find(check => check?.dataset.facet === focused);
+        (checkbox || search).focus();
+      }
     }
     search.addEventListener('input', draw);
     return {
-      selected, clear,
+      clear,
+      get selected() { return selected.keys(); },
+      get hasSelection() { return selected.size > 0; },
       update(values) {
-        options = values;
+        options = new Map(values.map(option => [option.key, option]));
         draw();
       },
     };
@@ -172,6 +188,7 @@ function smartBuilder(doc, source, submit) {
   const slider = input('range', 'Playlist length');
   const amount = input('number', 'Target songs');
   const unit = element(doc, 'span');
+  const countUnit = () => mediaType === 'music' ? 'songs' : 'tracks';
   function setMode(value) {
     mode = value;
     const hours = mode === 'hours';
@@ -181,8 +198,8 @@ function smartBuilder(doc, source, submit) {
       field.step = hours ? '0.25' : '1';
       field.value = String(targets[mode]);
     }
-    amount.setAttribute('aria-label', hours ? 'Target hours' : 'Target songs');
-    unit.textContent = hours ? 'h' : 'songs';
+    amount.setAttribute('aria-label', hours ? 'Target hours' : 'Target ' + countUnit());
+    unit.textContent = hours ? 'h' : countUnit();
     syncTarget();
   }
   function syncTarget() {
@@ -204,7 +221,7 @@ function smartBuilder(doc, source, submit) {
     syncTarget();
   });
   setMode('count');
-  length.append(segments('Length target', [['count', 'Songs'], ['hours', 'Hours']], setMode), slider, amount, unit);
+  length.append(segments('Length target', [['count', 'Count'], ['hours', 'Hours']], setMode), slider, amount, unit);
   const footer = element(doc, 'div', 'computer-smart-row');
   const status = element(doc, 'span', 'computer-smart-summary');
   status.setAttribute('role', 'status');
@@ -242,6 +259,7 @@ function smartBuilder(doc, source, submit) {
       : 'About ' + totalDurationText(average * Math.min(matchCount, targets.count)) + ' for '
         + Math.min(matchCount, targets.count) + ' selected';
     status.textContent = matchCount + ' matching ' + noun + (matchCount === 1 ? '' : 's')
+      + (artists.hasSelection && genres.hasSelection ? ' by any selected artist or in any selected genre' : '')
       + ' (' + totalDurationText(totalDuration) + ' available). ' + preview + '.';
   }
   function refresh() {

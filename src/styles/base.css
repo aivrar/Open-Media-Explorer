@@ -1520,7 +1520,8 @@ html, body {
   width: min(var(--slot-w), var(--slot-h) * var(--mpv-aspect));
   max-width: none;
   left: calc(var(--tuner-picture-left) + max(0px, (var(--slot-w) - var(--slot-h) * var(--mpv-aspect)) / 2));
-  bottom: calc(var(--player-h) + var(--tuner-picture-bottom) + max(0px, (var(--slot-h) - var(--slot-w) / var(--mpv-aspect)) / 2));
+  bottom: calc(var(--tuner-drawer-h) + var(--tuner-picture-bottom) + max(0px, (var(--slot-h) - var(--slot-w) / var(--mpv-aspect)) / 2));
+  bottom: calc(anchor(bottom, calc(var(--tuner-drawer-h) + var(--tuner-picture-bottom))) + max(0px, (var(--slot-h) - var(--slot-w) / var(--mpv-aspect)) / 2));
 }
 #app.has-video.is-mpv .video-dock:fullscreen {
   border: 0;
@@ -1547,7 +1548,7 @@ html, body {
   visibility: hidden;
   transition: none;
 }
-#app.has-video.is-mpv #view-host ~ #video-dock.beside-picture-panel:not(:fullscreen) {
+#app.has-video.is-mpv #view-host:not([data-mode="tuner"]) ~ #video-dock.beside-picture-panel:not(:fullscreen) {
   left: auto;
   right: 16px;
   margin-inline: 0;

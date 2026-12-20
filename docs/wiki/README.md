@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.80. Learn to install the app, browse ten public sources,
+It covers version 0.2.81. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.80
+## New in 0.2.16 to 0.2.81
+
+- **Steady Tuner Dials & Additive Smart Playlists (v0.2.81):**
+  Tuner dials now stay completely steady with zero glitch or movement when
+  selecting Radio, TV, Audio, or Video across the sliding player bar, and Smart
+  Playlist Artists/Bands and Genres combine additively (`OR`) so you can mix
+  favorite bands alongside favorite genres with zero duplicates.
 
 - **Steady Now Playing, Playlist Drag Scroll & Alphabetical Smart Playlists (v0.2.80):**
   The floating video dock no longer shifts, shrinks, or forces scrollbars on the

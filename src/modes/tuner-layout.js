@@ -12,7 +12,7 @@ function box(x, y, width, height, measure = width) {
  * scale the remaining dial and picture to fit. */
 export function tunerStageLayout({
   width, height, stations = true, tone = false, band = 'radio', cardSize = 'small',
-  reserved = false, hasVideo = false, large = false, count = Infinity, captionWidth = 0,
+  reserved = false, hasVideo = false, keepPictureColumn = false, large = false, count = Infinity, captionWidth = 0,
 }) {
   const unit = Math.min(clamp(8, Math.min(width / 96, height / 48), 16), width / 12, height / 12);
   const margin = 2 * unit;
@@ -23,14 +23,17 @@ export function tunerStageLayout({
   const rowHeight = STATION_ROW_HEIGHTS[cardSize] || STATION_ROW_HEIGHTS.small;
   const pitch = rowHeight + STATION_LIST_GAP;
   const rowsHeight = n => Math.max(0, n * pitch - STATION_LIST_GAP);
-  const rowMinimum = rowsHeight(short ? 2 : 3);
+  const preferredRows = short ? 2 : 3;
+  // With large cards in a short window, keep one whole stop under the picture.
+  const rowMinimum = rowsHeight(height >= 112.5 + rowsHeight(preferredRows) + 32 ? preferredRows : 1);
   const hasList = stations && bankHeight >= 200 && room >= 220 + 200 + 4 * unit;
   const gutter = 4 * unit;
   const available = room - gutter;
   const rightFloor = hasList ? 220 : 200;
   const right = available < rightFloor + 200 ? available / 2
     : clamp(rightFloor, available * (large ? 0.60 : 0.55), Math.min(896, available - 200));
-  const hasRight = hasList || wantsPicture;
+  // A short stage can keep its picture column even when the list cannot fit.
+  const hasRight = hasList || wantsPicture || keepPictureColumn;
   const left = Math.min(560, hasRight ? available - right : room);
   // Allow the full names to extend beyond their circular controls. All
   // three names use the same width, including the shorter word "Bass".
@@ -43,7 +46,7 @@ export function tunerStageLayout({
   const fitsBelowDial = bankHeight >= 200 + 2 * unit + toneHeight;
   const hasTone = tone && fitsBelowDial && left >= 3 * labelWidth + 4 * unit;
   if (hasList && tone && fitsBelowDial && !hasTone) {
-    const expanded = tunerStageLayout({ width, height, stations: false, tone, band, cardSize, reserved, hasVideo, large, count, captionWidth });
+    const expanded = tunerStageLayout({ width, height, stations: false, tone, band, cardSize, reserved, hasVideo, keepPictureColumn, large, count, captionWidth });
     if (expanded.knobs.length) return expanded;
   }
   const underDial = hasTone ? 2 * unit + toneHeight : 0;
@@ -70,7 +73,7 @@ export function tunerStageLayout({
   if (hasList && captionWidth > directory.columnWidth) directory = fitDirectory(32);
   const { gap, directoryHeight, columnWidth, captionHeight } = directory;
   if (hasList && height < 112.5 + rowMinimum + captionHeight) {
-    return tunerStageLayout({ width, height, stations: false, tone, band, cardSize, reserved, hasVideo, large, count, captionWidth });
+    return tunerStageLayout({ width, height, stations: false, tone, band, cardSize, reserved, hasVideo, keepPictureColumn, large, count, captionWidth });
   }
 
   // Centre the visible pieces, including overhanging knob labels.

@@ -1,21 +1,35 @@
 /* Tuner mode */
 
+/* Span both grid rows so fractional drawer heights cannot resize the stage.
+   The player still slides in its own row, above the reserved space. */
+#view-host[data-mode='tuner'] {
+  grid-area: 2 / 1 / 4;
+  z-index: 0;
+}
+#view-host[data-mode='tuner'] ~ :is(#player-bar, #player-bar-restore) {
+  grid-area: 3 / 1;
+  background: var(--chrome);
+}
+/* Reserve the tallest drawer through fits, collapse, and playback changes. */
+#app:has(> #view-host[data-mode='tuner']) { --tuner-drawer-h: 120px; }
+
 /* The dock remains a sibling of the view so native controls, fullscreen
    and Picture keep their original video element and stacking context. */
 #view-host[data-mode='tuner'] ~ .video-dock:not(:fullscreen) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  position-anchor: --tuner-picture;
   left: var(--tuner-picture-left);
   right: auto;
   max-width: none;
-  bottom: calc(var(--player-h) + var(--tuner-picture-bottom));
+  bottom: calc(var(--tuner-drawer-h) + var(--tuner-picture-bottom));
+  bottom: anchor(bottom, calc(var(--tuner-drawer-h) + var(--tuner-picture-bottom)));
   width: var(--tuner-picture-width);
-  /* The app grid already interpolates the vertical position. */
-  transition: left 180ms ease, width 180ms ease, opacity 240ms ease, transform 240ms ease;
+  transition: opacity 240ms ease;
+  transform: none;
 }
 :where(#view-host[data-mode='tuner']) ~ .video-dock:where(:not(:fullscreen)) video {
   height: var(--tuner-picture-height);
-  transition: height 180ms ease;
   min-width: 0;
   object-fit: contain;
   max-height: none;
@@ -26,6 +40,7 @@
 }
 .tuner-picture-placeholder {
   position: absolute;
+  inset: 0;
   box-sizing: border-box;
   border: 3px solid #293139;
   border-radius: 12px;
@@ -33,26 +48,32 @@
   box-shadow: inset 0 2px 6px #070a0d, 0 1px 0 var(--border);
   color: #eef2f6;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   place-content: center;
   justify-items: center;
   text-align: center;
   padding: 6px 12px;
   overflow: hidden;
-  transition: left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease;
+}
+.tuner-picture-slot {
+  position: absolute;
+  anchor-name: --tuner-picture;
+  container-type: size;
+  pointer-events: none;
 }
 /* A mid-grey tile behind the logo: white logos and dark logos both stay visible on it,
    whatever the theme. */
 .tuner-picture-placeholder canvas {
-  width: clamp(44px, 12vh, 96px);
-  height: clamp(44px, 12vh, 96px);
+  width: min(44cqh, 96px);
+  height: min(44cqh, 96px);
   box-sizing: border-box;
   padding: 8px;
   border-radius: 10px;
   background: var(--logo-tile, #7a8694);
   color: #fff;
 }
-.tuner-picture-placeholder strong {
+.tuner-picture-placeholder :is(strong, small) {
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
@@ -64,19 +85,23 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
+  padding-bottom: var(--tuner-drawer-h);
   overflow-y: auto;
-  scrollbar-gutter: stable;
   background:
     radial-gradient(ellipse at 50% 18%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 58%),
     linear-gradient(180deg, var(--bg-elev-1), var(--bg));
   color: var(--text);
 }
 .tuner-controls {
+  position: relative;
+  z-index: 1;
   --tuner-control-height: 34px;
   --tuner-control-gap: 8px;
   --tuner-control-radius: var(--radius-sm);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
+  /* Loading, live playback and track details share one fixed receiver row. */
+  grid-template-rows: auto 30px;
   align-items: center;
   padding: 14px 20px;
   gap: var(--tuner-control-gap);
@@ -133,6 +158,7 @@
   color: var(--accent-contrast);
 }
 .tuner-playback {
+  grid-row: 2;
   grid-column: 1 / -1;
   min-width: 0;
   display: flex;
@@ -167,10 +193,12 @@
 .tuner-receiver-text[hidden], .tuner-receiver-status[hidden] { display: none; }
 .tuner-receiver-text > :empty { display: none; }
 .tuner-receiver-program { color: #c9d3d9; }
-.tuner-playback[hidden],
 .tuner-playback:not(:has(> .tuner-receiver-text:not([hidden]), > .tuner-receiver-status:not([hidden]))) {
-  display: none;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
 }
+.tuner-playback:has(> .tuner-receiver-text[hidden]) .tuner-receiver-status { max-width: 100%; }
 .tuner-transport {
   display: flex;
   gap: 4px;
@@ -272,7 +300,6 @@
 .tuner-stage {
   min-height: 0;
   position: relative;
-  overflow: hidden;
   --dial-shadow-color: rgba(0, 0, 0, 0.5);
   --dial-glow-ring: color-mix(in srgb, var(--accent) 30%, transparent);
   --dial-glow-halo: color-mix(in srgb, var(--accent) 32%, transparent);
@@ -312,8 +339,6 @@
 }
 .tuner-dial.dragging svg { cursor: grabbing; }
 
-/* Opening moves the dial for 180ms. Keep the sliders hidden from focus
-   and hit testing until its rim clears them. Closing uses hidden immediately. */
 @media (prefers-reduced-motion: no-preference) {
   .tuner-tone-column:not([hidden]) {
     animation: tuner-tone-reveal 90ms ease-out 180ms backwards;
@@ -324,7 +349,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tuner-dial { transition: none; }
+  .tuner-dial,
+  #view-host[data-mode='tuner'] ~ .video-dock:not(:fullscreen) { transition: none; }
 }
 .tuner-tone-knob {
   position: absolute;
@@ -337,6 +363,9 @@
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tuner-tone-knob { transition: none; }
 }
 .tuner-tone-knob:active { cursor: grabbing; }
 .tuner-tone-knob:focus { outline: none; }
@@ -668,11 +697,12 @@
 
 @media (max-width: 960px) {
   .tuner-controls {
+    grid-template-rows: auto auto 30px;
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
+  .tuner-playback { grid-row: 3; }
   .tuner-band-switch { grid-column: 1 / -1; justify-self: start; max-width: 100%; flex-wrap: wrap; }
-  .tuner-filter { flex-wrap: wrap; }
 }
 
 @media (max-width: 760px) {
@@ -682,9 +712,7 @@
   }
 
   .tuner-band-switch { grid-column: 1 / -1; justify-self: start; max-width: 100%; flex-wrap: wrap; }
-  .tuner-filter { flex-wrap: wrap; }
-  .tuner-tools { flex-wrap: wrap; justify-content: flex-end; }
-  .tuner-receiver-text { flex-direction: column; gap: 0; }
+  .tuner-receiver-text { gap: 6px; }
   .tuner-receiver-text > * { max-width: 100%; }
 }
 
@@ -711,6 +739,7 @@
 .tuner-viz-bg {
   position: absolute;
   inset: 0;
+  clip-path: inset(0 0 var(--player-h) 0);
   z-index: -1;
   opacity: 0.08;
   pointer-events: none;
@@ -718,6 +747,12 @@
 }
 
 .tuner-root.has-viz-bg > .tuner-controls { background: var(--bg-elev-1); }
+
+@media (forced-colors: active) {
+  .tuner-playback { color: CanvasText; }
+  .tuner-playback:has(> :not([hidden])) { border-color: CanvasText; }
+  .tuner-viz-bg { display: none; }
+}
 
 .tuner-open-browser-btn {
   height: var(--tuner-control-height);

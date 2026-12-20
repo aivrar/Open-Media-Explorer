@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.80 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.80/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.80/WorldMediaWindows-0.2.80-portable.zip)
-&middot; [What's new in v0.2.80](docs/RELEASE_NOTES_0.2.80.md)
+[**Download v0.2.81 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.81/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.81/WorldMediaWindows-0.2.81-portable.zip)
+&middot; [What's new in v0.2.81](docs/RELEASE_NOTES_0.2.81.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.80:** **Steady Now Playing Video Layout, Upward Playlist Drag Scroll, Clean Remove `X` & Alphabetical Smart Playlists (Issue #10)**
-> (the floating video dock no longer moves, shrinks, or forces scrollbars on the wide Now Playing LED/Wiki info card, playlist drag-and-drop now auto-scrolls smoothly both up past the sticky header and down, the `X` remove button no longer stays highlighted after mouse reordering, and Smart Playlist artist/genre choices now sort alphabetically by default).
-> See the [v0.2.80 Release Notes](docs/RELEASE_NOTES_0.2.80.md)
+> **New in v0.2.81:** **Steady Tuner Dials & Additive Smart Playlist Mixing (Issue #10 & Discussion #9)**
+> (Tuner dials now stay completely steady with zero glitch or shift when selecting Radio, TV, Audio, or Video across the sliding player drawer, and Smart Playlist Artists/Bands + Genres now combine additively so you can mix chosen bands alongside chosen genres with zero duplicates).
+> See the [v0.2.81 Release Notes](docs/RELEASE_NOTES_0.2.81.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

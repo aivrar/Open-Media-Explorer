@@ -20,7 +20,33 @@ test('smart facets count distinct genres, normalize accents and combine any arti
   assert.equal(stats.matchCount, 2);
   assert.equal(stats.totalDuration, 360);
   assert.deepEqual(stats.matches.map(row => row.entry.id), ['a', 'c']);
-  assert.equal(smartPlaylistMatches(pool, { artists: ['alpha', 'beta'], genres: ['rock'] }).matchCount, 2);
+  assert.equal(smartPlaylistMatches(pool, { artists: ['alpha', 'beta'], genres: ['rock'] }).matchCount, 3);
+});
+
+test('artists and genres add tracks once within the selected media and favorites pool', () => {
+  const records = [
+    song('phil', { artist: 'Phil Collins', genre: 'Pop' }),
+    song('metallica', { artist: 'Metallica', genre: 'Metal' }),
+    song('alt', { artist: 'Muse', genre: 'Alt Rock' }),
+    song('nu', { artist: 'Korn', genre: 'Nu-Metal' }),
+    song('both', { artist: 'Metallica', genre: 'Alt Rock; Nu-Metal' }),
+    song('other', { genre: 'Jazz' }),
+    song('film', { kind: 'video', genre: 'Alt Rock' }),
+  ];
+  const pool = smartPlaylistPool([...records, records[4]]);
+  const artists = ['Phil Collins', 'Metallica'];
+  const genres = ['Alt Rock', 'Nu-Metal'];
+  const ids = stats => stats.matches.map(row => row.entry.id);
+  const mix = smartPlaylistMatches(pool, { artists, genres });
+  assert.deepEqual(ids(mix), ['phil', 'metallica', 'alt', 'nu', 'both']);
+  assert.equal(mix.matchCount, 5);
+  assert.equal(mix.totalDuration, 900);
+  assert.deepEqual(ids(smartPlaylistMatches(pool, { artists })), ['phil', 'metallica', 'both']);
+  assert.deepEqual(ids(smartPlaylistMatches(pool, { genres })), ['alt', 'nu', 'both']);
+  assert.deepEqual(ids(smartPlaylistMatches(pool)), ['phil', 'metallica', 'alt', 'nu', 'both', 'other']);
+  const favorites = new Set(['phil', 'nu', 'film', 'other']);
+  const scoped = smartPlaylistPool(records, favorites, { mediaType: 'music', favoritesOnly: true });
+  assert.deepEqual(ids(smartPlaylistMatches(scoped, { artists, genres })), ['phil', 'nu']);
 });
 
 test('smart choices use natural alphabetical order regardless of track counts', () => {

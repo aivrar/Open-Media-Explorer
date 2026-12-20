@@ -57,7 +57,7 @@ test('a local file keeps its title and playback status', () => {
   assert.deepEqual(line, { statusText: 'Playing', stationText: 'Book', detailText: '' });
 });
 
-test('tuner transport lives in the primary control bar beside View and the playback strip hides when empty', async () => {
+test('tuner transport sits beside View and the receiver keeps a mounted live region', async () => {
   const { context } = createTunerListHarness();
   const root = context.buildShell();
   const { ui } = context;
@@ -72,7 +72,8 @@ test('tuner transport lives in the primary control bar beside View and the playb
     '.tuner-playback only houses receiver status and receiver text');
   assert.equal(ui.receiverText.hidden, true);
   assert.equal(ui.receiverStatus.hidden, true);
-  assert.equal(ui.playback.hidden, true, '.tuner-playback starts hidden when no receiver text or status is shown');
+  assert.equal(ui.playback.getAttribute('role'), 'status');
+  assert.equal(ui.playback.hidden, false);
 
   let playbackStatus = 'Playing';
   const playbackCtx = {
@@ -92,23 +93,24 @@ test('tuner transport lives in the primary control bar beside View and the playb
   playbackCtx.syncPlaybackLine();
   assert.equal(ui.receiverText.hidden, true);
   assert.equal(ui.receiverStatus.hidden, true);
-  assert.equal(ui.playback.hidden, true, 'normal live playback keeps .tuner-playback completely hidden');
+  assert.equal(ui.playback.hidden, false, 'normal live playback leaves the status region mounted');
 
-  playbackStatus = 'Loading...';
+  playbackStatus = 'Loading ' + 'a long station name '.repeat(16);
   playbackCtx.syncPlaybackLine();
   assert.equal(ui.receiverStatus.hidden, false);
-  assert.equal(ui.playback.hidden, false, 'loading status reveals .tuner-playback');
+  assert.equal(ui.receiverStatus.textContent, playbackStatus);
+  assert.equal(ui.receiverStatus.title, playbackStatus);
 
   playbackStatus = 'Playing';
   playbackCtx.syncPlaybackLine();
-  assert.equal(ui.playback.hidden, true, 'returning to normal live playback hides .tuner-playback again');
+  assert.equal(ui.receiverStatus.hidden, true);
 
   playbackCtx.showSelectionMessage('Folder unavailable');
   assert.equal(ui.receiverText.hidden, false);
   assert.equal(ui.playback.hidden, false, 'transient selection message reveals .tuner-playback');
 
   const css = (await read('src/styles/tuner.css')).replace(/\r\n/g, '\n');
-  assert.match(css, /\.tuner-playback\[hidden\],\n\.tuner-playback:not\(:has\(> \.tuner-receiver-text:not\(\[hidden\]\), > \.tuner-receiver-status:not\(\[hidden\]\)\)\) \{\n  display: none;\n\}/);
+  assert.match(css, /\.tuner-playback:not\(:has\(> \.tuner-receiver-text:not\(\[hidden\]\), > \.tuner-receiver-status:not\(\[hidden\]\)\)\) \{\n  background: none;/);
   assert.doesNotMatch(css, /\.tuner-playback:not\(:has\([^)]*\.tuner-transport/);
   const transportToggle = css.match(/\n\.tuner-transport \.tuner-toggle \{([^}]*)\}/)[1];
   assert.match(transportToggle, /width: var\(--tuner-control-height\);/);

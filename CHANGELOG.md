@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.81 - 2026-12-19
+
+Tuner stability and Smart Playlist mixing release eliminating Tuner dial glitches and movement when selecting media (Issue #10) and making Smart Playlist Artists/Bands and Genres additive so you can freely mix specific artists alongside genres (Discussion #9).
+
+### Steady Tuner Dials & Additive Smart Playlists (Issue #10 & Discussion #9)
+- **Rock-steady Tuner dials on media selection (`src/styles/tuner.css`, `src/styles/base.css`, `src/modes/tuner.js`, `src/modes/tuner-layout.js`, `tests/issue6-steady-dial.test.js`, `tests/issue4-feedback.test.js`):** Reserved consistent drawer clearance independent of the `380 ms` `--player-h` transition (including stacked `120 px`, capture-only `72 px`, and collapsed `24 px`), stabilized receiver status-line height (keeping full tooltips and live-region text), and kept hidden-list TV selection from shifting the dial horizontally while keeping HTML5/MPV docks locked in the picture slot and all player controls clickable.
+- **Additive Smart Playlist matching (`src/lib/computer-smart-playlist.js`, `src/modes/computer-playlist-view.js`, `tests/computer-smart-playlist.test.js`, `tests/computer-session-playlists.test.js`):** Combined selected Artists/Bands and Genres via deduplicated `OR` union so picking artists and genres mixes tracks from every selection together, updated live summary messaging, and kept empty selections, Media Type, and Favorites-only pool scoping intact.
+
 ## 0.2.80 - 2026-12-19
 
 Usability and polish release keeping the Now Playing LED/Wiki info card rock-steady when a floating video plays, adding smooth upward and downward playlist drag-and-drop auto-scrolling past the sticky header, clearing the stuck `X` remove highlight after pointer reordering, and sorting Smart Playlist artists and genres alphabetically by default (Issue #10).

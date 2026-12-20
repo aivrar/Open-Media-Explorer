@@ -585,7 +585,7 @@ function buildShell() {
   ui.receiverText.hidden = true;
   ui.receiverStatus.hidden = true;
   ui.playback = el('div', { className: 'tuner-playback' }, ui.receiverStatus, ui.receiverText);
-  ui.playback.hidden = true;
+  ui.playback.setAttribute('role', 'status');
   controls.appendChild(ui.playback);
   root.appendChild(controls);
 
@@ -597,7 +597,9 @@ function buildShell() {
   ui.placeholder = el('div', { className: 'tuner-picture-placeholder' },
     ui.placeholderArt, ui.placeholderName, ui.placeholderStatus);
   ui.placeholder.hidden = true;
-  stage.appendChild(ui.placeholder);
+  ui.pictureSlot = el('div', { className: 'tuner-picture-slot' }, ui.placeholder);
+  ui.pictureSlot.hidden = true;
+  stage.appendChild(ui.pictureSlot);
   const content = el('div', { className: 'tuner-list-content', attrs: { role: 'presentation' } });
   ui.list = el('div', {
     className: 'tuner-station-list',
@@ -1220,12 +1222,7 @@ function renderStationCaption() {
 
 function setStationCaption(text, title) {
   ui.status.title = title;
-  if (ui.status.textContent === text) return;
-  ui.status.textContent = text;
-  ui.captionMeasure ||= document.createElement('canvas').getContext('2d');
-  const font = getComputedStyle(ui.status);
-  ui.captionMeasure.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
-  ui.layout?.captionWidth(Math.ceil(ui.captionMeasure.measureText(text).width));
+  if (ui.status.textContent !== text) ui.status.textContent = text;
 }
 
 /** How many live sources the chosen source filter asks. */
@@ -2166,7 +2163,6 @@ function showSelectionMessage(text) {
   if (showComputerPlayMessage(text, { transient: true })) return;
   ui.receiverText.hidden = !text;
   ui.playbackText.textContent = ui.playbackText.title = text;
-  if (ui.playback) ui.playback.hidden = ui.receiverText.hidden && ui.receiverStatus.hidden;
 }
 
 function syncPlaybackLine() {
@@ -2181,10 +2177,10 @@ function syncPlaybackLine() {
   });
   ui.receiverText.hidden = !(line.stationText || line.detailText);
   ui.receiverStatus.hidden = !line.statusText;
-  if (ui.playback) ui.playback.hidden = ui.receiverText.hidden && ui.receiverStatus.hidden;
-  ui.receiverStation.textContent = ui.receiverStation.title = line.stationText;
-  ui.playbackText.textContent = ui.playbackText.title = line.detailText;
-  ui.receiverStatus.textContent = ui.receiverStatus.title = line.statusText;
+  for (const [part, text] of [[ui.receiverStation, line.stationText],
+    [ui.playbackText, line.detailText], [ui.receiverStatus, line.statusText]]) {
+    if (part.textContent !== text) part.textContent = part.title = text;
+  }
   ui.receiverStatus.classList.toggle('is-playing', status === 'Playing');
 }
 
@@ -2575,7 +2571,6 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
   let settings = getState().settings;
   let lastInputs;
   let count = state.stations.length;
-  let captionWidth = 0;
   const video = document.getElementById('video-el');
   const events = new AbortController();
   for (const name of ['loadeddata', 'resize', 'emptied', 'playing']) {
@@ -2591,7 +2586,7 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
     const hasVideo = app.classList.contains('has-video')
       && (app.classList.contains('is-mpv') || app.classList.contains('video-switching') || dockLeaving || (hasPicture(video) && video.readyState >= 2));
     const inputs = {
-      width, height, count, captionWidth, band: band(), cardSize: settings.tunerCardSize, stations: settings.tunerStations !== false,
+      width, height, count, band: band(), cardSize: settings.tunerCardSize, stations: settings.tunerStations !== false,
       tone: settings.tunerToneKnobs === true, large: app.classList.contains('video-large'),
       reserved: (!audioOnly && (app.classList.contains('tuner-video-reserved') || app.classList.contains('has-video')))
         || hasVideo,
@@ -2599,7 +2594,11 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
     };
     if (lastInputs && Object.keys(inputs).every(key => inputs[key] === lastInputs[key])) return;
     lastInputs = inputs;
-    const result = tunerStageLayout(inputs);
+    // The list, two caption lines and three knobs share a fixed stage budget.
+    // Toggling their visibility leaves the dial and picture in place.
+    const result = tunerStageLayout({ ...inputs, stations: true, tone: true, keepPictureColumn: true, captionWidth: Infinity });
+    if (!inputs.stations) Object.assign(result, { list: null, empty: null, caption: null });
+    if (!inputs.tone) result.knobs = [];
     const p = result.picture;
     if (p) {
       const values = [p.x, height - p.y - p.height, p.width, p.height];
@@ -2617,10 +2616,6 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
   sync();
   return {
     sync,
-    captionWidth(next) {
-      captionWidth = next;
-      sync();
-    },
     count(next) {
       if (count === next) return false;
       count = next;
@@ -2642,12 +2637,13 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
   };
 }
 
-export function applyTunerLayout(parts, { band, dial, list, empty, columns, placeholder, rowHeight, caption, knobs, labelFont }) {
+export function applyTunerLayout(parts, { band, dial, list, empty, columns, picture, placeholder, rowHeight, caption, knobs, labelFont }) {
   parts.stage.style.setProperty('--station-row-height', rowHeight + 'px');
   parts.columns = columns;
   parts.stage.dataset.band = band;
+  parts.pictureSlot.hidden = !picture;
+  if (picture) placeTunerPart(parts.pictureSlot, picture);
   parts.placeholder.hidden = !placeholder;
-  if (placeholder) placeTunerPart(parts.placeholder, placeholder);
   placeTunerPart(parts.dialWrap, dial);
   parts.fitReadout?.();
   if (!list && parts.listColumn.contains(document.activeElement)) focusViewControl(parts, parts.stationsToggle);

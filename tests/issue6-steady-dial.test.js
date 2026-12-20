@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { tunerStageLayout } from '../src/modes/tuner-layout.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const block = (css, selector) => {
@@ -39,12 +40,68 @@ test('the dial is still sized from its stage, which the other rows no longer cha
   assert.match(base, /#app\.has-player \{\s+grid-template-rows: auto minmax\(0, 1fr\) var\(--player-h\);/);
 });
 
-test('the Tuner uses the animated grid clearance once, including during Stop', async () => {
+test('the stage spans both animated rows and reserves the same floor as both docks', async () => {
   const css = await read('src/styles/tuner.css');
-  assert.doesNotMatch(css, /padding-bottom: var\(--player-h\);/);
-  const dock = block(css, "#view-host[data-mode='tuner'] ~ .video-dock:not(:fullscreen)");
-  assert.match(dock, /bottom: calc\(var\(--player-h\) \+ var\(--tuner-picture-bottom\)\);/);
-  assert.doesNotMatch(dock, /transition:[^;]*\bbottom\b/);
+  const host = "#view-host[data-mode='tuner']";
+  assert.match(block(css, host), /grid-area: 2 \/ 1 \/ 4;/);
+  assert.match(block(css, host + ' ~ :is(#player-bar, #player-bar-restore)'), /grid-area: 3 \/ 1;/);
+  assert.match(block(css, '.tuner-root'), /padding-bottom: var\(--tuner-drawer-h\);/);
+  const dock = block(css, host + ' ~ .video-dock:not(:fullscreen)');
+  assert.match(dock, /bottom: calc\(var\(--tuner-drawer-h\) \+ var\(--tuner-picture-bottom\)\);/);
+  assert.match(dock, /position-anchor: --tuner-picture;/);
+  assert.match(dock, /bottom: anchor\(bottom,/);
+  assert.match(block(css, '.tuner-picture-slot'), /anchor-name: --tuner-picture;/);
+  assert.doesNotMatch(dock, /transition:[^;]*\b(?:bottom|left|width|height)\b/);
+  const base = await read('src/styles/base.css');
+  const mpv = block(base, '#app.has-video.is-mpv #view-host[data-mode="tuner"] ~ .video-dock:not(:fullscreen)');
+  assert.match(mpv, /bottom: calc\(var\(--tuner-drawer-h\) \+ var\(--tuner-picture-bottom\) \+ max\(/);
+  assert.match(mpv, /bottom: calc\(anchor\(bottom,/);
+});
+
+test('loading and hidden live status keep the same receiver row at both breakpoints', async () => {
+  const css = await read('src/styles/tuner.css');
+  assert.match(block(css, '.tuner-controls'), /grid-template-rows: auto 30px;/);
+  assert.match(css, /@media \(max-width: 960px\) \{\s*\.tuner-controls \{\s*grid-template-rows: auto auto 30px;/);
+});
+
+test('idle, loading, picture, audio and Stop keep the same dial and tone knobs in each drawer layout', async () => {
+  const css = await read('src/styles/tuner.css');
+  assert.match(css, /--tuner-drawer-h: 120px;/);
+  assert.equal(css.match(/--tuner-drawer-h:/g).length, 1);
+  for (const [width, height] of [[710, 276], [810, 348], [1270, 439], [1430, 619], [1910, 799]]) {
+    const stage = { width, height, tone: true, count: 20, keepPictureColumn: true, captionWidth: Infinity };
+    const idle = tunerStageLayout(stage);
+    for (const playback of [{ reserved: true }, { hasVideo: true }, { band: 'music' }, {}]) {
+      const next = tunerStageLayout({ ...stage, ...playback });
+      assert.deepEqual(next.dial, idle.dial);
+      assert.deepEqual(next.knobs, idle.knobs);
+      assert.equal(next.list?.x, idle.list?.x);
+    }
+  }
+});
+
+test('a hidden list on a mixed dial keeps the video column without a picture over audio', () => {
+  const stage = { width: 1280, height: 485, stations: false, tone: true, keepPictureColumn: true };
+  const audio = tunerStageLayout(stage);
+  assert.equal(audio.picture, null);
+  assert.equal(audio.placeholder, null);
+  for (const playback of [{ reserved: true }, { hasVideo: true }]) {
+    const tv = tunerStageLayout({ ...stage, ...playback });
+    assert.ok(tv.picture);
+    assert.deepEqual(tv.dial, audio.dial);
+    assert.deepEqual(tv.knobs, audio.knobs);
+  }
+});
+
+test('a short stage fits a large station card below the live picture and two caption lines', () => {
+  const stage = { width: 710, height: 276, cardSize: 'large', keepPictureColumn: true, captionWidth: Infinity };
+  const audio = tunerStageLayout(stage);
+  const tv = tunerStageLayout({ ...stage, hasVideo: true });
+  assert.deepEqual(tv.dial, audio.dial);
+  assert.equal(tv.rows, 1);
+  assert.equal(tv.list.height, tv.rowHeight);
+  assert.ok(tv.list.y >= tv.picture.y + tv.picture.height);
+  assert.ok(tv.caption.y + tv.caption.height <= stage.height);
 });
 
 test('loading and empty states have the same measured viewport as station rows', async () => {

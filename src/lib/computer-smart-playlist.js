@@ -47,8 +47,8 @@ export function smartPlaylistPool(items, favorites = new Set(), {
 export function smartPlaylistMatches(pool, { artists = [], genres = [] } = {}) {
   const bands = new Set(Array.from(artists, key));
   const styles = new Set(Array.from(genres, key));
-  const matches = pool.rows.filter(row => (!bands.size || bands.has(row.artist))
-    && (!styles.size || row.genres.some(genre => styles.has(genre))));
+  const matches = pool.rows.filter(row => (!bands.size && !styles.size)
+    || bands.has(row.artist) || row.genres.some(genre => styles.has(genre)));
   let timedCount = 0;
   let totalDuration = 0;
   for (const { entry } of matches) {

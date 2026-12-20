@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.81 (2026-12-19)
+
+**Steady Tuner Dials & Additive Smart Playlist Mixing (Issue #10 & Discussion #9):**
+Eliminated Tuner dial glitches and movement upon selecting media (across the `380 ms` player drawer slide, stacked/capture-only/collapsed player bars, receiver status-line updates, and hidden-list TV selection), keeping both HTML5 and MPV video docks locked inside the Tuner picture slot and all player controls fully interactive. Also updated Smart Playlists so selected **Artists / Bands** and **Genres** combine additively (`OR` union) into a single deduplicated mix while Media Type and Favorites-only continue to scope the pool.
+[Release notes](../RELEASE_NOTES_0.2.81.md)
+
 ## v0.2.80 (2026-12-19)
 
 **Steady Now Playing Video Layout, Upward Playlist Drag Scroll, Clean Remove `X` & Alphabetical Smart Playlists (Issue #10):**

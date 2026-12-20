@@ -126,7 +126,7 @@ test('only the Tuner positions the original dock from the predicted picture', as
   assert.ok(rule, 'the predicted picture positions the windowed dock');
   const [, dock] = rule;
   for (const edge of ['left', 'bottom', 'width']) assert.ok(dock.includes('--tuner-picture-' + edge));
-  assert.match(dock, /var\(--player-h\)/);
+  assert.match(dock, /var\(--tuner-drawer-h\)/);
   assert.match(css, /:where\(#view-host\[data-mode='tuner'\]\) ~ \.video-dock:where\(:not\(:fullscreen\)\) video \{\s*height: var\(--tuner-picture-height\);/);
   assert.doesNotMatch(css, /var\(--video-(?:height|clearance)\b/);
 });
@@ -172,7 +172,7 @@ test('the Tuner measures stable rows and cleans up its observers on exit', (t) =
 
   const layouts = [];
   const parts = { stage };
-  for (const key of ['placeholder', 'dialWrap', 'list', 'empty', 'status', 'listColumn', 'stationsToggle']) parts[key] = new FakeElement();
+  for (const key of ['pictureSlot', 'placeholder', 'dialWrap', 'list', 'empty', 'status', 'listColumn', 'stationsToggle']) parts[key] = new FakeElement();
   parts.listColumn.contains = () => false;
   stage.style.setProperty = (key, value) => { stage.style[key] = value; };
   parts.tone = { setLayout(knobs) { this.knobs = knobs; }, column: { contains: () => false } };
@@ -198,12 +198,16 @@ test('the Tuner measures stable rows and cleans up its observers on exit', (t) =
   app.classList.add('tuner-video-reserved');
   appChanged();
   const active = layouts.at(-1);
-  assert.deepEqual(active, tunerStageLayout({ width: 1024, height: 447, tone: true, reserved: true, band: 'tv', count: 17 }));
+  assert.deepEqual(active, tunerStageLayout({
+    width: 1024, height: 447, tone: true, reserved: true, band: 'tv', count: 17,
+    keepPictureColumn: true, captionWidth: Infinity,
+  }));
   const { picture, list, caption, dial, knobs } = active;
   const y = parseFloat(content.children.find(node => node.id === 'tuner-station-15').style.top) - parts.list.scrollTop;
   assert.ok(y >= 0 && y + 56 <= list.height);
   assert.equal(parts.placeholder.hidden, false);
-  const slot = { ...parts.placeholder.style };
+  assert.equal(parts.pictureSlot.hidden, false);
+  const slot = { ...parts.pictureSlot.style };
   assert.deepEqual(slot, { left: picture.x + 'px', top: picture.y + 'px',
     width: picture.width + 'px', height: picture.height + 'px' });
   const loadingList = { ...parts.list.style };
@@ -214,7 +218,7 @@ test('the Tuner measures stable rows and cleans up its observers on exit', (t) =
   video.dispatchEvent(new Event('loadeddata'));
   assert.equal(parts.placeholder.hidden, true);
   assert.deepEqual(layouts.at(-1).picture, picture);
-  assert.deepEqual(parts.placeholder.style, slot);
+  assert.deepEqual(parts.pictureSlot.style, slot);
   assert.deepEqual(parts.list.style, loadingList);
   app.classList.remove('has-video');
   appChanged();
@@ -233,10 +237,8 @@ test('the Tuner measures stable rows and cleans up its observers on exit', (t) =
   assert.equal(stage.style['--station-row-height'], '84px');
   layout.settings({ tunerStations: true, tunerToneKnobs: true });
   assert.equal(parts.listHeight, list.height);
-  layout.captionWidth(list.width + 1);
   assert.equal(parts.status.style.height, '32px');
   assert.equal(parts.listHeight, list.height);
-  layout.captionWidth(0);
   assert.deepEqual(parts.list.style, loadingList);
   assert.deepEqual(parts.tone.knobs, knobs);
   const before = layouts.length;
@@ -246,10 +248,13 @@ test('the Tuner measures stable rows and cleans up its observers on exit', (t) =
   app.classList.remove('tuner-video-reserved');
   appChanged();
   assert.deepEqual(layouts.at(-1), radio);
+  assert.equal(parts.pictureSlot.hidden, true);
+  assert.deepEqual(radio.dial, dial);
   layout.settings({ tunerStations: false, tunerToneKnobs: false });
   assert.equal(parts.listColumn.hidden, true);
   assert.equal(parts.listHeight, 0);
   assert.deepEqual(parts.tone.knobs, []);
+  assert.deepEqual(layouts.at(-1).dial, dial);
   layout.destroy();
   assert.deepEqual(observers[0].elements, []);
   assert.equal(disconnectChanges.mock.callCount(), 1);
