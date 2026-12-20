@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.79 - 2026-12-19
+
+Computer card overlay polish release fixing unstarred Favorite buttons staying permanently visible on hybrid mouse+touch Windows machines so Favorite, Rename, and EQ card buttons all appear cleanly on hover or keyboard focus (Issue #10).
+
+### Consistent Hover-Only Computer Card Controls (Issue #10)
+- **Unified hover/focus visibility for Favorite, Rename & EQ overlays (`src/styles/computer.css`, `tests/computer-browser.test.js`):** Removed the `@media (any-pointer: coarse)` override that kept unstarred `.computer-star` buttons permanently affixed on mouse-driven Windows PCs with secondary touch/pen input, unified hover/focus hiding and `140 ms` fades across Favorite, Rename, and inactive EQ card/row controls (passing pointer input through while hidden), and preserved always-visible `.is-fav` / pinned EQ indicators, pure touch-only usability, `forced-colors: active`, and `prefers-reduced-motion`.
+
 ## 0.2.78 - 2026-12-19
 
 Major usability & polish release fixing film `Resume` visibility while watching, clarifying Now Playing `Star song` and `Copy song` actions, adding artwork click-to-locate for web radio and TV stations (Issue #10), adding live shuffle indicators on shuffling subfolders, adding a smooth player-bar drawer slide transition, adding customizable Computer table columns with horizontal wheel scroll and zero-dead-space smart resizing, and introducing the inline **Smart Playlist** builder (Discussion #9).

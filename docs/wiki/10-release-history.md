@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.79 (2026-12-19)
+
+**Hover-Only Computer Card Favorite Buttons (Issue #10):**
+Fixed unstarred Favorite star buttons staying permanently affixed to Computer media cards on Windows systems reporting secondary touch/pen input alongside a mouse. Unstarred Favorite, Folder Rename, and inactive EQ card/row buttons now all stay hidden at rest (passing pointer input through cleanly) and fade in together on hover or keyboard focus, while active favorites, pinned/inherited EQ badges, touch-only usability, forced colors, and reduced motion remain preserved.
+[Release notes](../RELEASE_NOTES_0.2.79.md)
+
 ## v0.2.78 (2026-12-19)
 
 **Smart Playlist Builder, Custom Table Columns & Smart Resizing, Smooth Player Drawer, Shuffle Badges & Issue #10 Fixes:**

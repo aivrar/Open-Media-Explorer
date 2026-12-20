@@ -1652,19 +1652,22 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-missing-title { display: flex; align-items: center; gap: 5px; }
 .computer-missing-title > :last-child { flex-shrink: 0; }
 
+/* A secondary touchscreen should not change hover behavior for a mouse. */
 @media (hover: hover) and (pointer: fine) and (forced-colors: none) {
-  .computer-file-card:not(:hover):not(:focus-within) > .computer-star:not(.is-fav) { opacity: 0; }
+  .computer-file-card:not(:hover):not(:focus-within) > .computer-star:not(.is-fav),
+  .computer-folder-card:not(:hover):not(:focus-within) > .computer-folder-rename,
+  :is(.computer-file-card, .computer-rail-recent > li):not(:hover):not(:focus-within) > .computer-eq-card:not(.is-pinned):not(.is-inherited),
+  .computer-table tr:not(:hover):not(:focus-within) .computer-eq-row:not(.is-pinned):not(.is-inherited) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
-@media (any-pointer: coarse) {
-  .computer-file-card:not(:hover):not(:focus-within) > .computer-star:not(.is-fav) { opacity: 1; }
+.computer-file-card > .computer-star {
+  right: auto;
+  inset-inline-end: 8px;
+  transition: opacity 0.14s ease, transform 0.12s ease;
 }
-
-@media (forced-colors: active) {
-  .computer-star.card-star, .computer-folder-rename { border: 1px solid ButtonText; }
-}
-
-.computer-file-card > .computer-star { right: auto; inset-inline-end: 8px; }
 .computer-folder-card > .computer-star { inset-inline-end: 42px; }
 .computer-file-card > .computer-star:not(.is-fav) {
   color: var(--text);
@@ -1694,8 +1697,8 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   border-color: var(--accent);
   background: var(--bg-elev-2);
 }
-@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
-  .computer-folder-card:not(:hover):not(:focus-within) > .computer-folder-rename { opacity: 0; }
+@media (forced-colors: active) {
+  .computer-star.card-star, .computer-folder-rename { border: 1px solid ButtonText; }
 }
 
 .computer-rename-popover {
@@ -2005,6 +2008,7 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   border-radius: 12px;
   font-size: 11px;
   background: var(--bg-elev-1);
+  transition: opacity 0.14s ease;
 }
 .computer-eq-card {
   position: absolute;
@@ -2022,9 +2026,9 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 }
 .computer-table td:has(> .computer-eq-row:not([hidden])):has(> .computer-video-resume) { padding-inline-end: 185px; }
 .computer-table td:has(> .computer-video-resume) > .computer-eq-row { inset-inline-end: 145px; }
-@media (hover: hover) {
-  :is(.computer-file-card, .computer-rail-recent li, .computer-table tr):not(:hover):not(:focus-within)
-    :is(.computer-eq-row, .computer-eq-card):not(.is-pinned):not(.is-inherited) { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .computer-file-card > .computer-star, .computer-folder-rename,
+  .btn.computer-eq-card, .btn.computer-eq-row { transition: none; }
 }
 .btn.computer-eq.is-pinned {
   color: var(--accent-contrast);

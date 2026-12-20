@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.78. Learn to install the app, browse ten public sources,
+It covers version 0.2.79. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.78
+## New in 0.2.16 to 0.2.79
+
+- **Hover-Only Computer Card Controls (v0.2.79):**
+  Unstarred Favorite star buttons on Computer media cards now stay hidden at
+  rest and fade in on hover or keyboard focus alongside the Rename and EQ
+  buttons - even on hybrid mouse+touch Windows PCs - while keeping active favorites,
+  pinned EQ badges, touch-only access, forced colors, and reduced motion intact.
 
 - **Smart Playlists, Custom Columns, Sliding Player Drawer & Radio Locate (v0.2.78):**
   Build randomized **Smart Playlists** by artist, genre, song count, or hours

@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.78 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.78/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.78/WorldMediaWindows-0.2.78-portable.zip)
-&middot; [What's new in v0.2.78](docs/RELEASE_NOTES_0.2.78.md)
+[**Download v0.2.79 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.79/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.79/WorldMediaWindows-0.2.79-portable.zip)
+&middot; [What's new in v0.2.79](docs/RELEASE_NOTES_0.2.79.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.78:** **Smart Playlist Builder, Custom Table Columns & Smart Sizing, Smooth Player Drawer & Issue #10 Fixes**
-> (build randomized **Smart Playlists** by artist, genre, song count, or hours right inside new Computer playlists, customize visible table columns with horizontal wheel scroll and zero dead right-side space, enjoy a smooth sliding player bar drawer and live subfolder shuffle badges, click web radio artwork to jump to its Library/Favorites card, and get clearer `Star song` / `Copy song` labels and fixed film `Resume` visibility).
-> See the [v0.2.78 Release Notes](docs/RELEASE_NOTES_0.2.78.md)
+> **New in v0.2.79:** **Consistent Hover-Only Computer Card Controls (Issue #10)**
+> (unstarred Favorite buttons on Computer media cards now hide at rest and fade in on hover or keyboard focus right alongside the Rename and EQ buttons - even on hybrid mouse+touch Windows systems - while keeping active favorites, pinned EQ badges, touch-only access, high contrast, and reduced motion intact).
+> See the [v0.2.79 Release Notes](docs/RELEASE_NOTES_0.2.79.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

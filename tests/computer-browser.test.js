@@ -911,6 +911,13 @@ function searchFor(host, label, value) {
   event(field, 'input');
 }
 const cardsOf = (host) => children(host).filter((node) => node.className?.split(' ').includes('computer-album-card'));
+function cardStar(card) {
+  const wrapper = card.parentElement;
+  assert.match(wrapper.className, /\bcomputer-file-card\b/);
+  const star = klass(wrapper, 'computer-star');
+  assert.equal(star?.parentElement, wrapper, 'the star is a sibling of the card button');
+  return star;
+}
 const regions = (host, label) => children(host).find((node) => node.getAttribute('role') === 'region' && node.getAttribute('aria-label') === label);
 const video = (id, fields = {}) => ({
   id, kind: 'video', title: id, folder: 'music', rel: `Films/${id}.mkv`, duration: 2520, ...fields,
@@ -2308,8 +2315,11 @@ test('file stars work in Computer rows and cards without opening or playing them
   event(text(host, 'Videos 2'));
   select(host, 'Video view', 'movies');
   const [movie] = cardsOf(host);
-  const movieStar = klass(movie.parentElement, 'computer-star');
-  assert.equal(movie.parentElement, movieStar.parentElement, 'the star is a sibling of the card button');
+  const movieStar = cardStar(movie);
+  const side = klass(host, 'computer-movie-side');
+  const recent = klass(side, 'computer-rail-card');
+  assert.equal(klass(recent.parentElement, 'computer-eq-card').parentElement, recent.parentElement);
+  assert.equal(klass(side, 'computer-star'), undefined, 'recent tiles have no duplicate star');
   movie.focus();
   assert.equal(event(doc, 'keydown', { key: 'f' }).defaultPrevented, true);
   assert.equal(pressed(movieStar), 'true');
@@ -2318,6 +2328,9 @@ test('file stars work in Computer rows and cards without opening or playing them
   assert.equal(pressed(movieStar), 'false');
   assert.equal(event(movieStar, 'dblclick').cancelBubble, true);
   assert.equal(movie.getAttribute('aria-pressed'), 'false');
+  event(movie);
+  assert.ok(text(side, 'Play from the beginning'));
+  assert.equal(klass(side, 'computer-star'), undefined, 'movie details have no duplicate star');
 
   select(host, 'Video view', 'videos');
   event(rowStar(host, 'Film'));
@@ -2338,7 +2351,7 @@ test('file stars work in Computer rows and cards without opening or playing them
   event(text(host, 'Audiobooks 3'));
   searchFor(host, 'Search audiobooks', '');
   const soloCard = cardsOf(host).find((card) => text(card, 'Solo book'));
-  const soloStar = klass(soloCard.parentElement, 'computer-star');
+  const soloStar = cardStar(soloCard);
   event(soloStar);
   assert.equal(isFavorite('computer:Solo book'), true);
   event(soloCard);
@@ -4225,6 +4238,32 @@ test('Track sort follows numbered search hits and ignores clicks without a valid
   page.destroy();
 });
 
+test('Computer card actions and row EQ hide only at rest on fine hover pointers outside forced colors', () => {
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'ascii').replace(/\s+/g, ' ');
+  const hide = css.match(/@media \(hover: hover\) and \(pointer: fine\) and \(forced-colors: none\) \{ ([^{}]+) \{ ([^{}]+) \} \}/);
+  assert.ok(hide, 'primary mouse capabilities govern visibility even with a secondary touchscreen');
+  const idle = ':not(:hover):not(:focus-within)';
+  const inactiveEq = ':not(.is-pinned):not(.is-inherited)';
+  assert.deepEqual(new Set(hide[1].split(/, (?![^()]*\))/)), new Set([
+    `.computer-file-card${idle} > .computer-star:not(.is-fav)`,
+    `.computer-folder-card${idle} > .computer-folder-rename`,
+    `:is(.computer-file-card, .computer-rail-recent > li)${idle} > .computer-eq-card${inactiveEq}`,
+    `.computer-table tr${idle} .computer-eq-row${inactiveEq}`,
+  ]));
+  assert.match(hide[2], /\bopacity: 0;/);
+  assert.match(hide[2], /\bpointer-events: none;/);
+  assert.doesNotMatch(css.replace(hide[0], ''), /\.(?:computer-star|computer-folder-rename|computer-eq-card|computer-eq-row)\b[^{}]*\{[^{}]*(?:\bopacity|\bpointer-events):/,
+    'the idle rule is the only visibility and hit-testing override for these controls');
+  for (const rule of [
+    /\.computer-file-card > \.computer-star \{[^}]*transition: opacity /,
+    /\.computer-folder-rename \{[^}]*transition: opacity /,
+    /\.btn\.computer-eq-card, \.btn\.computer-eq-row \{[^}]*transition: opacity /,
+  ]) assert.match(css, rule);
+  const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{ ([^{}]+) \{ transition: none; \} \}/g);
+  assert.ok(reduced?.some(rule => ['.computer-file-card > .computer-star', '.computer-folder-rename', '.btn.computer-eq-card', '.btn.computer-eq-row']
+    .every(selector => rule.includes(selector))), 'reduced motion disables each action fade');
+});
+
 test('music group cards, heroes and subfolders share partial and full favorites', async t => {
   await favoriteStorage(t);
   const items = ['A', 'B', 'C'].map(id => audio(id, {
@@ -4242,9 +4281,12 @@ test('music group cards, heroes and subfolders share partial and full favorites'
     select(host, 'Music view', view);
     const card = view === 'albums' ? cardsOf(host).find(tile => text(tile, 'Record')) : cardsOf(host)[0];
     const wrapper = card.parentElement;
-    assert.ok(klass(wrapper, 'computer-eq-card'));
-    if (view === 'folders') assert.ok(klass(wrapper, 'computer-folder-rename'));
-    const star = klass(wrapper, 'computer-star');
+    assert.equal(klass(wrapper, 'computer-eq-card').parentElement, wrapper);
+    if (view === 'folders') {
+      assert.match(wrapper.className, /\bcomputer-folder-card\b/);
+      assert.equal(klass(wrapper, 'computer-folder-rename').parentElement, wrapper);
+    }
+    const star = cardStar(card);
     check(star, false);
     assert.ok(event(star, 'click', { bubbles: true }).cancelBubble);
     check(star, true);
@@ -4298,7 +4340,7 @@ test('book author, genre, multi-file book and show cards and headers toggle whol
     event(text(host, shows ? 'Videos 2' : 'Audiobooks 2'));
     select(host, shows ? 'Video view' : 'Audiobook view', view);
     const card = cardsOf(host)[0];
-    const star = klass(card.parentElement, 'computer-star');
+    const star = cardStar(card);
     event(star);
     assert.equal(getState().favorites.length, 2, view);
     assert.equal(star.getAttribute('aria-pressed'), 'true');
@@ -4367,7 +4409,7 @@ test('video and audiobook folder cards stay in sync with the folder detail star'
     event(text(host, tab));
     select(host, view, 'folders');
     const card = cardsOf(host)[0];
-    const star = klass(card.parentElement, 'computer-star');
+    const star = cardStar(card);
     event(star);
     assert.equal(getState().favorites.length, 2);
     event(card);
