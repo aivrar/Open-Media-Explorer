@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.86 (2026-12-20)
+
+**Tight Player-Bar Track Title Hitbox (Issue #10):**
+Shrink-wrapped the playing track, station, and Browser title hitbox in the bottom player bar (`align-self: flex-start; max-width: 100%`) so hovering or clicking empty bar space to the right of a short title no longer shows a pointer/underline or triggers click-to-locate, while keeping long-title ellipsis truncation, narrow one-row title clearance (at least 42 px beside both Favorites buttons), and non-overlapping 24x24 px song-star targets intact.
+[Release notes](../RELEASE_NOTES_0.2.86.md)
+
 ## v0.2.85 (2026-12-20)
 
 **Fast Non-Blocking Startup & Hardened Cache Pruning:**

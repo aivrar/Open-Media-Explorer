@@ -756,6 +756,11 @@ test('the player-bar star answers over 24 x 24 px while it takes 18 px of the so
   assert.match(html, /id="player-song-star"[^>]*>\s*<svg viewBox="0 0 24 24" width="14" height="14"/);
   const layer = rule('.player-song-star::before');
   assert.match(layer, /position: absolute;/);
-  const inset = Number(layer.match(/inset: -(\d+)px;/)[1]);
-  assert.ok(14 + 2 * 2 + 2 * inset >= 24, 'hit area at least 24 px');
+  const inset = layer.match(/inset: -(\d+)px -(\d+)px -(\d+)px;/);
+  assert.ok(inset, 'the tap target extends around the button');
+  const [top, sides, bottom] = inset.slice(1).map(Number);
+  const gap = Number(rule('.player-text').match(/gap: (\d+)px;/)[1]);
+  assert.ok(top < gap, 'the star tap target leaves clearance below the title');
+  assert.equal(18 + top + bottom, 24);
+  assert.equal(18 + 2 * sides, 24);
 });

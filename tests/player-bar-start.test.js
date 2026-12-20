@@ -201,7 +201,7 @@ test('from the press of Play to playing, live radio and live HLS never show a se
 
 test('a wide bar gives the seek bar\'s room to the name column only for live media', { timeout: TEST_TIMEOUT_MS }, async (t) => {
   const css = (await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  assert.match(css, /\.player-bar:not\(\.is-capture-only\):has\(:where\(#player-seek\.is-live\)\) \{\s*grid-template-columns: minmax\(160px, 1fr\) auto auto auto auto;/);
+  assert.match(css, /\.player-bar:not\(\.is-capture-only\):has\(:where\(#player-seek\.is-live\)\) \{\s*grid-template-columns: minmax\(var\(--player-meta-min\), 1fr\) auto auto auto auto;/);
   assert.match(css, /\.player-progress:has\(#player-seek\.is-live\) > :is\(#player-seek, #player-dur\) \{ display: none; \}/);
   assert.match(css, /\.player-meter\[hidden\] \{ display: none !important; \}/);
 

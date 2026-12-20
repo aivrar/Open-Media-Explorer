@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.86 - 2026-12-20
+
+Player-bar interaction polish release tightening the playing track/station title hitbox so empty space to the right of the title no longer registers hover or click actions (Issue #10).
+
+### Tight Player-Bar Track Title Hitbox (Issue #10)
+- **Shrink-wrapped `#player-title` hitbox & neighbor target polish (`src/styles/base.css`, `tests/song-title-size.test.js`, `tests/player-bar-wide-title.test.js`, `tests/player-bar-start.test.js`, `tests/starred-songs.test.js`):** Added `align-self: flex-start; max-width: 100%` on `.player-title` so short titles hug their text width (clicks and hovers in blank bar space to the right no longer underline or activate click-to-locate / Browser jump) while long titles preserve ellipsis truncation across all viewports; preserved at least 42 px title width in the tightest one-row layout beside both Favorites buttons and prevented `#player-song-star`'s 24x24 px target from intercepting clicks on `.player-title`.
+
 ## 0.2.85 - 2026-12-20
 
 Startup reliability and performance release eliminating multi-minute Windows launch stalls caused by synchronous cache pruning on populated portable folders.

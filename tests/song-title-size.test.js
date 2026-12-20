@@ -46,6 +46,15 @@ test('the song in the player bar is larger than the old source line and grows wi
   assert.match(narrow, /\.player-source\.is-song \{ font-size: 13px; \}/);
 });
 
+test('the player title hitbox shrink-wraps the text for locate and Browser playback', async () => {
+  const css = await read('src/styles/base.css');
+  const title = rule(css, '.player-title');
+  assert.match(title, /align-self: flex-start;/);
+  assert.match(title, /max-width: 100%;/);
+  assert.match(rule(css, '.player-title.is-locatable:hover'), /text-decoration: underline;/);
+  assert.match(rule(css, '.player-bar.is-browser-playing .player-title:hover'), /color: var\(--accent\);/);
+});
+
 test('a long song or station name still ends in an ellipsis', async () => {
   const [css, tunerCss] = await Promise.all([read('src/styles/base.css'), read('src/styles/tuner.css')]);
   assert.match(rule(tunerCss, '.tuner-frequency .station-name'), /-webkit-line-clamp: 2;/);

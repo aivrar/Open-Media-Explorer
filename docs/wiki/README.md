@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.85. Learn to install the app, browse ten public sources,
+It covers version 0.2.86. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,12 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.85
+## New in 0.2.16 to 0.2.86
+
+- **Tight Player-Bar Track Title Hitbox (v0.2.86):**
+  The clickable track/station title in the bottom player bar now hugs the actual
+  text width instead of stretching across empty bar space to the right, while
+  preserving long-title ellipsis and clean neighboring button hit targets.
 
 - **Fast Non-Blocking Startup & Hardened Cache Pruning (v0.2.85):**
   Replaced per-file path resolution during startup cache pruning with
