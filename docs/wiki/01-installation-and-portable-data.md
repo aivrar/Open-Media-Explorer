@@ -12,8 +12,8 @@ Python, Node.js, Rust, Git, Docker, WSL, or a Linux distribution.
 
 ## Choose a package
 
-Download [WorldMediaWindows.exe](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.86/WorldMediaWindows.exe)
-or [WorldMediaWindows-0.2.86-portable.zip](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.86/WorldMediaWindows-0.2.86-portable.zip).
+Download [WorldMediaWindows.exe](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.87/WorldMediaWindows.exe)
+or [WorldMediaWindows-0.2.87-portable.zip](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.87/WorldMediaWindows-0.2.87-portable.zip).
 
 ### Classic one-file EXE
 

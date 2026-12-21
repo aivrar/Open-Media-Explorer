@@ -193,30 +193,40 @@ function baseName(value) {
   return parts[parts.length - 1] || path;
 }
 
-function indexCueFiles(libraryItems) {
+function indexCueFiles(libraryItems, folders) {
   const byName = new Map();
+  const roots = new Map(folders.map(folder => [folder.id, folder.path]));
   for (const entry of libraryItems || []) {
-    if (!entry?.id || (entry.kind && entry.kind !== 'audio')) continue;
-    const path = normalizePath(entry.rel || entry.path || entry.name);
+    if (typeof entry?.id !== 'string' || !entry.id || entry.ephemeral
+        || entry.id.startsWith('dropped:') || (entry.kind && entry.kind !== 'audio')) continue;
+    const relative = normalizePath(entry.rel);
+    const root = roots.get(entry.folder);
+    const path = normalizePath(entry.path || (root && relative ? root + '/' + relative : relative || entry.name));
     const name = baseName(path);
     if (!byName.has(name)) byName.set(name, []);
-    byName.get(name).push({ path, entry });
+    byName.get(name).push({ path, relative, entry });
   }
   const matches = new Map();
   return (file) => {
     const path = normalizePath(file);
     if (!path || /^[a-z]+:\/\//i.test(path)) return null;
     if (matches.has(path)) return matches.get(path);
-    let best = null;
+    let hit;
     let bestScore = Infinity;
+    const hasDirectory = path.includes('/');
     for (const candidate of byName.get(baseName(path)) || []) {
-      const score = candidate.path === path ? 0 : candidate.path.endsWith(`/${path}`) ? 1 : 2;
-      if (score < bestScore || (score === bestScore && candidate.path.length < best.path.length)) {
-        best = candidate;
+      let score = 2;
+      if (hasDirectory) {
+        if (candidate.path === path || candidate.relative === path) score = 0;
+        else if (candidate.path.endsWith(`/${path}`)) score = 1;
+      }
+      if (score < bestScore) {
+        hit = candidate.entry;
         bestScore = score;
+      } else if (score === bestScore && hit?.id !== candidate.entry.id) {
+        hit = null;
       }
     }
-    const hit = best?.entry;
     matches.set(path, hit);
     return hit;
   };
@@ -227,14 +237,14 @@ function indexCueFiles(libraryItems) {
  * `{ ref, cueTitle?, cuePerformer?, cueTrack?, cueStart?, cueEnd? }` and the
  * display names of files that did not match.
  */
-export function matchCueTracks(sheet, libraryItems) {
+export function matchCueTracks(sheet, libraryItems, folders = []) {
   const items = [];
   const missing = [];
-  const find = indexCueFiles(libraryItems);
+  const find = indexCueFiles(libraryItems, folders);
   for (const track of sheet?.tracks || []) {
     const hit = find(track.file);
     if (!hit) {
-      missing.push(baseName(track.file) || track.file || 'unknown');
+      missing.push((baseName(track.file) || track.file || 'unknown').slice(0, 160));
       continue;
     }
     const item = { ref: hit.id };

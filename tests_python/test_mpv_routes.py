@@ -1402,8 +1402,8 @@ class WiringTests(unittest.TestCase):
                                        BeginInvoke=posted.append, SuspendLayout=mock.Mock(), ResumeLayout=mock.Mock(),
                                        FormBorderStyle="Sizable", WindowState=state, RestoreBounds=normal,
                                        Bounds=normal if state == "Normal" else screen.WorkingArea)
-                with mock.patch.dict("sys.modules", clr):
-                    _bind_webview_fullscreen(form, core)
+                self.enterContext(mock.patch.dict("sys.modules", clr))
+                _bind_webview_fullscreen(form, core)
                 changed, = core.ContainsFullScreenElementChanged.handlers
                 core.ContainsFullScreenElement = True
                 changed(core, None)

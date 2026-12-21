@@ -94,6 +94,10 @@ def handle_browser_action(handler, server, body: dict) -> dict:
             return server.BROWSER_HOST.seek_media(body.get("position"), cmd_seq=body.get("seq"))
         if action == "adblock":
             return server.BROWSER_HOST.set_adblock(bool(body.get("enabled", True)))
+        if action == "fullscreen-mode":
+            if set(body) != {"action", "mode"}:
+                raise ValueError("Choose a video full screen mode.")
+            return server.BROWSER_HOST.set_fullscreen_mode(body["mode"])
         if action == "bounds":
             def _num(key: str) -> float:
                 val = body.get(key, 0)

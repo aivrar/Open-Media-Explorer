@@ -1,5 +1,5 @@
 /**
- * The open Computer session playlist: rename, lock, cue import, and the track list.
+ * The open Computer session playlist: rename, lock, import, export, and the track list.
  */
 
 import { entryDurationText, formatLabel, normalizeCatalogKey, sizeText, totalDurationText } from '../lib/computer-catalog.js';
@@ -301,12 +301,16 @@ export function mountComputerPlaylist(host, hooks) {
   shuffle.type = 'button';
   const file = element(doc, 'input');
   file.type = 'file';
-  file.accept = '.cue';
-  file.setAttribute('accept', '.cue');
+  file.accept = '.m3u,.m3u8,.cue';
+  file.setAttribute('accept', file.accept);
   file.hidden = true;
-  file.setAttribute('aria-label', 'Choose cue sheet');
-  const importCue = element(doc, 'button', 'btn', 'Import .cue');
-  importCue.type = 'button';
+  file.setAttribute('aria-label', 'Choose playlist file');
+  const importButton = element(doc, 'button', 'btn', 'Import');
+  importButton.type = 'button';
+  importButton.title = 'Import playlist (.m3u, .m3u8, or .cue)';
+  importButton.setAttribute('aria-label', importButton.title);
+  const exportButton = element(doc, 'button', 'btn', 'Export .m3u8');
+  exportButton.type = 'button';
   const lock = element(doc, 'button', 'btn computer-playlist-lock', 'Lock');
   lock.type = 'button';
   const lockMark = element(doc, 'span', 'computer-lock-mark');
@@ -322,7 +326,7 @@ export function mountComputerPlaylist(host, hooks) {
   const smart = element(doc, 'button', 'btn computer-smart-toggle', 'Smart Playlist');
   smart.type = 'button';
   smart.setAttribute('aria-expanded', 'false');
-  header.append(titleWrap, nameInput, count, note, play, shuffle, smart, importCue, file, lock);
+  header.append(titleWrap, nameInput, count, note, play, shuffle, smart, importButton, file, exportButton, lock);
   (hooks.selectionBar || header).append(removeSelected);
   header.append(remove);
   root.append(header);
@@ -451,8 +455,13 @@ export function mountComputerPlaylist(host, hooks) {
       nameInput.hidden = true;
     }
     play.disabled = shuffle.disabled = !entries.some((entry) => !entry.error);
+    importButton.disabled = file.disabled = locked;
+    importButton.title = locked ? 'Unlock this playlist to import' : 'Import playlist (.m3u, .m3u8, or .cue)';
+    exportButton.disabled = !entries.some(entry => !entry.missing && !entry.ephemeral && !entry.id.startsWith('dropped:'));
+    exportButton.title = exportButton.disabled ? 'No local tracks to export' : 'Save a UTF-8 playlist in Downloads';
     count.textContent = entries.length === 1 ? '1 track' : `${entries.length} tracks`;
     root.dataset.playlistName = playlist.name;
+    root.dataset.playlistLocked = String(locked);
     note.textContent = locked && entries.some(entry => entry.ephemeral)
       ? 'Saved except session-only drops' : locked ? 'Saved' : 'Session';
     lock.textContent = locked ? 'Unlock' : 'Lock';
@@ -508,11 +517,16 @@ export function mountComputerPlaylist(host, hooks) {
   nameInput.addEventListener('blur', () => commitName());
   play.addEventListener('click', () => hooks.onPlay?.(current, currentEntries, currentEntries.findIndex((entry) => !entry.error)));
   shuffle.addEventListener('click', () => hooks.onShuffle?.(current, currentEntries));
-  importCue.addEventListener('click', () => file.click?.());
+  exportButton.addEventListener('click', () => {
+    if (current && !exportButton.disabled) hooks.onExport?.(current);
+  });
+  importButton.addEventListener('click', () => {
+    if (!importButton.disabled) file.click?.();
+  });
   file.addEventListener('change', () => {
     const chosen = file.files?.[0];
     file.value = '';
-    if (chosen && current) hooks.onImport?.(current, chosen);
+    if (chosen && current && !importButton.disabled) hooks.onImport?.(current, chosen);
   });
   lock.addEventListener('click', () => {
     if (current) hooks.onLock?.(current, current.locked !== true);

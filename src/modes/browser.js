@@ -8,7 +8,7 @@
  * - Audio keeps playing in the background when switching tabs or viewing Home.
  */
 
-import { addFavorite, getState, subscribe } from '../lib/state.js';
+import { addFavorite, getState, saveSettings, subscribe } from '../lib/state.js';
 import { BROWSER_YIELD_HOME, stop as stopNativePlayer } from '../lib/player.js';
 import { addPlaylistLink } from '../lib/playlists.js';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../lib/favorite-groups.js';
 import {
   browserAction,
+  syncBrowserFullscreenMode,
   canonicalWebUrl,
   fetchBrowserBookmarks,
   fetchBrowserState,
@@ -49,6 +50,30 @@ subscribe(BROWSER_YIELD_HOME, () => {
   preferHomeView = true;
   activeShowHome?.();
 });
+
+function paintFullscreenButtons(panel, mode) {
+  for (const button of panel.querySelectorAll('[data-fullscreen-mode]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.fullscreenMode === mode));
+  }
+}
+
+export function bindFullscreenButtons(panel) {
+  const sync = settings => paintFullscreenButtons(panel, settings.browserVideoFullscreen);
+  const choose = event => {
+    const mode = event.target.dataset?.fullscreenMode;
+    if (!mode) return;
+    if (mode === getState().settings.browserVideoFullscreen) void syncBrowserFullscreenMode(mode);
+    else saveSettings({ browserVideoFullscreen: mode });
+  };
+  panel.addEventListener('click', choose);
+  const unsubscribe = subscribe('settings-change', sync);
+  sync(getState().settings);
+  void syncBrowserFullscreenMode(getState().settings.browserVideoFullscreen);
+  return () => {
+    panel.removeEventListener('click', choose);
+    unsubscribe();
+  };
+}
 
 function esc(value) {
   return String(value ?? '')
@@ -330,7 +355,7 @@ export function renderBrowser(host, options = {}) {
       height: Math.max(0, Math.round(rect.height)),
       viewport_w: vw,
       viewport_h: vh,
-      visible: visible && rect.width > 40 && rect.height > 40,
+      visible,
     };
     const key = `${payload.left},${payload.top},${payload.width},${payload.height},${payload.viewport_w},${payload.viewport_h},${payload.visible}`;
     if (!force && key === lastBoundsKey) return;
@@ -618,6 +643,14 @@ export function renderBrowser(host, options = {}) {
     el.panelCard.classList.remove('is-wide');
     el.panelBody.innerHTML = `
       <div class="browser-more-list">
+        <div class="browser-video-fullscreen">
+          <strong>Video full screen</strong>
+          <div role="group" aria-label="Video full screen" aria-describedby="browser-fullscreen-hint">
+            <button class="btn" type="button" data-fullscreen-mode="in-app">In app</button>
+            <button class="btn" type="button" data-fullscreen-mode="whole-screen">Whole screen</button>
+          </div>
+          <span id="browser-fullscreen-hint">In app fills the Browser tab. Whole screen fills your monitor. Press Esc to exit.</span>
+        </div>
         <button class="browser-more-item" type="button" data-more-act="add-custom">
           <strong>Add custom URL to Favorites\u2026</strong>
           <span>Save any webpage or media link directly without visiting it first.</span>
@@ -638,6 +671,7 @@ export function renderBrowser(host, options = {}) {
       <div class="browser-save-feedback" data-role="more-feedback" role="status" aria-live="polite"></div>
     `;
 
+    paintFullscreenButtons(el.panelBody, getState().settings.browserVideoFullscreen);
     const feedback = el.panelBody.querySelector('[data-role="more-feedback"]');
 
     el.panelBody.querySelector('[data-more-act="add-custom"]')?.addEventListener('click', () => {
@@ -1116,6 +1150,7 @@ export function renderBrowser(host, options = {}) {
   const onToggle = () => checkAppOverlays();
   document.addEventListener('toggle', onToggle, true);
 
+  const unsubscribeFullscreen = bindFullscreenButtons(el.panelBody);
   const unsubscribeBrowser = subscribeBrowserState((next) => syncUiFromState(next));
   const unsubscribeFavorites = subscribe('favorites-change', () => {
     if (disposed) return;
@@ -1141,6 +1176,7 @@ export function renderBrowser(host, options = {}) {
     activeShowHome = null;
     dashboard.destroy();
     setBrowserTabOpen(false);
+    unsubscribeFullscreen();
     unsubscribeBrowser();
     unsubscribeFavorites();
     unsubscribeGroups();

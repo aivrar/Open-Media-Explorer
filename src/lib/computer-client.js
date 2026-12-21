@@ -26,6 +26,13 @@ export function removeComputerFolder(id, options = {}) {
   });
 }
 
+export function exportComputerPlaylist({ name, items }, options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/playlist/export', {
+    ...options, method: 'POST',
+    body: { name, items: items.map(({ ref, cueStart, cueTrack }) => ({ ref, cue: cueStart != null || cueTrack != null })) },
+  });
+}
+
 export function computerStatus(options = {}) {
   return controlRequest(COMPUTER_ROUTE + '/status', options);
 }

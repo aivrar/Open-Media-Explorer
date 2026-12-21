@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.86 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.86/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.86/WorldMediaWindows-0.2.86-portable.zip)
-&middot; [What's new in v0.2.86](docs/RELEASE_NOTES_0.2.86.md)
+[**Download v0.2.87 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.87/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.87/WorldMediaWindows-0.2.87-portable.zip)
+&middot; [What's new in v0.2.87](docs/RELEASE_NOTES_0.2.87.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.86:** **Tight Player-Bar Track Title Hitbox (Issue #10)**
-> (Shrink-wrapped the playing track/station title hitbox in the bottom player bar so hovering or clicking empty space to the right of short titles no longer triggers hover highlights or click-to-locate, while keeping long-title ellipsis and crisp neighbor targets intact).
-> See the [v0.2.86 Release Notes](docs/RELEASE_NOTES_0.2.86.md)
+> **New in v0.2.87:** **Computer Playlist UTF-8 `.m3u8` Export & Unified Import (Discussion #9) + Optional Browser Video Full Screen (Issue #11)**
+> (Export Computer playlists as UTF-8 `.m3u8` to Downloads, import `.m3u`/`.m3u8`/`.cue` from one unified `Import` button or drag-and-drop, and choose between `In app` and edge-to-edge `Whole screen` video fullscreen in Browser Options or Settings).
+> See the [v0.2.87 Release Notes](docs/RELEASE_NOTES_0.2.87.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

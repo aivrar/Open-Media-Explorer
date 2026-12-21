@@ -22,7 +22,7 @@ import {
   syncBrowserEq,
   syncBrowserVolume,
 } from '../src/lib/browser-client.js';
-import { createPlayerDom } from './helpers/fake-dom.js';
+import { FakeElement, createPlayerDom } from './helpers/fake-dom.js';
 import { getSourceLabel } from '../src/lib/sources.js';
 
 test('Browser bounds send in tab-switch order even when a previous request is slow', async () => {
@@ -737,6 +737,75 @@ test('getBrowserTimeline interpolates while playing, freezes when paused, and se
       media_sample_seq: 0,
     }));
   }
+});
+
+test('Browser Options and Playback settings share the backed-up video full screen mode', async t => {
+  const { bindFullscreenButtons } = await import('../src/modes/browser.js');
+  const { syncBrowserFullscreenMode } = await import('../src/lib/browser-client.js');
+  const { normalizeSettings, getState, initState, saveSettings, subscribe } = await import('../src/lib/state.js');
+  const { captureProfileStorage, restoreProfileStorageValues, cancelScheduledProfileHandoff } =
+    await import('../src/lib/profile-transfer.js');
+  const browser = await readFile(new URL('../src/modes/browser.js', import.meta.url), 'utf8');
+  const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(browser, /Video full screen[\s\S]*data-fullscreen-mode="in-app">In app[\s\S]*data-fullscreen-mode="whole-screen">Whole screen[\s\S]*Press Esc to exit[\s\S]*data-more-act="add-custom"/);
+  assert.match(settings, /<h3>Playback<\/h3>[\s\S]*data-field="browserVideoFullscreen"[\s\S]*value="whole-screen">Whole screen/);
+  assert.match(main, /await initState\(\);\s+void syncBrowserFullscreenMode\(getState\(\).settings.browserVideoFullscreen\)/);
+  for (const bad of [undefined, 'screen', 'WHOLE-SCREEN', true, null]) {
+    assert.equal(normalizeSettings({ browserVideoFullscreen: bad }).browserVideoFullscreen, 'in-app');
+  }
+  const previous = getState().settings;
+  const original = globalThis.localStorage;
+  const values = new Map();
+  const actions = [];
+  globalThis.localStorage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+  t.after(() => {
+    cancelScheduledProfileHandoff();
+    globalThis.localStorage = original;
+    getState().settings = previous;
+  });
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/v1/browser/action') actions.push(JSON.parse(options.body));
+    return Response.json({ ok: true, data: { token: 'mode-test' } });
+  });
+  await initState();
+  await syncBrowserFullscreenMode(getState().settings.browserVideoFullscreen);
+  t.after(subscribe('settings-change', (settings, changed) => {
+    if (!changed || changed.includes('browserVideoFullscreen')) {
+      void syncBrowserFullscreenMode(settings.browserVideoFullscreen);
+    }
+  }));
+  const panel = new FakeElement();
+  const buttons = ['in-app', 'whole-screen'].map(mode => {
+    const button = new FakeElement('', 'button');
+    button.dataset.fullscreenMode = mode;
+    return button;
+  });
+  panel.querySelectorAll = selector => selector === '[data-fullscreen-mode]' ? buttons : [];
+  const click = target => panel.dispatchEvent(Object.defineProperty(new Event('click'), 'target', { value: target }));
+  const unsubscribe = bindFullscreenButtons(panel);
+  t.after(unsubscribe);
+  assert.deepEqual(buttons.map(button => button.getAttribute('aria-pressed')), ['true', 'false']);
+  click(buttons[1]);
+  assert.deepEqual(buttons.map(button => button.getAttribute('aria-pressed')), ['false', 'true']);
+  const profile = captureProfileStorage(localStorage);
+  values.clear();
+  assert.ok(restoreProfileStorageValues(profile, localStorage));
+  await initState();
+  assert.equal(getState().settings.browserVideoFullscreen, 'whole-screen');
+  click(buttons[0]);
+  assert.equal(getState().settings.browserVideoFullscreen, 'in-app');
+  saveSettings({ browserVideoFullscreen: 'whole-screen' });
+  assert.equal(buttons[1].getAttribute('aria-pressed'), 'true');
+  saveSettings({ theme: 'dark' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(actions, ['in-app', 'in-app', 'whole-screen', 'in-app', 'whole-screen'].map(mode => ({
+    action: 'fullscreen-mode', mode,
+  })));
 });
 
 test('player bar seekbar and timestamps follow Browser VOD playback, live streams, and stop reset', async () => {

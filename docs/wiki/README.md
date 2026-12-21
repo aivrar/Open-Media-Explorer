@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.86. Learn to install the app, browse ten public sources,
+It covers version 0.2.87. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.86
+## New in 0.2.16 to 0.2.87
+
+- **Computer Playlist `.m3u8` Export, Unified Import & Optional Browser Full Screen (v0.2.87):**
+  Computer playlists can now export UTF-8 `.m3u8` files to Downloads and import
+  `.m3u`, `.m3u8`, or `.cue` files from one unified `Import` button or
+  drag-and-drop. In the Browser tab, `...` Browser Options and Settings now let
+  you choose whether webpage video fullscreen stays `In app` (default) or
+  expands across the `Whole screen`.
 
 - **Tight Player-Bar Track Title Hitbox (v0.2.86):**
   The clickable track/station title in the bottom player bar now hugs the actual

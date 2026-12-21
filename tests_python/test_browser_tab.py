@@ -10,9 +10,12 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import worldmedia_server
+from worldmedia_routes_browser import handle_browser_action
+from worldmedia_security import ApiError
 from worldmedia_browser import (
     NativeBrowserHost,
     normalize_eq_curve_payload,
@@ -356,6 +359,158 @@ class BrowserAudioHttpTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class BrowserFullscreenTests(unittest.TestCase):
+    def setUp(self):
+        class Hook:
+            def __iadd__(self, callback):
+                self.callback = callback
+                return self
+
+        def rectangle(x, y, width, height):
+            return SimpleNamespace(X=x, Y=y, Width=width, Height=height)
+
+        self.rect = rectangle
+        self.screen = SimpleNamespace(Bounds=rectangle(-1920, 0, 1920, 1080),
+                                      WorkingArea=rectangle(-1920, 0, 1920, 1040))
+        self.screen.WorkingArea.IntersectsWith = lambda bounds: True
+        screens = SimpleNamespace(FromControl=lambda form: self.screen, FromRectangle=lambda bounds: self.screen)
+        forms = SimpleNamespace(FormWindowState=SimpleNamespace(Normal="Normal"), Screen=screens,
+                                FormBorderStyle=SimpleNamespace(**{"None": "None"}))
+        clr = {"System": SimpleNamespace(Action=lambda fn: fn), "System.Windows.Forms": forms,
+               "System.Drawing": SimpleNamespace(Rectangle=rectangle),
+               "Microsoft.Web.WebView2.Core": mock.MagicMock()}
+        self.enterContext(mock.patch.dict("sys.modules", clr))
+        self.normal = rectangle(-1400, 100, 1000, 700)
+        self.posted = []
+        self.form = SimpleNamespace(
+            IsDisposed=False, Disposing=False, IsHandleCreated=True, InvokeRequired=False,
+            BeginInvoke=self.posted.append, SuspendLayout=mock.Mock(), ResumeLayout=mock.Mock(),
+            WindowState="Normal", FormBorderStyle="Sizable", Bounds=self.normal, RestoreBounds=self.normal,
+            ClientSize=SimpleNamespace(Width=1000, Height=700), Controls=mock.Mock())
+        self.core = mock.MagicMock(ContainsFullScreenElement=False, BrowserProcessId=123)
+        self.core.ContainsFullScreenElementChanged = Hook()
+        self.view = mock.Mock(CoreWebView2=self.core)
+        self.host = NativeBrowserHost(Path("unused"), loopback=mock.Mock())
+        self.host.bind_window(SimpleNamespace(native=self.form))
+        self.host.attach_on_ui()
+        self.form.Controls.GetChildIndex.return_value = 3
+        self.view.IsDisposed = False
+        self.host._webview = self.view
+        self.host._on_ready(self.view, None)
+        self.assertTrue(self.host.state()["ready"])
+        self.host.set_bounds(10, 40, 950, 600, 1000, 700, True)
+        self.docked = self.view.Bounds
+
+    def mode(self, mode):
+        return handle_browser_action(None, SimpleNamespace(BROWSER_HOST=self.host),
+                                     {"action": "fullscreen-mode", "mode": mode})
+
+    def change(self, active):
+        self.core.ContainsFullScreenElement = active
+        self.core.ContainsFullScreenElementChanged.callback(self.core, None)
+
+    def test_default_and_mode_switch_during_dom_fullscreen(self):
+        self.assertEqual(self.host.state()["fullscreen_mode"], "in-app")
+        for bad in (None, False, [], "WHOLE-SCREEN", "whole-screen ", "window"):
+            with self.assertRaises(ApiError):
+                self.mode(bad)
+        self.change(True)
+        self.posted.pop()()
+        self.assertFalse(self.host.state()["fullscreen_active"])
+        self.form.SuspendLayout.assert_not_called()
+        self.assertEqual(self.view.Bounds, self.docked)
+        self.assertTrue(self.mode("whole-screen")["fullscreen_active"])
+        self.assertEqual((self.form.Bounds, self.form.FormBorderStyle), (self.screen.Bounds, "None"))
+        self.assertEqual(self.view.Bounds, self.rect(0, 0, 1000, 700))
+        self.assertFalse(self.mode("in-app")["fullscreen_active"])
+        self.assertEqual((self.form.Bounds, self.form.FormBorderStyle), (self.normal, "Sizable"))
+        self.assertEqual(self.view.Bounds, self.docked)
+        self.form.Controls.SetChildIndex.assert_called_once_with(self.view, 3)
+        self.assertTrue(self.core.ContainsFullScreenElement)
+
+    def test_main_and_browser_share_the_window_restore_state(self):
+        from worldmedia_native import _bind_webview_fullscreen
+
+        main = SimpleNamespace(ContainsFullScreenElement=False,
+                               ContainsFullScreenElementChanged=type(self.core.ContainsFullScreenElementChanged)())
+        _bind_webview_fullscreen(self.form, main, self.host.fullscreen_window)
+        self.mode("whole-screen")
+        for browser_first in (True, False):
+            with self.subTest(browser_first=browser_first):
+                def main_changed(active):
+                    main.ContainsFullScreenElement = active
+                    main.ContainsFullScreenElementChanged.callback(main, None)
+
+                first, second = (self.change, main_changed) if browser_first else (main_changed, self.change)
+                for change, active in ((first, True), (second, True), (first, False)):
+                    change(active)
+                    self.posted.pop()()
+                    self.assertEqual(self.form.FormBorderStyle, "None")
+                second(False)
+                self.posted.pop()()
+                self.assertEqual((self.form.Bounds, self.form.FormBorderStyle), (self.normal, "Sizable"))
+
+    def test_worker_bounds_are_applied_only_on_ui_thread(self):
+        import threading
+
+        worker = threading.Thread(target=self.host.set_bounds, args=(50, 70, 600, 400, 1000, 700, True))
+        worker.start()
+        worker.join()
+        self.assertEqual(self.view.Bounds, self.docked)
+        self.posted.pop()()
+        self.assertEqual(self.view.Bounds, self.rect(50, 70, 600, 400))
+
+    def test_queued_escape_maximized_restore_latest_dock_and_disconnected_screen(self):
+        self.mode("whole-screen")
+        self.change(True)
+        self.change(False)
+        self.assertEqual(len(self.posted), 1)
+        self.posted.pop()()
+        self.form.SuspendLayout.assert_not_called()
+        self.form.WindowState = "Maximized"
+        self.form.Bounds = self.screen.WorkingArea
+        self.form.ClientSize = SimpleNamespace(Width=1920, Height=1080)
+        self.change(True)
+        self.assertEqual(self.form.WindowState, "Maximized")
+        self.view.BringToFront.reset_mock()
+        self.posted.pop()()
+        self.assertEqual(self.form.WindowState, "Normal")
+        self.view.BringToFront.assert_called_once()
+        self.view.Focus.assert_called_once()
+        self.host.set_bounds(20, 50, 850, 450, 960, 540, True)
+        self.assertEqual(self.view.Bounds, self.rect(0, 0, 1920, 1080))
+        self.host.set_bounds(0, 0, 0, 0, 0, 0, True)
+        self.assertTrue(self.host.state()["fullscreen_active"])
+        self.screen.WorkingArea = self.rect(0, 40, 900, 800)
+        self.screen.WorkingArea.IntersectsWith = lambda bounds: False
+        self.change(False)
+        self.posted.pop()()
+        self.assertEqual(self.form.Bounds, self.rect(0, 90, 900, 700))
+        self.assertEqual((self.form.WindowState, self.form.FormBorderStyle), ("Maximized", "Sizable"))
+        self.assertEqual(self.view.Bounds, self.rect(40, 100, 1700, 900))
+        self.assertFalse(self.host.state()["fullscreen_active"])
+
+    def test_hide_show_and_close_with_pending_event(self):
+        self.mode("whole-screen")
+        self.change(True)
+        self.posted.pop()()
+        self.host.set_bounds(0, 0, 0, 0, 0, 0, False)
+        self.assertFalse(self.view.Visible)
+        self.assertEqual(self.view.Bounds, self.docked)
+        self.assertEqual(self.form.Bounds, self.normal)
+        self.assertFalse(self.mode("whole-screen")["fullscreen_active"])
+        self.host.set_bounds(10, 40, 950, 600, 1000, 700, True)
+        self.assertTrue(self.host.state()["fullscreen_active"])
+        self.change(True)
+        self.host.begin_close_on_ui()
+        self.posted.pop()()
+        self.assertEqual(self.form.Bounds, self.normal)
+        self.assertEqual(self.form.FormBorderStyle, "Sizable")
+        self.assertEqual(self.view.Bounds, self.docked)
+        self.view.Dispose.assert_called_once()
+        self.assertFalse(self.host.state()["fullscreen_active"])
 
 
 class BrowserEqAndHandoffTests(unittest.TestCase):
@@ -773,6 +928,7 @@ class CachePolicyTests(unittest.TestCase):
 
             class FakeControl:
                 Visible = True
+                IsDisposed = False
 
                 def Dispose(self) -> None:
                     disposed_flag[0] = True
@@ -792,6 +948,7 @@ class CachePolicyTests(unittest.TestCase):
                 native = FakeForm()
 
             host._window = FakeWin()
+            host.attach_on_ui()
             host._webview = FakeControl()
             host.shutdown(timeout=0.5)
             self.assertTrue(disposed_flag[0])

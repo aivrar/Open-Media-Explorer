@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+from worldmedia_browser import WebViewFullscreenWindow
 from worldmedia_runtime import (
     DEFAULT_SERVER_PORT,
     configured_server_port,
@@ -67,52 +68,28 @@ def _hidden_context_menu_items(items):
     return [index for index in reversed(range(len(items))) if index not in kept]
 
 
-def _bind_webview_fullscreen(form, core):
+def _bind_webview_fullscreen(form, core, fullscreen_window=None):
     """Mirror WebView2's DOM fullscreen state without reentering its event."""
     from System import Action
-    from System.Drawing import Rectangle
-    from System.Windows.Forms import FormBorderStyle, FormWindowState, Screen
 
-    previous = None
+    fullscreen_window = fullscreen_window or WebViewFullscreenWindow()
+    owner = object()
     queued = False
 
     def apply():
-        nonlocal previous, queued
+        nonlocal queued
         queued = False
         if form.IsDisposed or form.Disposing:
             return
         try:
             # Read the latest state here. A quick Escape can overtake entry.
-            fullscreen = core.ContainsFullScreenElement
-            if fullscreen == (previous is not None):
-                return
-            form.SuspendLayout()
-            try:
-                if fullscreen:
-                    screen = Screen.FromControl(form)
-                    state = form.WindowState
-                    bounds = form.Bounds if state == FormWindowState.Normal else form.RestoreBounds
-                    previous = (state, form.FormBorderStyle, bounds)
-                    form.WindowState = FormWindowState.Normal
-                    form.FormBorderStyle = getattr(FormBorderStyle, "None")
-                    form.Bounds = screen.Bounds
-                else:
-                    state, style, bounds = previous
-                    area = Screen.FromRectangle(bounds).WorkingArea
-                    if not area.IntersectsWith(bounds):
-                        # The previous monitor may have been disconnected.
-                        width, height = min(bounds.Width, area.Width), min(bounds.Height, area.Height)
-                        bounds = Rectangle(area.X + (area.Width - width) // 2,
-                                           area.Y + (area.Height - height) // 2, width, height)
-                    form.WindowState = FormWindowState.Normal
-                    form.FormBorderStyle = style
-                    form.Bounds = bounds
-                    form.WindowState = state
-                    previous = None
-            finally:
-                form.ResumeLayout()
+            fullscreen_window.set_on_ui(form, owner, core.ContainsFullScreenElement)
         except Exception as error:
             print(f"[native] Fullscreen window change failed: {error}", flush=True)
+            try:
+                fullscreen_window.set_on_ui(form, owner, False)
+            except Exception as restore_error:
+                print(f"[native] Fullscreen restore failed: {restore_error}", flush=True)
 
     def changed(_sender, _args):
         nonlocal queued
@@ -129,7 +106,7 @@ def _bind_webview_fullscreen(form, core):
     core.ContainsFullScreenElementChanged += changed
 
 
-def _enable_edit_context_menu(window) -> None:
+def _enable_edit_context_menu(window, fullscreen_window=None) -> None:
     """Attach on the UI thread, after pywebview sets its debug defaults."""
     settings = None
     reported = False
@@ -171,7 +148,7 @@ def _enable_edit_context_menu(window) -> None:
                 raise RuntimeError("WebView2 initialization failed")
             core = sender.CoreWebView2
             try:
-                _bind_webview_fullscreen(window.native, core)
+                _bind_webview_fullscreen(window.native, core, fullscreen_window)
             except Exception as error:
                 print(f"[native] Window fullscreen unavailable: {error}", flush=True)
             settings = core.Settings
@@ -545,7 +522,13 @@ def _run(paths, instance, *, headless: bool) -> int:
             bridge._bind_window(window)
             worldmedia_server.BROWSER_HOST.bind_window(window)
             worldmedia_server.MPV_HOST.attach(window)
-            window.events.before_show += lambda: _enable_edit_context_menu(window)
+
+            def _on_window_created():
+                host = worldmedia_server.BROWSER_HOST
+                host.attach_on_ui()
+                _enable_edit_context_menu(window, host.fullscreen_window)
+
+            window.events.before_show += _on_window_created
 
             def _on_window_closing():
                 # Dispose child WebView2 and loopback without blocking the UI thread.

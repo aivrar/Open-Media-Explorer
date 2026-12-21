@@ -15,6 +15,8 @@ import {
   advanceComputerCueQueue, clearComputerQueue, computerCueAction, makeComputerItem, playComputerEntries,
 } from '../src/lib/computer-play.js';
 import { renderComputer, resetComputerSessionViewForTests } from '../src/modes/computer.js';
+import { matchComputerM3u } from '../src/lib/computer-m3u.js';
+import { exportComputerPlaylist } from '../src/lib/computer-client.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 test('session playlists stay in memory until locked, then reload from settings', () => {
@@ -211,7 +213,7 @@ function dragTransfer() {
   };
 }
 
-function setup(t, items) {
+function setup(t, items, exportPlaylist) {
   resetComputerSessionViewForTests();
   resetComputerSessionPlaylistsForTests();
   const doc = new EventTarget();
@@ -248,7 +250,7 @@ function setup(t, items) {
     refreshAvailability() {},
   };
   const play = t.mock.fn(async () => {});
-  const mount = (droppedPlaylist) => renderComputer(host, { doc, win, library, appState: () => app, onState, play, droppedPlaylist });
+  const mount = (droppedPlaylist) => renderComputer(host, { doc, win, library, appState: () => app, onState, play, droppedPlaylist, exportPlaylist });
   mount();
   t.after(() => {
     resetComputerSessionViewForTests();
@@ -384,7 +386,7 @@ test('an ephemeral playlist survives a tab change and disappears after a fresh s
 test('importing a cue sheet onto a playlist seeks by cue fields and reports a missing file', async (t) => {
   const ui = setup(t, [song('Song A', { rel: 'Record/album.flac', title: 'File title' })]);
   event(klass(ui.host, 'computer-playlist-add'), 'click');
-  const input = walk(ui.host).find((node) => node.getAttribute?.('accept') === '.cue');
+  const input = walk(ui.host).find((node) => node.getAttribute?.('accept') === '.m3u,.m3u8,.cue');
   const cue = [
     'TITLE "Session"',
     'PERFORMER "Band"',
@@ -514,6 +516,7 @@ test('local files drop on add, pill, open view and via Computer navigation witho
   const add = klass(ui.host, 'computer-playlist-add');
   assert.ok(drop(add, local).defaultPrevented);
   assert.ok(textOf(ui.host, 'Clip'));
+  assert.equal(textOf(ui.host, 'Export .m3u8').disabled, true);
   assert.ok(textOf(ui.host, 'MP4'));
   assert.ok(drop(pills(ui.host)[0], known).defaultPrevented);
   assert.ok(drop(klass(ui.host, 'computer-playlist-view'), new File(['x'], 'Audio.wav')).defaultPrevented);
@@ -652,4 +655,114 @@ test('dropping a local file on the empty smart workspace opens the track list an
   event(textOf(host, 'Lock'));
   assert.deepEqual(app.settings.computerSessionPlaylists[0].items, []);
   assert.doesNotMatch(JSON.stringify(app.settings), /dropped:|Private|Local.wav/);
+});
+
+test('Computer M3U handles file URIs, Unicode, duplicate filenames, suffixes and remote URLs', () => {
+  const items = [
+    song('a', { rel: 'Disc 1/Caf\u00e9.flac' }),
+    song('b', { rel: 'Disc 1/Caf\u00e9.flac', folder: 'other' }),
+    song('c', { rel: 'Disc 2/Caf\u00e9.flac' }),
+    song('unique', { rel: 'Album/100%.mp3' }),
+    song('punctuation', { rel: 'Album/\u65e5\u672c #1.flac' }),
+    song('space', { rel: ' leading.mp3' }),
+    song('dropped:1', { rel: 'Dropped.mp3', ephemeral: true }),
+  ];
+  const roots = [{ id: 'music', path: 'D:\\Music' }, { id: 'other', path: 'E:/Other' }];
+  const lines = [
+    '\ufeff#EXTM3U', '', '# comment', '#EXTINF:32,Title', 'd:\\MUSIC\\disc 1\\CAF\u00c9.flac',
+    'file:///E:/Other/Disc%201/Caf%C3%A9.flac', '..\\disc 2/Caf\u00e9.flac',
+    '100%.mp3', 'X:/Moved/100%.mp3', 'Disc 1/Caf\u00e9.flac', 'Caf\u00e9.flac', 'Dropped.mp3',
+    'http://radio/100%.mp3', 'https://test/100%.mp3', 'file:///broken%ZZ/100%.mp3', 'file:///bad%00/100%.mp3',
+    'file:///D:/Music/Album/%E6%97%A5%E6%9C%AC%20%231.flac', ' leading.mp3',
+    'file:///D:/Music/Album/100%25.mp3?other', 'file:///D:/Music/Album/100%25.mp3#other',
+    'file:///D:/Mu\tsic/Album/100%25.mp3', 'file:///D:/Music/Album/100%25.mp3/',
+  ];
+  const result = matchComputerM3u(lines.join('\r\n'), items, roots);
+  assert.deepEqual(result.items.map(item => item.ref), ['a', 'b', 'c', 'unique', 'unique', 'punctuation', 'space']);
+  assert.equal(result.missing.length, 3);
+  assert.equal(result.skipped, 8);
+  assert.throws(() => matchComputerM3u('a\n'.repeat(50001), []), /50,000/);
+});
+
+test('Import appends local playlists from picker, pill and open view and exports a locked list', async t => {
+  const save = t.mock.fn(async () => ({ filename: 'Mix.m3u8', exported: 3, skipped: 1 }));
+  const ui = setup(t, [song('One'), song('Two')], save);
+  event(klass(ui.host, 'computer-playlist-add'));
+  const status = () => klass(ui.host, 'computer-playlist-status').textContent;
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const input = walk(ui.host).find(node => node.accept === '.m3u,.m3u8,.cue');
+  input.click = t.mock.fn();
+  const open = textOf(ui.host, 'Import');
+  assert.equal(open.getAttribute('aria-label'), 'Import playlist (.m3u, .m3u8, or .cue)');
+  event(open);
+  assert.equal(input.click.mock.callCount(), 1);
+  const output = textOf(ui.host, 'Export .m3u8');
+  assert.equal(output.disabled, true);
+  input.files = [{ name: 'big.m3u', size: 8388609 }];
+  event(input, 'change');
+  assert.match(status(), /8 MiB/);
+  input.files = [new File([new Uint8Array([255])], 'invalid.m3u8')];
+  event(input, 'change');
+  await settle();
+  assert.match(status(), /Could not read/);
+  input.files = [new File(['https://example.com/One.flac'], 'online.m3u')];
+  event(input, 'change');
+  await settle();
+  assert.match(status(), /No local files.*Library/);
+  input.files = [new File(['\ufeff#EXTM3U\nRecord/Two.flac\nhttps://example.com/live'], 'Mix.M3U8')];
+  event(input, 'change');
+  await settle();
+  assert.match(status(), /Skipped 1/);
+  const drop = (target, name) => event(target, 'drop', {
+    dataTransfer: { types: ['Files'], files: [new File(['One.flac'], name)] },
+  });
+  assert.ok(drop(pills(ui.host)[0], 'first.m3u').defaultPrevented);
+  await settle();
+  const view = klass(ui.host, 'computer-playlist-view');
+  assert.ok(drop(view, 'second.m3u8').defaultPrevented);
+  assert.equal(drop(view, 'library.pls').defaultPrevented, false);
+  await settle();
+  const list = computerSessionPlaylists()[0];
+  assert.equal(list.name, 'Mix');
+  assert.deepEqual(list.items.map(item => item.ref), ['Two', 'One', 'One']);
+  let finishReading;
+  input.files = [{ name: 'pending.m3u', arrayBuffer: () => new Promise(resolve => { finishReading = resolve; }) }];
+  event(input, 'change');
+  event(textOf(ui.host, 'Lock'));
+  finishReading(new TextEncoder().encode('Two.flac').buffer);
+  await settle();
+  assert.equal(list.locked, true);
+  assert.equal(open.disabled, true);
+  assert.equal(input.disabled, true);
+  event(open);
+  assert.equal(input.click.mock.callCount(), 1);
+  assert.ok(drop(pills(ui.host)[0], 'locked.m3u').defaultPrevented);
+  assert.ok(drop(view, 'locked.cue').defaultPrevented);
+  await settle();
+  assert.match(status(), /Unlock Mix to import/);
+  assert.equal(list.items.length, 3);
+  assert.equal(output.disabled, false);
+  event(output);
+  await settle();
+  assert.equal(save.mock.calls[0].arguments[0], list);
+  assert.match(status(), /Saved Mix\.m3u8 in Downloads \(3 tracks\)\. Skipped 1/);
+  save.mock.mockImplementation(async () => { throw new Error('Downloads unavailable'); });
+  event(output);
+  await settle();
+  assert.equal(status(), 'Downloads unavailable');
+});
+
+test('Computer export sends only the playlist name, refs and chapter flags', async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    if (url.endsWith('/session')) return Response.json({ ok: true, data: { token: 'test' } });
+    calls.push([url, options.method, JSON.parse(options.body)]);
+    return Response.json({ ok: true, data: { exported: 1 } });
+  };
+  await exportComputerPlaylist({ name: 'Test', items: [
+    { ref: 'song', cueStart: 0, path: 'private', cueTitle: 'chapter' }, { ref: 'dropped:2' },
+  ] }, { fetchImpl });
+  assert.deepEqual(calls, [['/api/v1/computer/playlist/export', 'POST', {
+    name: 'Test', items: [{ ref: 'song', cue: true }, { ref: 'dropped:2', cue: false }],
+  }]]);
 });

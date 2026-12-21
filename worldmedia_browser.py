@@ -31,6 +31,69 @@ from worldmedia_loopback import ProcessAudioLoopback
 _YT_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
+class WebViewFullscreenWindow:
+    """Own the Form's restore state for both WebView2 controls on the UI thread."""
+
+    def __init__(self):
+        self._owners = set()
+        self._restore = None
+
+    def set_on_ui(self, form, owner, active):
+        if active:
+            if owner in self._owners:
+                return
+            self._owners.add(owner)
+            if self._restore is None:
+                self._enter_on_ui(form)
+        else:
+            self._owners.discard(owner)
+            if not self._owners and self._restore is not None:
+                self._exit_on_ui(form)
+
+    def _enter_on_ui(self, form):
+        from System.Windows.Forms import FormBorderStyle, FormWindowState, Screen
+
+        screen = Screen.FromControl(form)
+        state = form.WindowState
+        bounds = form.Bounds if state == FormWindowState.Normal else form.RestoreBounds
+        self._restore = state, form.FormBorderStyle, bounds, getattr(screen, "DeviceName", None)
+        form.SuspendLayout()
+        try:
+            form.WindowState = FormWindowState.Normal
+            form.FormBorderStyle = getattr(FormBorderStyle, "None")
+            form.Bounds = screen.Bounds
+        finally:
+            form.ResumeLayout()
+
+    def _exit_on_ui(self, form):
+        state, style, bounds, device = self._restore
+        self._restore = None
+        if form is None:
+            return
+        from System.Drawing import Rectangle
+        from System.Windows.Forms import FormWindowState, Screen
+
+        screen = Screen.FromRectangle(bounds)
+        area = screen.WorkingArea
+        intersects = area.IntersectsWith(bounds)
+        if not intersects or (device and device != screen.DeviceName):
+            width, height = min(bounds.Width, area.Width), min(bounds.Height, area.Height)
+            if intersects:
+                x = min(max(bounds.X, area.X), area.X + area.Width - width)
+                y = min(max(bounds.Y, area.Y), area.Y + area.Height - height)
+            else:
+                x, y = area.X + (area.Width - width) // 2, area.Y + (area.Height - height) // 2
+            bounds = Rectangle(x, y, width, height)
+        form.SuspendLayout()
+        try:
+            form.WindowState = FormWindowState.Normal
+            form.FormBorderStyle = style
+            form.Bounds = bounds
+            form.WindowState = state
+        finally:
+            form.ResumeLayout()
+
+
 def youtube_thumbnail_for_url(raw_url: str) -> str:
     """Return the canonical YouTube video thumbnail URL for watch/shorts/live/youtu.be links."""
     if not raw_url:
@@ -175,7 +238,7 @@ class NativeBrowserHost:
         self._on_visibility = on_visibility
         self._loopback = loopback if loopback is not None else ProcessAudioLoopback()
         self._window = None
-        self._form = None
+        self._ui_thread = None
         self._webview = None
         self._core = None
         self._sync_scheduler = None
@@ -183,6 +246,10 @@ class NativeBrowserHost:
         self._closing = False
         self._disposed = False
         self._pending_url = ""
+        self.fullscreen_window = WebViewFullscreenWindow()
+        self._fullscreen_child_index = None
+        self._fullscreen_queued = False
+        self._docked_bounds = None
         self._pending_bounds: tuple[float, float, float, float, float, float, bool] | None = None
         self._eq_curve = normalize_eq_curve_payload({"bypassed": True})
         self._app_volume: int | None = None
@@ -209,6 +276,8 @@ class NativeBrowserHost:
             "available": False,
             "ready": False,
             "visible": False,
+            "fullscreen_mode": "in-app",
+            "fullscreen_active": False,
             "url": "",
             "title": "",
             "media_title": "",
@@ -246,6 +315,9 @@ class NativeBrowserHost:
         self._window = window
         with self._lock:
             self._state["available"] = os.name == "nt"
+
+    def attach_on_ui(self) -> None:
+        self._ui_thread = threading.get_ident()
 
     def _bump_rev_locked(self) -> int:
         self._rev += 1
@@ -337,47 +409,42 @@ class NativeBrowserHost:
                 return None
         except Exception:
             return None
-        self._form = form
         return form
 
     def _run_on_ui(self, fn, *, wait: bool = False, timeout: float = 5.0):
-        form = self._get_form()
-        if form is None:
+        form = getattr(self._window, "native", None)
+        if form is None or self._disposed:
             return False if not wait else None
-        if not wait:
-            try:
-                if form.InvokeRequired:
-                    from System import Action
 
-                    form.BeginInvoke(Action(fn))
-                else:
-                    fn()
-                return True
-            except Exception:
-                return False
-
-        done = threading.Event()
+        done = threading.Event() if wait else None
         box: list = [None, None]
 
         def wrapped():
             try:
-                box[0] = fn()
+                if self._get_form() is not None:
+                    box[0] = fn()
             except Exception as exc:
                 box[1] = exc
+                if not wait and not self._closing:
+                    print(f"[browser] UI action failed: {exc}", flush=True)
             finally:
-                done.set()
+                if done is not None:
+                    done.set()
 
         try:
-            if form.InvokeRequired:
+            if threading.get_ident() == self._ui_thread:
+                if self._get_form() is None:
+                    return False if not wait else None
+                wrapped()
+            else:
                 from System import Action
 
                 form.BeginInvoke(Action(wrapped))
-            else:
-                wrapped()
-        except Exception as exc:
-            box[1] = exc
-            done.set()
+        except Exception:
+            return False if not wait else None
 
+        if done is None:
+            return box[1] is None
         if not done.wait(timeout):
             raise TimeoutError("Timed out waiting for browser window.")
         if box[1] is not None:
@@ -469,6 +536,10 @@ class NativeBrowserHost:
             core.FaviconChanged += self._on_favicon_changed
             core.NewWindowRequested += self._on_new_window_requested
             core.ProcessFailed += self._on_process_failed
+            try:
+                core.ContainsFullScreenElementChanged += self._on_fullscreen_changed
+            except AttributeError:
+                pass
             try:
                 core.DownloadStarting += self._on_download_starting
             except Exception:
@@ -1048,33 +1119,24 @@ class NativeBrowserHost:
         self._cancel_mute_fallback()
         self._loopback.request_stop()
         if "BrowserProcessExited" in kind:
-            control = self._webview
-            self._webview = None
-            self._core = None
-            self._creating = False
+            self._dispose_control_on_ui()
             self._loopback.set_target_pid(0, wait=False)
-            if control is not None:
-                try:
-                    control.Visible = False
-                    if self._form is not None and not self._form.IsDisposed:
-                        self._form.Controls.Remove(control)
-                    control.Dispose()
-                except Exception:
-                    pass
             with self._lock:
                 self._last_page_vol_seq = 0
                 self._vol_poll_inflight = False
                 self._state["ready"] = False
                 self._state["visible"] = False
-            if self._on_visibility:
-                self._on_visibility(False)
                 self._state["browser_pid"] = 0
                 self._state["playing_audio"] = False
                 self._state["loading"] = False
                 self._state["page_volume_seq"] = 0
                 self._reset_media_timeline_locked()
                 self._state["error"] = "The browser engine restarted after an unexpected exit. Open a page to continue."
+                self._bump_rev_locked()
+            if self._on_visibility:
+                self._on_visibility(False)
             return
+        self._exit_fullscreen_on_ui()
         with self._lock:
             self._state["playing_audio"] = False
             self._state["loading"] = False
@@ -1086,6 +1148,92 @@ class NativeBrowserHost:
         except Exception:
             pass
 
+    def set_fullscreen_mode(self, mode: str) -> dict:
+        if mode not in ("in-app", "whole-screen"):
+            raise ValueError("Choose in-app or whole-screen.")
+        with self._lock:
+            if self._state["fullscreen_mode"] != mode:
+                self._state["fullscreen_mode"] = mode
+                self._bump_rev_locked()
+        self._run_on_ui(self._sync_fullscreen_on_ui, wait=True)
+        return self.state()
+
+    def _on_fullscreen_changed(self, _sender, _args) -> None:
+        # Defer resizing until WebView2 returns from the event. Escape can
+        # overtake entry, so only read the current DOM state in the callback.
+        form = self._get_form()
+        if form is None or self._fullscreen_queued or self._closing:
+            return
+
+        def apply():
+            self._fullscreen_queued = False
+            self._sync_fullscreen_on_ui()
+
+        try:
+            from System import Action
+
+            self._fullscreen_queued = True
+            form.BeginInvoke(Action(apply))
+        except Exception as error:
+            self._fullscreen_queued = False
+            print(f"[browser] Could not queue fullscreen change: {error}", flush=True)
+
+    def _sync_fullscreen_on_ui(self) -> None:
+        with self._lock:
+            enabled = self._state["visible"] and self._state["fullscreen_mode"] == "whole-screen"
+        try:
+            if (not enabled or self._closing or self._disposed or self._webview is None
+                    or not getattr(self._core, "ContainsFullScreenElement", False)):
+                self._exit_fullscreen_on_ui()
+                return
+            form = self._get_form()
+            if form is None:
+                return
+            from System.Drawing import Rectangle
+
+            entering = self._fullscreen_child_index is None
+            if entering:
+                self._docked_bounds = self._webview.Bounds
+                self._fullscreen_child_index = form.Controls.GetChildIndex(self._webview)
+                self.fullscreen_window.set_on_ui(form, self, True)
+                with self._lock:
+                    self._state["fullscreen_active"] = True
+                    self._bump_rev_locked()
+            self._webview.Bounds = Rectangle(0, 0, form.ClientSize.Width, form.ClientSize.Height)
+            if entering:
+                self._webview.BringToFront()
+                # The Options dialog may have returned focus to the app toolbar.
+                # Escape must reach the page when the child covers the monitor.
+                self._webview.Focus()
+        except Exception as error:
+            self._exit_fullscreen_on_ui()
+            print(f"[browser] Fullscreen change failed: {error}", flush=True)
+
+    def _exit_fullscreen_on_ui(self) -> None:
+        index = self._fullscreen_child_index
+        if index is None:
+            return
+        self._fullscreen_child_index = None
+        try:
+            form = self._get_form()
+            self.fullscreen_window.set_on_ui(form, self, False)
+            if form is not None and self._webview is not None and not self._webview.IsDisposed:
+                from System.Drawing import Rectangle
+
+                docked = self._docked_bounds
+                client = form.ClientSize
+                x = min(docked.X, max(0, client.Width - 1))
+                y = min(docked.Y, max(0, client.Height - 1))
+                self._webview.Bounds = Rectangle(x, y, max(1, min(docked.Width, client.Width - x)),
+                                               max(1, min(docked.Height, client.Height - y)))
+                form.Controls.SetChildIndex(self._webview, index)
+        except Exception as error:
+            print(f"[browser] Fullscreen restore failed: {error}", flush=True)
+        finally:
+            with self._lock:
+                self._state["fullscreen_active"] = False
+                self._bump_rev_locked()
+
     def _apply_bounds_on_ui(
         self,
         left: float,
@@ -1096,6 +1244,8 @@ class NativeBrowserHost:
         viewport_h: float,
         visible: bool,
     ) -> None:
+        if self._closing or self._disposed:
+            return
         self._pending_bounds = (left, top, width, height, viewport_w, viewport_h, visible)
         if self._webview is None:
             if visible:
@@ -1104,29 +1254,40 @@ class NativeBrowserHost:
         form = self._get_form()
         if form is None:
             return
-        from System.Drawing import Point, Size
+        from System.Drawing import Rectangle
 
         want_visible = bool(visible) and width >= 16 and height >= 16 and viewport_w > 0 and viewport_h > 0
+        # Ignore transient zero-size layout passes during a monitor resize.
+        # An explicit hide still restores the window and hides the child.
+        fullscreen = self._fullscreen_child_index is not None
+        if visible and not want_visible and fullscreen:
+            return
+        with self._lock:
+            if self._state["visible"] != want_visible:
+                self._state["visible"] = want_visible
+                self._bump_rev_locked()
         if want_visible:
             client = form.ClientSize
-            sx = float(client.Width) / float(viewport_w)
-            sy = float(client.Height) / float(viewport_h)
-            px_x = max(0, int(round(left * sx)))
-            px_y = max(0, int(round(top * sy)))
-            px_w = max(1, min(int(client.Width) - px_x, int(round(width * sx))))
-            px_h = max(1, min(int(client.Height) - px_y, int(round(height * sy))))
-            self._webview.Location = Point(px_x, px_y)
-            self._webview.Size = Size(px_w, px_h)
+            px_x = min(max(0, client.Width - 1), round(min(max(0, left), viewport_w) / viewport_w * client.Width))
+            px_y = min(max(0, client.Height - 1), round(min(max(0, top), viewport_h) / viewport_h * client.Height))
+            px_w = max(1, min(client.Width - px_x, round(min(width, viewport_w) / viewport_w * client.Width)))
+            px_h = max(1, min(client.Height - px_y, round(min(height, viewport_h) / viewport_h * client.Height)))
+            self._docked_bounds = Rectangle(px_x, px_y, px_w, px_h)
+            if not fullscreen:
+                self._webview.Bounds = self._docked_bounds
             if self._on_visibility:
                 self._on_visibility(True)
             self._webview.Visible = True
-            self._webview.BringToFront()
+            if not fullscreen:
+                self._webview.BringToFront()
+            self._sync_fullscreen_on_ui()
         else:
-            self._webview.Visible = False
+            try:
+                self._webview.Visible = False
+            finally:
+                self._exit_fullscreen_on_ui()
             if self._on_visibility:
                 self._on_visibility(False)
-        with self._lock:
-            self._state["visible"] = want_visible
 
     def set_bounds(
         self,
@@ -1737,15 +1898,20 @@ class NativeBrowserHost:
         return encoded[0]
 
     def _dispose_control_on_ui(self) -> None:
+        self._exit_fullscreen_on_ui()
         control = self._webview
         self._webview = None
         self._core = None
         self._creating = False
-        if control is not None:
+        if control is not None and not control.IsDisposed:
             try:
                 control.Visible = False
-                if self._form is not None and not self._form.IsDisposed:
-                    self._form.Controls.Remove(control)
+                form = self._get_form()
+                if form is not None:
+                    form.Controls.Remove(control)
+            except Exception:
+                pass
+            try:
                 control.Dispose()
             except Exception:
                 pass

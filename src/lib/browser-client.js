@@ -9,6 +9,8 @@ const DEFAULT_STATE = Object.freeze({
   available: false,
   ready: false,
   visible: false,
+  fullscreen_mode: 'in-app',
+  fullscreen_active: false,
   url: '',
   title: '',
   media_title: '',
@@ -372,8 +374,8 @@ export async function browserAction(payload, requestImpl = controlRequest) {
   stateSeq += 1;
   const send = () => requestImpl('/api/v1/browser/action', { method: 'POST', body: payload });
   let request;
-  if (payload?.action === 'bounds') {
-    // A late hide from the previous Browser mount must never win over its replacement.
+  if (payload?.action === 'bounds' || payload?.action === 'fullscreen-mode') {
+    // Keep visibility and fullscreen changes in order across mounts and settings changes.
     request = boundsWrite.then(send);
     boundsWrite = request.catch(() => {});
   } else {
@@ -390,6 +392,13 @@ export async function browserAction(payload, requestImpl = controlRequest) {
   }
   if (payload?.action === 'navigate') syncPolling();
   return data;
+}
+
+export function syncBrowserFullscreenMode(mode) {
+  const normalized = mode === 'whole-screen' ? 'whole-screen' : 'in-app';
+  return browserAction({ action: 'fullscreen-mode', mode: normalized }).catch(error => {
+    console.warn('Could not apply Browser video full screen mode.', error);
+  });
 }
 
 export async function pauseBrowserMedia(requestImpl = controlRequest) {

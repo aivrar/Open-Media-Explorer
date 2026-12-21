@@ -121,6 +121,23 @@ test('matchCueTracks resolves local files by path, suffix, and basename', () => 
   assert.deepEqual(matched.missing, ['missing.flac']);
 });
 
+test('cue files resolve saved Windows roots and leave ambiguous filenames unmatched', () => {
+  const tracks = [
+    { file: 'disc.flac' },
+    { file: 'Album/disc.flac' },
+    { file: 'E:\\Other\\Album\\DISC.flac' },
+  ];
+  const library = [
+    { id: 'first', folder: 'one', rel: 'Album/disc.flac', kind: 'audio' },
+    { id: 'second', folder: 'two', rel: 'Album/disc.flac', kind: 'audio' },
+  ];
+  const folders = [{ id: 'one', path: 'D:\\Music' }, { id: 'two', path: 'E:\\Other' }];
+  assert.deepEqual(matchCueTracks({ tracks }, library, folders), {
+    items: [{ ref: 'second' }],
+    missing: ['disc.flac', 'disc.flac'],
+  });
+});
+
 test('library import accepts an http cue sheet as M3U and refuses a local cue sheet', async () => {
   const calls = [];
   const request = async (path, options) => {

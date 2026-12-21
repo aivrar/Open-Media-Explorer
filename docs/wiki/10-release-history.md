@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.87 (2026-12-20)
+
+**Computer Playlist `.m3u8` Export & Unified Import (Discussion #9) + Optional Browser Video Full Screen (Issue #11):**
+Added **`Export .m3u8`** (UTF-8 `#EXTM3U`/`#EXTINF`, server-validated local paths, atomic Downloads write) to Computer playlists and replaced `Import .cue` with a unified **`Import`** button (plus drag-and-drop) accepting `.m3u`, `.m3u8`, and `.cue` files while keeping `.cue` chapter playback intact. Also added an optional **`Video full screen`** setting (`In app` default vs edge-to-edge **`Whole screen`**) in Browser Options (`...`) and Settings so webpage videos in the Browser tab can either stay inside the Browser pane or expand across the entire monitor with clean `Esc`/tab-switch restoration.
+[Release notes](../RELEASE_NOTES_0.2.87.md)
+
 ## v0.2.86 (2026-12-20)
 
 **Tight Player-Bar Track Title Hitbox (Issue #10):**

@@ -210,6 +210,7 @@ const DEFAULT_SETTINGS = {
   version: SETTINGS_VERSION,
   theme: 'system',
   defaultMode: 'library',
+  browserVideoFullscreen: 'in-app',
   recordingEnabled: true,
   recordingQuality: DEFAULT_RECORDING_QUALITY,
   showExplicitContent: false,
@@ -319,6 +320,7 @@ export function normalizeSettings(value) {
     defaultMode: ['library', 'tuner', 'computer', 'about'].includes(source.defaultMode)
       ? source.defaultMode
       : DEFAULT_SETTINGS.defaultMode,
+    browserVideoFullscreen: source.browserVideoFullscreen === 'whole-screen' ? 'whole-screen' : 'in-app',
     tabsShown: normalizeTabsShown(source.tabsShown),
     recordingEnabled: source.recordingEnabled !== false,
     recordingQuality: normalizeRecordingQuality(source.recordingQuality),
@@ -1499,6 +1501,7 @@ function readExtraSettings(raw) {
 
 function extraSettings(settings) {
   return {
+    browserVideoFullscreen: settings.browserVideoFullscreen === 'whole-screen' ? 'whole-screen' : 'in-app',
     tunerToneKnobs: settings.tunerToneKnobs === true,
     tunerStations: settings.tunerStations !== false,
     tunerShuffle: settings.tunerShuffle === true,
@@ -1549,7 +1552,7 @@ export function saveSettings(partial, authorization = null) {
       nowPlayingWikipedia, nowPlayingWideWaveform,
       videoDockPosition, libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
       loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
-      volumeLevelling, levellingPreamp, ...legacySettings
+      volumeLevelling, levellingPreamp, browserVideoFullscreen, ...legacySettings
     } = state.settings;
     const raw = JSON.stringify(legacySettings);
     if (Object.hasOwn(requested, 'computerSessionPlaylists') || Object.hasOwn(requested, 'computerFavoritesOrder')) {
@@ -1564,7 +1567,7 @@ export function saveSettings(partial, authorization = null) {
         nowPlayingWikipedia, nowPlayingWideWaveform,
         videoDockPosition, libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
         loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
-        volumeLevelling, levellingPreamp,
+        volumeLevelling, levellingPreamp, browserVideoFullscreen,
       }).filter(([key]) => Object.hasOwn(requested, key)),
     );
     if (Object.keys(updates).length) {

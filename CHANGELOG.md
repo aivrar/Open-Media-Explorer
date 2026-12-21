@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.87 - 2026-12-20
+
+Playlist portability and Browser fullscreen release adding UTF-8 `.m3u8` export and unified `.m3u`/`.m3u8`/`.cue` import for Computer playlists (Discussion #9) plus an optional `In app` / `Whole screen` Browser video fullscreen mode (Issue #11).
+
+### Computer Playlist `.m3u8` Export & Unified Import (Discussion #9)
+- **Server-validated UTF-8 `.m3u8` export (`worldmedia_playlist_export.py`, `worldmedia_routes_computer.py`, `worldmedia_server.py`, `src/lib/computer-client.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer.js`, `tests_python/test_playlist_export.py`):** Added `POST /api/v1/computer/playlist/export` and the **`Export .m3u8`** button in Computer playlists (enabled on locked playlists too), resolving only server-indexed library paths with atomic temp-file writes to Downloads, collision-safe naming, UTF-8 `#EXTM3U`/`#EXTINF` encoding for Unicode names and paths, consecutive `.cue` chapter deduping, and clear skipped-track feedback for session-only dropped files.
+- **Unified `Import` for `.m3u`, `.m3u8`, and `.cue` (`src/lib/computer-m3u.js`, `src/lib/cue-sheet.js`, `src/lib/playlist-drop.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer.js`, `tests/computer-session-playlists.test.js`, `tests/cue-sheet.test.js`, `tests/playlist-drop.test.js`):** Replaced the single-format `Import .cue` button with **`Import`** accepting `.m3u`, `.m3u8`, and `.cue` via picker or drag-and-drop (handling UTF-8 BOMs, malformed/percent-encoded `file://` URIs, absolute and relative paths, unambiguous filename matching, and lock checks including mid-import locking while keeping global Library playlist drops and `.cue` chapter playback intact).
+
+### Optional Browser Video Full Screen (`In app` / `Whole screen`) (Issue #11)
+- **Selectable Browser fullscreen mode (`worldmedia_browser.py`, `worldmedia_routes_browser.py`, `worldmedia_native.py`, `src/lib/state.js`, `src/lib/settings.js`, `src/lib/browser-client.js`, `src/main.js`, `src/modes/browser.js`, `src/styles/browser.css`, `tests/browser-tab.test.js`, `tests_python/test_browser_tab.py`):** Added persistent `browserVideoFullscreen` preference (`in-app` default vs `whole-screen`) synced across Browser Options (`...`), Settings, startup, and backend `BROWSER_HOST`. Wired child WebView2 `ContainsFullScreenElementChanged` on the WinForms UI thread with shared window-restore state between main and Browser WebView2 controls, caching incoming docked bounds and cleanly restoring window geometry and Z-order on exit, `Esc`, tab hide, mode toggle, or close.
+
 ## 0.2.86 - 2026-12-20
 
 Player-bar interaction polish release tightening the playing track/station title hitbox so empty space to the right of the title no longer registers hover or click actions (Issue #10).

@@ -54,9 +54,15 @@ function mediaHint(event) {
   const { files, items } = event.dataTransfer;
   // File names are normally hidden until drop. MIME can also be empty.
   const types = Array.from(items || []).filter(item => item.kind === 'file').map(item => item.type || '');
-  if (pickPlaylistFile(files) || types.some(type => /mpegurl|scpls|xspf|json|csv/i.test(type))) return HINT_TEXT;
+  const computer = event.target?.closest?.('.computer-playlist-pill, .computer-playlist-view')?.dataset;
+  const name = computer?.playlistName;
+  const playlist = pickPlaylistFile(files);
+  if (name && (playlist ? /\.(m3u8?|cue)$/i.test(playlist.name) : types.some(type => /mpegurl/i.test(type)))) {
+    if (computer.playlistLocked === 'true') return 'Unlock "' + name + '" to import a playlist';
+    return 'Drop to add local tracks to "' + name + '"';
+  }
+  if (playlist || types.some(type => /mpegurl|scpls|xspf|json|csv/i.test(type))) return HINT_TEXT;
   if (mediaFiles(files).length || types.some(type => /^(audio|video)\//i.test(type))) {
-    const name = event.target?.closest?.('.computer-playlist-pill, .computer-playlist-view')?.dataset?.playlistName;
     return name ? 'Drop to add to "' + name + '"' : 'Drop audio or video files to open them in a Computer playlist';
   }
   return types.some(type => !type || type === 'application/octet-stream')

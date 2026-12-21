@@ -4,6 +4,8 @@ import {
   computerSearchHits, computerSortName, searchGroups, sortBy, totalDurationText, totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
 import { droppedPlaylistItems, indexedDropRefs, mediaFiles, skippedDropMessage } from '../lib/computer-dropped-files.js';
+import { exportComputerPlaylist } from '../lib/computer-client.js';
+import { isM3uFileName, matchComputerM3u } from '../lib/computer-m3u.js';
 import { pickPlaylistFile } from '../lib/playlist-drop.js';
 import { computerLibrary } from '../lib/computer-library.js';
 import {
@@ -117,6 +119,7 @@ function saveSessionPlaylists({ appState, onError }, locked) {
 export function renderComputer(host, {
   doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
   appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry, droppedPlaylist, skipped = 0,
+  exportPlaylist = exportComputerPlaylist,
   playbackPosition = getCurrentPlaybackPosition, seekTo = seekToPosition, locate = false,
   ...folderDeps
 } = {}) {
@@ -863,6 +866,7 @@ export function renderComputer(host, {
       pill.setAttribute('aria-label', `${playlist.name}, ${playlist.items.length} ${noun}${playlist.locked ? ', saved' : ''}`);
       pill.title = playlist.name;
       pill.dataset.playlistName = playlist.name;
+      pill.dataset.playlistLocked = String(playlist.locked);
       const [name, tally, mark] = pill.children;
       name.textContent = playlist.name;
       tally.textContent = String(playlist.items.length);
@@ -917,13 +921,15 @@ export function renderComputer(host, {
     });
   }
 
-  function cueFileFrom(dataTransfer) {
+  function playlistFileFrom(dataTransfer, playlistId) {
     const files = [...(dataTransfer?.files || [])];
-    return files.find((file) => isCueFileName(file?.name)) || null;
+    return files.find(file => isCueFileName(file?.name))
+      || (playlistId && files.find(file => isM3uFileName(file?.name)));
   }
 
   async function readDroppedText(file) {
     const bytes = await file.arrayBuffer();
+    if (/\.m3u8$/i.test(file.name)) return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
     catch (_error) { return new TextDecoder('windows-1252').decode(bytes); }
   }
@@ -954,29 +960,45 @@ export function renderComputer(host, {
     }
   }
 
-  async function importCue(playlistId, file) {
-    if (file.size > 8 * 1024 * 1024) {
-      toast('Cue sheet exceeds 8 MiB.');
+  async function importPlaylist(playlistId, file) {
+    if (playlistId && !canImport(playlistId)) return;
+    const cue = isCueFileName(file.name);
+    if (!cue && !isM3uFileName(file.name)) {
+      toast('Choose an .m3u, .m3u8, or .cue file.');
       return;
     }
-    let text = '';
+    if (file.size > 8 * 1024 * 1024) {
+      toast(cue ? 'Cue sheet exceeds 8 MiB.' : 'Playlist exceeds 8 MiB.');
+      return;
+    }
+    let text;
     try { text = await readDroppedText(file); }
     catch (_error) {
-      if (!controller.signal.aborted) toast('Could not read that cue sheet.');
+      toast(cue ? 'Could not read that cue sheet.' : 'Could not read that playlist.');
       return;
     }
     if (controller.signal.aborted) return;
-    const sheet = parseCueSheet(text);
-    if (!sheet.tracks.length) {
+    if (playlistId && !canImport(playlistId)) return;
+    const sheet = cue ? parseCueSheet(text) : null;
+    if (sheet && !sheet.tracks.length) {
       toast('This cue sheet has no audio tracks.');
       return;
     }
-    const matched = matchCueTracks(sheet, snapshot.items);
-    if (!matched.items.length) {
-      toast(missingMessage(matched.missing) || 'Could not find the audio files named in that cue sheet.');
+    let matched;
+    try {
+      matched = cue ? matchCueTracks(sheet, snapshot.items, snapshot.folders)
+        : matchComputerM3u(text, snapshot.items, snapshot.folders);
+    } catch (error) {
+      toast(error.message);
       return;
     }
-    const preferred = sheet.title || String(file.name || '').replace(/\.cue$/i, '');
+    if (!matched.items.length) {
+      toast(cue ? missingMessage(matched.missing) || 'Could not find the audio files named in that cue sheet.'
+        : ['No local files matched your Computer library.', missingMessage(matched.missing),
+          matched.skipped ? 'Use Library to import online streams.' : ''].filter(Boolean).join(' '));
+      return;
+    }
+    const preferred = sheet?.title || file.name.replace(/\.(cue|m3u8?)$/i, '');
     if (!playlistId) {
       const created = createComputerSessionPlaylist({ name: preferred, items: matched.items });
       toast(addedMessage(created.name, created.items.length, matched.missing, true));
@@ -994,8 +1016,15 @@ export function renderComputer(host, {
       renameComputerSessionPlaylist(playlist.id, preferred);
     }
     const named = computerSessionPlaylist(playlist.id) || playlist;
-    toast(addedMessage(named.name, named.items.length - previousCount, matched.missing, false));
+    const message = addedMessage(named.name, named.items.length - previousCount, matched.missing, false);
+    toast(matched.skipped ? message + ' Skipped ' + matched.skipped + ' online or invalid entries.' : message);
     selection.clear();
+  }
+
+  function canImport(playlistId) {
+    const playlist = computerSessionPlaylist(playlistId);
+    if (playlist?.locked) toast('Unlock ' + playlist.name + ' to import a playlist.');
+    return Boolean(playlist && !playlist.locked);
   }
 
   function droppedPayload(event) {
@@ -1003,9 +1032,9 @@ export function renderComputer(host, {
   }
 
   async function receiveDrop(event, playlistId) {
-    const cue = cueFileFrom(event.dataTransfer);
+    const file = playlistFileFrom(event.dataTransfer, playlistId);
     const payload = droppedPayload(event);
-    if (!cue && payload?.kind !== 'tracks') {
+    if (!file && payload?.kind !== 'tracks') {
       const files = event.dataTransfer?.files;
       if (pickPlaylistFile(files)) return;
       const media = mediaFiles(files);
@@ -1017,9 +1046,9 @@ export function renderComputer(host, {
     }
     clearComputerDragPayload();
     event.preventDefault?.();
-    if (!cue) event.stopPropagation?.();
-    if (cue) {
-      await importCue(playlistId, cue);
+    event.stopPropagation?.();
+    if (file) {
+      await importPlaylist(playlistId, file);
       return;
     }
     // A row dragged inside its own playlist is a reorder. Appending it would duplicate the track.
@@ -1176,7 +1205,17 @@ export function renderComputer(host, {
         if (!playable?.length) return undefined;
         return playFrom(playable, Math.floor(Math.random() * playable.length), { shuffle: true }, { kind: 'playlist', key: playlist.id, label: playlist.name });
       },
-      onImport(playlist, file) { void importCue(playlist.id, file); },
+      onImport(playlist, file) { void importPlaylist(playlist.id, file); },
+      async onExport(playlist) {
+        try {
+          const { filename, exported, skipped } = await exportPlaylist(playlist);
+          const noun = exported === 1 ? 'track' : 'tracks';
+          toast('Saved ' + filename + ' in Downloads (' + exported + ' ' + noun + ').'
+            + (skipped ? ' Skipped ' + skipped + '.' : ''));
+        } catch (error) {
+          toast(error?.message || 'Could not export the playlist to Downloads.');
+        }
+      },
       onLock(playlist, locked) {
         if (setComputerSessionPlaylistLocked(playlist.id, locked) && locked
             && playlist.items.some(item => item.ref.startsWith('dropped:'))) {

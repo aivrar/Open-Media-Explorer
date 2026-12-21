@@ -14,6 +14,7 @@ import zlib
 from http import HTTPStatus
 
 from worldmedia_computer import FolderMismatch
+from worldmedia_playlist_export import export_computer_playlist
 from worldmedia_security import ApiError
 
 
@@ -34,6 +35,7 @@ def handle_get(handler, server, path: str, query: str):
         return handler._send_api_success(server.COMPUTER_PRECACHE.status())
     if path in {"/api/v1/computer/folders/add", "/api/v1/computer/folders/remove",
                 "/api/v1/computer/folders/relocate", "/api/v1/computer/scan", "/api/v1/computer/play",
+                "/api/v1/computer/playlist/export",
                 "/api/v1/computer/loudness", "/api/v1/computer/book-extras/add", "/api/v1/computer/book-extras/remove",
                 "/api/v1/computer/precache/start", "/api/v1/computer/precache/cancel"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
@@ -111,6 +113,9 @@ def handle_post(handler, server, path: str, body: dict):
         data = server.BOOK_EXTRAS.remove_extra(
             book_key=body["book_key"], storage_name=body["storage_name"],
         )
+        return handler._send_api_success(data)
+    if path == "/api/v1/computer/playlist/export":
+        data = _computer_library_call(export_computer_playlist, body, server.RUNTIME_PATHS, server.COMPUTER_FOLDERS)
         return handler._send_api_success(data)
     if path == "/api/v1/computer/play":
         if ("id" not in body or set(body) - {"id", "convert", "audio", "standby"}

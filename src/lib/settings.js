@@ -56,7 +56,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.86';
+const VERSION = '0.2.87';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -387,6 +387,16 @@ function buildModal() {
         </section>
         <section>
           <h3>Playback</h3>
+          <div class="row">
+            <div>
+              <label for="settings-browser-fullscreen">Browser video full screen</label>
+              <span class="description" id="settings-browser-fullscreen-hint">Fill the Browser tab or the entire monitor. Press Esc to exit.</span>
+            </div>
+            <select id="settings-browser-fullscreen" data-field="browserVideoFullscreen" aria-describedby="settings-browser-fullscreen-hint">
+              <option value="in-app">In app</option>
+              <option value="whole-screen">Whole screen</option>
+            </select>
+          </div>
           <div class="row">
             <div>
               <label for="settings-volume-levelling">Volume levelling</label>
@@ -846,6 +856,8 @@ function buildModal() {
   bestSel.value = bestStreamMode(state.settings);
   bestSel.addEventListener('change', () => saveSettings({ bestStreamMode: bestStreamMode({ bestStreamMode: bestSel.value }) }));
 
+  const browserFullscreen = root.querySelector('[data-field="browserVideoFullscreen"]');
+  browserFullscreen?.addEventListener('change', () => saveSettings({ browserVideoFullscreen: browserFullscreen.value }));
   const levellingSel = root.querySelector('[data-field="volumeLevelling"]');
   const preampSel = root.querySelector('[data-field="levellingPreamp"]');
   const preampRow = root.querySelector('[data-levelling-preamp]');
@@ -861,7 +873,8 @@ function buildModal() {
     input.addEventListener('change', () => saveSettings({ [field]: input.value, loudnessOverrideUntil: 0 }));
   }
   const unsubscribeNight = subscribe('loudness-change', (enabled) => { nightMode.checked = enabled; });
-  function syncLevellingControls(settings) {
+  function syncPlaybackControls(settings) {
+    if (browserFullscreen) browserFullscreen.value = settings.browserVideoFullscreen;
     nightMode.checked = loudnessStatus(settings).enabled;
     nightSchedule.checked = settings.loudnessScheduleEnabled;
     nightStart.value = settings.loudnessScheduleStart;
@@ -871,8 +884,8 @@ function buildModal() {
     preampSel.value = String(levellingPreamp(settings));
     preampRow.hidden = levellingSel.value === 'off';
   }
-  syncLevellingControls(state.settings);
-  const unsubscribeLevelling = subscribe('settings-change', syncLevellingControls);
+  syncPlaybackControls(state.settings);
+  const unsubscribePlayback = subscribe('settings-change', syncPlaybackControls);
   levellingSel.addEventListener('change', () => saveSettings({ volumeLevelling: levellingSel.value }));
   preampSel.addEventListener('change', () => saveSettings({ levellingPreamp: Number(preampSel.value) }));
 
@@ -1324,7 +1337,7 @@ function buildModal() {
     mpvSection.destroy();
     unsubscribeTunerVisualizer?.();
     unsubscribeTabControls();
-    unsubscribeLevelling();
+    unsubscribePlayback();
     unsubscribeNight();
     const app = document.getElementById('app');
     if (app) app.inert = false;

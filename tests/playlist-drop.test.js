@@ -32,7 +32,15 @@ test('window drops prioritize book handlers, picture targets and playlists over 
   const hint = documentImpl.body.children[0];
   send('dragover', []);
   assert.match(hint.textContent, /audio or video/);
-  send('dragover', [], { closest: () => ({ dataset: { playlistName: 'Road' } }) });
+  const pill = { closest: () => ({ dataset: { playlistName: 'Road' } }) };
+  send('dragover', ['list.m3u8'], pill);
+  assert.equal(hint.textContent, 'Drop to add local tracks to "Road"');
+  const locked = { closest: () => ({ dataset: { playlistName: 'Road', playlistLocked: 'true' } }) };
+  send('dragover', ['list.cue'], locked);
+  assert.equal(hint.textContent, 'Unlock "Road" to import a playlist');
+  send('dragover', ['list.m3u8']);
+  assert.match(hint.textContent, /My Playlists/);
+  send('dragover', [], pill);
   assert.equal(hint.textContent, 'Drop to add to "Road"');
   send('drop', ['comic.cbz', 'sound.mp3'], null, true);
   send('drop', ['cover.png', 'sound.mp3'], card);

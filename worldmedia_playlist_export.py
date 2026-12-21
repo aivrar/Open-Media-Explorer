@@ -1,14 +1,17 @@
-"""Save a filtered Library collection in the app's downloads folder."""
+"""Save Library and Computer playlists in the app's downloads folder."""
 
 import csv
 import io
 import json
+import math
 import os
+import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
+from worldmedia_computer import _disk_path
 from worldmedia_downloads import DownloadError, _validated_download_root
 from worldmedia_playlist_tables import (
     MAX_TABLE_ENTRIES, TOO_LARGE, TOO_MANY, _export_text, clean_export_station, export_station_lines,
@@ -20,6 +23,7 @@ from worldmedia_songlog import _publish
 EXPORT_BODY_LIMIT = 6 * MAX_PLAYLIST_BYTES + 8 * 1024
 TYPE_LABELS = {'All', 'Radio', 'TV', 'Audio', 'Video', 'Web'}
 CSV_FIELDS = ('name', 'url', 'logo', 'group', 'type', 'country', 'language')
+_PATH_CONTROLS = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]')
 
 
 def _csv_data(stations):
@@ -104,6 +108,65 @@ def export_library_playlist(body, paths, *, now=None):
 
     date = (now or datetime.now()).date().isoformat()
     name = sanitize_filename(f'World Media - {collection} - {type_label} - {date}', kind)
+    final = _save_playlist(paths, name, kind, data)
+    return {'name': final.name, 'count': count, 'skipped': skipped}
+
+
+def _computer_data(body, folders):
+    if (not isinstance(body, dict) or set(body) != {'name', 'items'}
+            or not isinstance(body['items'], list) or not _export_text(body['name'], 80)):
+        raise ValueError('Choose a Computer playlist.')
+    if len(body['items']) > MAX_TABLE_ENTRIES:
+        raise ValueError(TOO_MANY)
+    data = bytearray(b'#EXTM3U\r\n')
+    exported = 0
+    previous_cue = None
+    for item in body['items']:
+        if (not isinstance(item, dict) or item.keys() - {'ref', 'cue'}
+                or not isinstance(item.get('ref'), str) or type(item.get('cue', False)) is not bool):
+            raise ValueError('Invalid Computer playlist entry.')
+        # Never accept filenames or metadata from the client. Use playback's
+        # current saved-root checks, including junctions and missing files.
+        if item['ref'].startswith('dropped:'):
+            continue
+        found = folders.library.entry_with_folder(item['ref'])
+        if not found:
+            continue
+        entry, folder = found
+        path = folders.allowed_path(folder, entry['rel'])
+        if not path or not os.path.isabs(path) or _PATH_CONTROLS.search(path):
+            continue
+        path = _disk_path(path)  # Remove Windows extended-length prefixes for players.
+        # M3U has no portable chapter offsets. Play a run of chapters once.
+        if item.get('cue') and previous_cue == path:
+            continue
+        previous_cue = path if item.get('cue') else None
+        title = _export_text(entry.get('title')) or _export_text(Path(path).stem)
+        artist = _export_text(entry.get('artist'))
+        label = f'{artist} - {title}' if artist else title
+        duration = entry.get('duration')
+        seconds = round(duration) if type(duration) in (int, float) and 0 < duration < math.inf else -1
+        data.extend(f'#EXTINF:{seconds},{label}\r\n'.encode('utf-8', errors='replace'))
+        data.extend(path.encode('utf-8') + b'\r\n')
+        if len(data) > MAX_PLAYLIST_BYTES:
+            raise ValueError(TOO_LARGE)
+        exported += 1
+    if not exported:
+        raise ValueError('No local tracks are available to export.')
+    return data, exported
+
+
+def export_computer_playlist(body, paths, folders):
+    try:
+        data, exported = _computer_data(body, folders)
+    except ValueError as error:
+        raise ApiError(400, 'INVALID_PLAYLIST_EXPORT', str(error)) from error
+    name = sanitize_filename(_export_text(body['name'], 80), 'm3u8')
+    final = _save_playlist(paths, name, 'm3u8', data)
+    return {'filename': final.name, 'path': str(final), 'exported': exported, 'skipped': len(body['items']) - exported}
+
+
+def _save_playlist(paths, name, kind, data):
     stem = name[:-len(kind) - 1]
     temporary = None
     try:
@@ -121,7 +184,7 @@ def export_library_playlist(body, paths, *, now=None):
                 _publish(temporary, final)
             except FileExistsError:
                 continue
-            return {'name': final.name, 'count': count, 'skipped': skipped}
+            return final
         raise ApiError(409, 'PLAYLIST_EXPORT_NAME_COLLISION', 'Too many copies of this export. Choose a different view.')
     except DownloadError as error:
         raise ApiError(409, 'UNSAFE_DOWNLOAD_ROOT', str(error)) from error

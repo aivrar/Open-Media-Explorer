@@ -25,7 +25,7 @@ import {
 } from './modes/library.js';
 import { renderVisualizer } from './modes/visualizer.js';
 import { holdVisualizerHandoff } from './lib/visualizer-slot.js';
-import { setOpenBrowserHandler, subscribeBrowserState } from './lib/browser-client.js';
+import { setOpenBrowserHandler, subscribeBrowserState, syncBrowserFullscreenMode } from './lib/browser-client.js';
 import { playClock } from './lib/play-clock.js';
 import { clearPersistenceFailure, initPersistenceNotice, reportPersistenceFailure } from './lib/persistence-notice.js';
 import { initFavoriteUndoToast } from './lib/favorite-undo.js';
@@ -286,6 +286,12 @@ async function boot() {
   initPersistenceNotice();
   initFavoriteUndoToast();
   await initState();
+  void syncBrowserFullscreenMode(getState().settings.browserVideoFullscreen);
+  subscribe('settings-change', (settings, changed) => {
+    if (!changed || changed.includes('browserVideoFullscreen')) {
+      void syncBrowserFullscreenMode(settings.browserVideoFullscreen);
+    }
+  });
   // Surprise me starts off on each launch so opening Now Playing never looks active before the user turns it on.
   if (getState().settings.nowPlayingSurprise) saveSettings({ nowPlayingSurprise: false });
   initializeStationImages().catch(() => {});
