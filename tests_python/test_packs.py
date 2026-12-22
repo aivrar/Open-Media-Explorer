@@ -15,7 +15,7 @@ from urllib.parse import quote
 import worldmedia_packs as packs
 import worldmedia_server as server
 from tests_python.test_artwork_icons import JPEG_1X1
-from tests_python.test_backup import BackupTestCase, favorite
+from tests_python.test_backup import DATA, BackupTestCase, favorite
 from tests_python.test_station_images import gif, png
 from worldmedia_backup import BackupError
 from worldmedia_playlists import PlaylistStore
@@ -81,6 +81,26 @@ class PackTests(BackupTestCase):
                     self.assertNotIn(key.encode(), raw)
                     self.assertNotIn(b'c:/private/blood meridian', raw)
                     self.assertNotIn(b'computer:group:', raw)
+
+    def test_computer_folder_order_is_kept_in_profile_and_never_enters_a_pack(self):
+        key = 'worldmedia.computerFolderOrder.v1'
+        parent = json.dumps(['private-root'])
+        child = json.dumps(['private-root', 'Private album directory'])
+        order = json.dumps({'v': 1, 'folders': {
+            parent: {'sort': 'custom', 'order': [child]}, child: {'year': 1984},
+        }})
+        save_profile_transfer({'worldmedia.favorites.v1': json.dumps([self.row]), key: order}, self.paths)
+        self.assertEqual(load_profile_transfer(self.paths)[key], order)
+        _, backup = self.backup()
+        restored = json.loads(backup.read(DATA + 'profile-preferences-extra.json'))
+        self.assertEqual(restored['values'][key], order)
+        for include_tokens in (False, True):
+            result = self.export(include_tokens=include_tokens)
+            with zipfile.ZipFile(result['path']) as out:
+                for member in out.namelist():
+                    raw = out.read(member)
+                    self.assertNotIn(key.encode(), raw)
+                    self.assertNotIn(b'Private album directory', raw)
 
     def test_removed_favorites_and_their_addresses_never_enter_a_pack(self):
         private = 'https://history.example/live?token=removed-only-token'

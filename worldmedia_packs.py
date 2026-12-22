@@ -31,7 +31,7 @@ from worldmedia_playlists import (
     MAX_STORE_BYTES, _extinf_parts, _label, normalized_stream_key, parse_playlist, parse_saved_playlist,
 )
 from worldmedia_runtime import (
-    PROFILE_FILES_LOCK, PROFILE_TRANSFER_COPY_FILENAME, PROFILE_TRANSFER_EXTRA_FILENAME,
+    COMPUTER_FOLDER_ORDER_KEY, PROFILE_FILES_LOCK, PROFILE_TRANSFER_COPY_FILENAME, PROFILE_TRANSFER_EXTRA_FILENAME,
     PROFILE_TRANSFER_FILENAME, copied_profile_values,
 )
 from worldmedia_computer_art import find_art_ffmpeg
@@ -1040,7 +1040,9 @@ def _pack_profile(paths):
     values = _profile_copy(main)[1] if main else {}
     extras = (_extra_profile_copy(extra) or (None, {}))[1] if extra else {}
     second = (_extra_profile_copy(copy) or (None, {}))[1] if copy else {}
-    return {**values, **extras, **copied_profile_values(values, extras, second)}
+    public_inputs = {**values, **extras, **copied_profile_values(values, extras, second)}
+    public_inputs.pop(COMPUTER_FOLDER_ORDER_KEY, None)
+    return public_inputs
 
 
 def _profile_groups(values):

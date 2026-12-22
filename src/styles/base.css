@@ -1409,21 +1409,18 @@ html, body {
   overflow: clip;
   z-index: 20;
 }
-/* A rail or a stage owns its placement. Center with auto margins so even
+/* A fixed stage owns its placement. Center with auto margins so even
    a height-limited portrait frame stays centered without a transform. */
-#view-host:is([data-mode="tuner"], [data-mode="now-playing"],
-    [data-mode="computer"]:has(.computer-results-layout.has-docked-rail)) ~ .video-dock,
+#view-host:is([data-mode="tuner"], [data-mode="now-playing"]) ~ .video-dock,
 .video-dock:fullscreen {
   --dock-position-display: none;
   --dock-position-count: 0;
 }
-#view-host:not([data-mode="tuner"], [data-mode="now-playing"],
-    [data-mode="computer"]:has(.computer-results-layout.has-docked-rail)) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-left"] {
+#view-host:not([data-mode="tuner"], [data-mode="now-playing"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-left"] {
   left: 16px;
   right: auto;
 }
-#view-host:not([data-mode="tuner"], [data-mode="now-playing"],
-    [data-mode="computer"]:has(.computer-results-layout.has-docked-rail)) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-center"] {
+#view-host:not([data-mode="tuner"], [data-mode="now-playing"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-center"] {
   left: 0;
   right: var(--dock-center-inset, 0px);
   margin-inline: auto;
@@ -1517,7 +1514,7 @@ html, body {
   transition: none;
 }
 #app.has-video.is-mpv #view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail)
-    ~ .video-dock:not(:fullscreen) {
+    ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) {
   width: calc(var(--computer-rail-w, var(--video-w)) - 4px);
   max-width: calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect));
 }
@@ -1828,6 +1825,7 @@ html, body {
 .video-dock.is-live-video .video-dock-pos-btn { right: 116px; }
 .video-dock.is-snapping .video-dock-pos-btn { cursor: grabbing; opacity: 1; }
 .video-dock video[hidden] ~ .video-dock-pos-btn { display: none; }
+#view-host[data-mode="computer"] ~ .video-dock .video-dock-pos-btn,
 .video-dock:hover .video-dock-pos-btn,
 .video-dock-pos-btn:focus-visible { opacity: 1; }
 .video-dock-pos-btn:hover { background: rgba(0, 0, 0, .82); }

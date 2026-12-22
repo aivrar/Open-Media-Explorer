@@ -2112,6 +2112,40 @@ class PlayerTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertIsNone(player._callback_thread)
 
+    def test_hidden_hevc_output_accepts_presenting_source_after_clock_starts(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        media = self.base / "hevc-1080p.mkv"
+        media.write_bytes(b"video")
+        player.load(media)
+
+        def update(name, data):
+            player._handle_line(json.dumps({"event": "property-change", "name": name, "data": data}).encode())
+
+        update("core-idle", False)
+        update("time-pos", 1.0)
+        self.assertFalse(player.state()["video_ready"], "a presenting audio-only stream has no geometry")
+        update("video-params", {"w": 1920, "h": 1080, "aspect": 16 / 9})
+        update("time-pos", 0.0)
+        update("core-idle", False)
+        self.assertFalse(player.state()["video_ready"])
+        update("core-idle", True)
+        update("time-pos", 0.5)
+        self.assertFalse(player.state()["video_ready"])
+        update("core-idle", False)
+        self.assertTrue(player.state()["video_ready"])
+        self.assertEqual(player.state()["display_aspect"], 16 / 9)
+        with player._lock:
+            player._loading = True
+        self.assertFalse(player.state()["video_ready"])
+        with player._lock:
+            player._loading = False
+        update("paused-for-cache", True)
+        self.assertFalse(player.state()["video_ready"])
+        update("paused-for-cache", False)
+        update("video-out-params", {"aspect": 2.39})
+        self.assertEqual(player.state()["display_aspect"], 2.39)
+
     def test_video_ready_waits_for_output_and_playback_for_each_file(self):
         player = self.player()
         self.addCleanup(player.shutdown)

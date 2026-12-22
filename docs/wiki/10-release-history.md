@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.88 (2026-12-22)
+
+**MPV EQ/Drag/HEVC Fixes (Issue #10) + Computer Subfolder `Year` & `Custom` Sorting (Discussion #9):**
+Kept native MPV video visible alongside the Equalizer modal and `EQ ^` quick-select chevron whenever room permits (shifting EQ overlays clear of the dock and still yielding cleanly on unavoidable overlap or open `<select>` dropdowns), restored the floating video move/drag arrows in the Computer tab even with a docked right rail (releasing rail width and bottom clearance when moved to center or left), and fixed Tuner HEVC/H.265 videos getting stuck on `"Loading ..."` while audio played by making the first-frame safety reveal reachable, allowing `source_aspect` readiness fallback once presenting with a positive clock, and retrying unconfirmed bounds on polls. Also shortened the Computer playlist export button label to **`Export`** and added **`A-Z`**, reversible **`Year`** (auto-detected from track metadata plus clickable inline year overrides), and drag-and-drop / `Alt+Arrow` **`Custom`** sorting for Computer subfolders with synchronized `Play folder` / `Shuffle` order and local profile/backup persistence.
+[Release notes](../RELEASE_NOTES_0.2.88.md)
+
 ## v0.2.87 (2026-12-20)
 
 **Computer Playlist `.m3u8` Export & Unified Import (Discussion #9) + Optional Browser Video Full Screen (Issue #11):**

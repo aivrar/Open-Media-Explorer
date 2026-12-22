@@ -7,6 +7,7 @@ import {
   setComputerSessionPlaylistLocked,
 } from '../src/lib/computer-session-playlists.js';
 import { renderComputer } from '../src/modes/computer.js';
+import { resetFolderOrderCache } from '../src/lib/computer-folder-order.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
@@ -661,4 +662,78 @@ test('shuffle follows only the active subfolder, including after row reuse', asy
   }
   clearComputerQueue();
   assert.equal(badge(panel), undefined);
+});
+
+test('folder sort, inline years, keyboard and sibling drops drive the displayed and played order', t => {
+  const old = globalThis.localStorage;
+  globalThis.localStorage = memoryStorage();
+  resetFolderOrderCache();
+  t.after(() => { globalThis.localStorage = old; resetFolderOrderCache(); });
+  const { host, play } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  const names = () => toggles(panel).map(toggle => klass(rowOf(toggle), 'computer-cell-wrap').textContent);
+  const first = 'My Own Prison';
+  const last = 'Weathered';
+  const row = title => rowTitled(panel, title);
+  const year = title => klass(row(title), 'computer-folder-year');
+  const edit = (title, value, key = 'Enter') => {
+    event(year(title));
+    const input = klass(row(title), 'computer-folder-year-input');
+    assert.equal(input.hidden, false);
+    assert.equal(input.inputMode, 'numeric');
+    assert.equal(input.maxLength, 4);
+    input.value = value;
+    event(input, 'keydown', { key });
+    return input;
+  };
+  assert.deepEqual(names(), [first, last]);
+  event(text(panel, 'Year'));
+  assert.equal(edit(last, '3000').hidden, false);
+  event(klass(row(last), 'computer-folder-year-input'), 'keydown', { key: 'Escape' });
+  edit(last, '2001');
+  assert.deepEqual(names(), [last, first]);
+  edit(first, '1997');
+  assert.deepEqual(names(), [first, last]);
+  event(text(panel, 'Year \u2191'));
+  assert.deepEqual(names(), [last, first]);
+  edit(last, '1990', 'Escape');
+  assert.equal(year(last).textContent, '2001');
+  event(edit(last, '2010', '1'), 'blur');
+  assert.equal(year(last).textContent, '2001');
+  edit(last, '');
+  assert.equal(year(last).textContent, '+ Year');
+  assert.deepEqual(names(), [first, last]);
+  event(row(first), 'keydown', { altKey: true, key: 'ArrowDown' });
+  assert.equal(text(panel, 'Custom').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(names(), [last, first]);
+  event(text(panel, 'Play folder'));
+  assert.deepEqual(play.mock.calls.at(-1).arguments[0].slice(0, 4).map(entry => entry.id), ['Alpha', 'Beta', 'One', 'Two']);
+  event(text(panel, 'Shuffle'));
+  assert.deepEqual(play.mock.calls.at(-1).arguments[0].slice(0, 4).map(entry => entry.id), ['Alpha', 'Beta', 'One', 'Two']);
+  assert.equal(play.mock.calls.at(-1).arguments[2].shuffle, true);
+  event(row(first), 'keydown', { altKey: true, key: 'ArrowUp' });
+  assert.deepEqual(names(), [first, last]);
+  event(text(panel, 'A\u2013Z'));
+  event(klass(row(last), 'computer-folder-toggle'));
+  const dataTransfer = { types: [], setData(type) { this.types.push(type); } };
+  event(row(first), 'dragstart', { dataTransfer });
+  assert.ok(dataTransfer.types.includes('application/x-worldmedia-computer'), 'retain the playlist payload');
+  const track = { types: ['application/x-worldmedia-computer'] };
+  assert.equal(event(row(last), 'dragover', { dataTransfer: track }).defaultPrevented, false);
+  const preset = { types: ['application/x-worldmedia-eq-preset'] };
+  assert.equal(event(row(last), 'dragover', { dataTransfer: preset }).defaultPrevented, false);
+  assert.equal(event(row('Disc'), 'dragover', { dataTransfer }).defaultPrevented, false);
+  const target = row(last);
+  target.getBoundingClientRect = () => ({ top: 40, height: 36 });
+  const data = { dataTransfer, clientY: 70 };
+  assert.equal(event(target, 'dragover', data).defaultPrevented, true);
+  assert.equal(target.dataset.folderDrop, 'after');
+  const drop = Object.assign(new Event('drop', { cancelable: true }), data);
+  drop.preventDefault(); // playlist-drop.js handles internal drops in capture.
+  target.dispatchEvent(drop);
+  assert.equal(text(panel, 'Custom').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(names(), [last, 'Disc', first]);
+  assert.equal(event(row(first), 'dragover', { dataTransfer }).defaultPrevented, false);
+  assert.equal(year(first).textContent, '1997');
 });

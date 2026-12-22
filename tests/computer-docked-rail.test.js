@@ -1249,8 +1249,8 @@ test('the docked video and rail share one right edge and width in Computer CSS',
   const css = read('src/styles/computer.css');
   assert.match(css, /\.computer-results-layout\.has-docked-rail \{ gap: 12px; \}/);
   assert.match(css, /\.has-docked-rail\[data-rail="music"\] > \.computer-results \{ flex: 0 0 var\(--computer-grid-w\); \}/);
-  assert.match(css, /#view-host\[data-mode="computer"\]:has\(\.computer-results-layout\.has-docked-rail\) ~ \.video-dock:not\(:fullscreen\) \{\s*right: var\(--computer-rail-right, 20px\);\s*width: var\(--computer-rail-w, var\(--video-w\)\);/);
-  assert.match(css, /#app\.has-video \.has-docked-rail > \.computer-music-panel \{ margin-bottom: var\(--computer-clearance\); \}/);
+  assert.match(css, /#view-host\[data-mode="computer"\]:has\(\.computer-results-layout\.has-docked-rail\) ~ \.video-dock:not\(:fullscreen\):not\(\[data-dock-position="bottom-left"\], \[data-dock-position="bottom-center"\]\) \{\s*right: var\(--computer-rail-right, 20px\);\s*width: var\(--computer-rail-w, var\(--video-w\)\);/);
+  assert.match(css, /#app\.has-video:not\(:has\(#video-dock:is\(\[data-dock-position="bottom-left"\], \[data-dock-position="bottom-center"\]\)\)\) \.has-docked-rail > \.computer-music-panel \{ margin-bottom: var\(--computer-clearance\); \}/);
   assert.match(css, /\.has-docked-rail\[data-rail="movies"\] \.computer-movies \{\s*grid-template-columns: var\(--computer-grid-w\) minmax\(0, 1fr\);/);
   assert.doesNotMatch(css, /\.computer-music-panel \.computer-table \[data-column="(?:format|album)"\] \{ display: none;/);
   assert.match(css, /\.computer-folder-tree tr > \[data-column="format"\] \{ flex: 0 0 var\(--width-format\);/);

@@ -1510,7 +1510,12 @@ function buildOverlay() {
   });
 
   const onKeyDown = (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
     if (event.key === 'Escape') {
+      // Let the native select consume Escape while its popup is open.
+      try {
+        if (root.querySelector('select:open')) return;
+      } catch { /* Older WebViews do not implement :open. */ }
       event.preventDefault();
       close();
       return;

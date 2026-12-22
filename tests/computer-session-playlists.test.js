@@ -516,7 +516,7 @@ test('local files drop on add, pill, open view and via Computer navigation witho
   const add = klass(ui.host, 'computer-playlist-add');
   assert.ok(drop(add, local).defaultPrevented);
   assert.ok(textOf(ui.host, 'Clip'));
-  assert.equal(textOf(ui.host, 'Export .m3u8').disabled, true);
+  assert.equal(textOf(ui.host, 'Export').disabled, true);
   assert.ok(textOf(ui.host, 'MP4'));
   assert.ok(drop(pills(ui.host)[0], known).defaultPrevented);
   assert.ok(drop(klass(ui.host, 'computer-playlist-view'), new File(['x'], 'Audio.wav')).defaultPrevented);
@@ -696,7 +696,9 @@ test('Import appends local playlists from picker, pill and open view and exports
   assert.equal(open.getAttribute('aria-label'), 'Import playlist (.m3u, .m3u8, or .cue)');
   event(open);
   assert.equal(input.click.mock.callCount(), 1);
-  const output = textOf(ui.host, 'Export .m3u8');
+  const output = textOf(ui.host, 'Export');
+  assert.equal(output.getAttribute('aria-label'), 'Export playlist (.m3u8)');
+  assert.match(output.title, /\.m3u8/);
   assert.equal(output.disabled, true);
   input.files = [{ name: 'big.m3u', size: 8388609 }];
   event(input, 'change');

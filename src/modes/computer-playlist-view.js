@@ -309,8 +309,9 @@ export function mountComputerPlaylist(host, hooks) {
   importButton.type = 'button';
   importButton.title = 'Import playlist (.m3u, .m3u8, or .cue)';
   importButton.setAttribute('aria-label', importButton.title);
-  const exportButton = element(doc, 'button', 'btn', 'Export .m3u8');
+  const exportButton = element(doc, 'button', 'btn', 'Export');
   exportButton.type = 'button';
+  exportButton.setAttribute('aria-label', 'Export playlist (.m3u8)');
   const lock = element(doc, 'button', 'btn computer-playlist-lock', 'Lock');
   lock.type = 'button';
   const lockMark = element(doc, 'span', 'computer-lock-mark');
@@ -458,7 +459,7 @@ export function mountComputerPlaylist(host, hooks) {
     importButton.disabled = file.disabled = locked;
     importButton.title = locked ? 'Unlock this playlist to import' : 'Import playlist (.m3u, .m3u8, or .cue)';
     exportButton.disabled = !entries.some(entry => !entry.missing && !entry.ephemeral && !entry.id.startsWith('dropped:'));
-    exportButton.title = exportButton.disabled ? 'No local tracks to export' : 'Save a UTF-8 playlist in Downloads';
+    exportButton.title = exportButton.disabled ? 'No local tracks to export (.m3u8)' : 'Export UTF-8 playlist (.m3u8) to Downloads';
     count.textContent = entries.length === 1 ? '1 track' : `${entries.length} tracks`;
     root.dataset.playlistName = playlist.name;
     root.dataset.playlistLocked = String(locked);

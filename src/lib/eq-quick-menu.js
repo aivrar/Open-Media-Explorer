@@ -1,5 +1,6 @@
 /** Bottom-bar Quick EQ preset popover menu, portaled onto document.body. */
 
+import { eqPosition } from './eq-placement.js';
 import {
   loadComputerEqPins, getEqPreset, hasFavoriteEq, isEqCurveFlat,
   loadEqState, saveEqState, setEqBypassed, setScopedEq, setStationEqPreset,
@@ -85,7 +86,6 @@ function placeMenu(menu, trigger) {
   const menuH = menuRect.height || 320;
   let left = anchorRect.left;
   if (left + menuW > vw - margin) left = triggerRect.right - menuW;
-  left = Math.max(margin, Math.min(left, vw - menuW - margin));
   const topRef = Math.min(anchorRect.top, triggerRect.top);
   const bottomRef = Math.max(anchorRect.bottom, triggerRect.bottom);
   let top = topRef - menuH - gap;
@@ -93,9 +93,18 @@ function placeMenu(menu, trigger) {
     const spaceBelow = vh - bottomRef - gap - margin;
     top = spaceBelow >= menuH ? bottomRef + gap : Math.max(margin, topRef - menuH - gap);
   }
-  menu.style.left = `${Math.round(left)}px`;
-  top = Math.max(margin, Math.min(top, vh - menuH - margin));
-  menu.style.top = `${Math.round(top)}px`;
+  const dock = document.getElementById('video-dock');
+  const picture = dock && !dock.hidden && document.getElementById('app')?.classList.contains('has-video')
+    ? dock.getBoundingClientRect() : null;
+  const placed = eqPosition({ left, top, width: menuW, height: menuH }, picture, vw, vh, margin);
+  menu.style.left = placed.left + 'px';
+  menu.style.top = placed.top + 'px';
+}
+
+export function repositionEqQuickMenu() {
+  if (activeMenu && activeMenu.trigger.isConnected !== false) {
+    placeMenu(activeMenu.element, activeMenu.trigger);
+  }
 }
 
 export function closeEqQuickMenu({ restoreFocus = false } = {}) {
@@ -346,7 +355,8 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
 
   const onOutsidePointerDown = (event) => {
     const clicked = event.target;
-    if (nodeInside(menu, clicked) || nodeInside(trigger, clicked)) return;
+    if (nodeInside(menu, clicked) || nodeInside(trigger, clicked)
+        || clicked?.closest?.('#video-dock-pos-btn')) return;
     closeEqQuickMenu();
     if (target) {
       const doc = trigger.ownerDocument;
@@ -422,7 +432,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   const onBlur = () => draggedPreset ? endDrag() : onWindowDismiss();
   const onResize = () => {
     if (activeMenu !== state) return;
-    if (trigger.isConnected !== false && (target || document.getElementById('app')?.classList.contains('is-mpv'))) placeMenu(menu, trigger);
+    if (trigger.isConnected !== false) placeMenu(menu, trigger);
     else onWindowDismiss();
   };
   const onScroll = (event) => {

@@ -20,6 +20,7 @@ RUNTIME_CONFIG_FILENAME = "launcher.json"
 PROFILE_TRANSFER_FILENAME = "profile-preferences.json"
 PROFILE_TRANSFER_VERSION = 1
 PROFILE_TRANSFER_MAX_BYTES = 2 * 1024 * 1024
+COMPUTER_FOLDER_ORDER_KEY = "worldmedia.computerFolderOrder.v1"
 PROFILE_TRANSFER_KEYS = frozenset({
     "worldmedia.favorites.v1",
     "worldmedia.settings.v1",
@@ -39,6 +40,7 @@ PROFILE_TRANSFER_KEYS = frozenset({
     "worldmedia.bookbookmarks.v1",  # Saved audiobook bookmarks (src/lib/book-bookmarks.js)
     "worldmedia.booknotes.v1",  # Saved audiobook notes (src/lib/book-notes.js)
     "worldmedia.computerfoldernames.v1",  # Custom display names for Computer folders
+    COMPUTER_FOLDER_ORDER_KEY,  # Private Computer folder years and ordering
     "worldmedia.wikipediaoverrides.v1",  # Wikipedia articles chosen in Now Playing (src/lib/wikipedia-overrides.js)
 })
 # Releases up to 0.1.8 know only these keys, and they treat a profile file that

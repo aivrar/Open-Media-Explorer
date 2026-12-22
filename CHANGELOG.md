@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.88 - 2026-12-22
+
+MPV video usability and Computer folder organization release keeping MPV visible beside Equalizer/`EQ ^`, restoring Computer tab video drag/move arrows with a docked rail, fixing Tuner HEVC H.265 stuck loading screens (Issue #10), shortening the playlist `Export` button label, and adding `A-Z`, `Year` (with inline year editing), and `Custom` drag-and-drop sorting for Computer subfolders (Discussion #9).
+
+### MPV Dock, EQ Placement & Tuner HEVC Fixes (Issue #10)
+- **EQ & `EQ ^` smart placement with live MPV (`src/lib/player.js`, `src/lib/eq-placement.js`, `src/lib/eq-overlay.js`, `src/lib/eq-quick-menu.js`, `tests/eq-quick-menu.test.js`, `tests/mpv-dock.test.js`):** Checked MPV occlusion against the actual `.eq-modal` / `.eq-quick-menu` geometry and shifted EQ overlays clear of `#video-dock` on open/resize/move when room exists, while still yielding MPV cleanly on unavoidable overlap or open native `<select>` menus and keeping MPV keyboard shortcuts yielded whenever EQ is open.
+- **Always-available Computer video move arrows (`src/styles/base.css`, `src/lib/player.js`, `src/modes/computer-music-panel.js`, `tests/video-position.test.js`, `tests/computer-docked-rail.test.js`):** Kept `.video-dock-pos-btn` visible in Computer mode even when `.has-docked-rail` is active so both MPV and HTML5 videos can be dragged/snapped to `bottom-right`, `bottom-center`, or `bottom-left`, releasing right-rail width and bottom reservation whenever parked away from the right.
+- **Tuner HEVC/H.265 MPV reveal & poll recovery (`src/lib/player.js`, `src/lib/mpv-playback.js`, `worldmedia_mpv_player.py`, `tests/mpv-playback.test.js`, `tests_python/test_mpv.py`):** Made `FIRST_FRAME_SAFETY_MS` and advancing-clock reveals reachable when `video_ready === false`, allowed `source_aspect` readiness fallback once `presenting` and positive `time-pos` are observed on hidden initial HWNDs (guarding audio-only, loading, EOF, and switched items), and retried unconfirmed visible bounds on status polls.
+
+### Computer Subfolder Sorting, Year Editing & `Export` Label (Discussion #9)
+- **Subfolder `A-Z` / `Year` / `Custom` order & inline year editor (`src/lib/computer-folder-order.js`, `src/modes/computer-browse.js`, `src/modes/computer-folders.js`, `src/modes/computer-table.js`, `src/modes/computer-window.js`, `src/styles/computer.css`, `src/lib/profile-storage.js`, `worldmedia_runtime.py`, `worldmedia_packs.py`, `tests/computer-folder-order.test.js`, `tests/computer-folder-tree.test.js`, `tests_python/test_packs.py`):** Added per-folder `A-Z`, reversible `Year` (auto-detected from unanimous track year tags + clickable inline `1000..2999` year overrides), and `Custom` sibling drag-and-drop / `Alt+Arrow` keyboard reordering in the Computer folder panel, synced `Play folder` and `Shuffle` playback order, and persisted preferences in local profiles/backups while excluding them from public Media Packs.
+- **Shorter `Export` button label (`src/modes/computer-playlist-view.js`, `tests/computer-session-playlists.test.js`):** Renamed the Computer playlist `Export .m3u8` button text to `Export` while preserving UTF-8 `.m3u8` output and accessible `.m3u8` tooltip/label.
+
 ## 0.2.87 - 2026-12-20
 
 Playlist portability and Browser fullscreen release adding UTF-8 `.m3u8` export and unified `.m3u`/`.m3u8`/`.cue` import for Computer playlists (Discussion #9) plus an optional `In app` / `Whole screen` Browser video fullscreen mode (Issue #11).

@@ -124,6 +124,8 @@ export function mountComputerWindow(viewport, list, {
           row.star?.addEventListener('focus', activate);
           row.folderToggle?.addEventListener('focus', activate);
           row.folderOpen?.addEventListener('focus', activate);
+          row.folderYear?.addEventListener('focus', activate);
+          row.folderMoves?.forEach(button => button.addEventListener('focus', activate));
         }
         row.node.dataset.index = index;
         if (row.focusNode) row.focusNode.dataset.index = index;
@@ -157,6 +159,8 @@ export function mountComputerWindow(viewport, list, {
       if (row.eq) row.eq.tabIndex = tabIndex;
       if (row.folderToggle) row.folderToggle.tabIndex = tabIndex;
       if (row.folderOpen) row.folderOpen.tabIndex = tabIndex;
+      if (row.folderYear) row.folderYear.tabIndex = tabIndex;
+      row.folderMoves?.forEach(button => { button.tabIndex = tabIndex; });
       const listsBtn = row.node?.querySelector?.('.computer-row-lists');
       if (listsBtn) listsBtn.tabIndex = tabIndex;
     }
@@ -241,7 +245,8 @@ export function mountComputerWindow(viewport, list, {
     const rowNode = row?.focusNode || row?.node;
     // Arrow keys still move when focus is on the folder icon or its name.
     if (event.target !== viewport && event.target !== rowNode && event.target !== row?.star && event.target !== row?.eq
-      && event.target !== row?.folderToggle && event.target !== row?.folderOpen) return;
+      && event.target !== row?.folderToggle && event.target !== row?.folderOpen
+      && event.target !== row?.folderYear && !row?.folderMoves?.includes(event.target)) return;
     if (active < 0) return;
     const page = Math.max(1, Math.floor(extent / step)) * columns;
     const moves = {

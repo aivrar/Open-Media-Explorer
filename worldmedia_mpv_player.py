@@ -915,9 +915,10 @@ class MpvPlayer:
         duration = self._props.get("duration")
         speed = self._props.get("speed")
         width, height, source_aspect = self._props.get("video-params", (None, None, None))
-        # file-loaded precedes video output configuration. Wait for output
-        # geometry and playback, including a first frame paused at startup.
+        # Hidden HWNDs may defer video-out-params until shown. Trust
+        # source geometry only after the playback clock has started.
         output_aspect = self._props.get("video-out-params")
+        geometry_ready = output_aspect or (source_aspect and isinstance(position, float) and position > 0)
         presenting = self._props.get("playback-restart") or (playing and self._props.get("core-idle") is False)
         return {
             "running": running,
@@ -934,7 +935,7 @@ class MpvPlayer:
             "width": width,
             "height": height,
             "display_aspect": output_aspect or source_aspect,
-            "video_ready": bool(active and not self._loading and not eof and not caching and output_aspect and presenting),
+            "video_ready": bool(active and not self._loading and not eof and not caching and geometry_ready and presenting),
             "chapters": [
                 dict(item) for item in self._props.get("chapter-list", ())
                 if active and (duration is None or duration <= 0 or item["start"] < duration)

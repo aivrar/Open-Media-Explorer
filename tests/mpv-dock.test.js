@@ -282,6 +282,20 @@ test('embedded MPV dock and native surface', async t => {
     document.querySelectorAll = () => [];
   });
 
+  await t.test('EQ yields keyboard shortcuts even with its dialog clear of the native picture', () => {
+    const backdrop = { matches: selector => selector === '.eq-backdrop' };
+    const dialog = {
+      matches: selector => selector === '.eq-modal', style: {},
+      getBoundingClientRect: () => ({ left: 100, top: 50, width: 650, height: 650 }),
+    };
+    document.querySelectorAll = query => query.includes('.modal-backdrop') ? [backdrop, dialog] : [];
+    assert.equal(player.readMpvStageBounds().visible, true);
+    const space = Object.assign(new Event('keydown', { cancelable: true }), { key: ' ' });
+    document.dispatchEvent(space);
+    assert.equal(space.defaultPrevented, false);
+    document.querySelectorAll = () => [];
+  });
+
   await t.test('EQ chevron only hides intersecting video and recovers on resize or close', async () => {
     const trigger = new FakeElement('player-eq-quick', 'button');
     trigger.getBoundingClientRect = elements['player-eq'].getBoundingClientRect = () =>
@@ -297,8 +311,9 @@ test('embedded MPV dock and native surface', async t => {
       mutations.forEach(callback => callback());
       await settle();
     };
-    const resize = async width => {
+    const resize = async (width, height = 800) => {
       window.innerWidth = width;
+      window.innerHeight = height;
       window.dispatchEvent(new Event('resize'));
       await settle();
       assert.ok(menu(), 'the popover stays anchored during MPV resize');
@@ -307,16 +322,25 @@ test('embedded MPV dock and native surface', async t => {
     await click();
     assert.equal(bounds.length, count, 'the wide layout makes no extra native write');
     await resize(760);
+    assert.equal(parseFloat(menu().style.left), 168);
+    assert.equal(player.readMpvStageBounds().visible, true);
+    await resize(560);
+    assert.equal(parseFloat(menu().style.top), 72);
+    assert.equal(player.readMpvStageBounds().visible, true);
+    await resize(560, 500);
     assert.equal(bounds.at(-1).visible, false);
     assert.equal(dock.hasAttribute('data-mpv-blocked'), true);
     await resize(1200);
     assert.equal(bounds.at(-1).visible, true);
     await resize(784);
-    assert.equal(bounds.at(-1).visible, false, 'touching edges yield to the menu');
+    assert.equal(parseFloat(menu().style.left), 192, 'touching edges get a gap');
+    assert.equal(player.readMpvStageBounds().visible, true);
+    await resize(560, 500);
     await click();
     assert.equal(bounds.at(-1).visible, true);
     eq.destroy();
     window.innerWidth = 1200;
+    window.innerHeight = 800;
     window.dispatchEvent(new Event('resize'));
     await settle();
   });
@@ -349,17 +373,34 @@ test('embedded MPV dock and native surface', async t => {
     nativeVisible = false;
     t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
     await paint();
-    assert.deepEqual(shown(), [[320, 134]], 'explicitly unready native video stays covered');
-    loading();
-    status = {};
-    await poll();
-    await paint();
-    assert.deepEqual(shown().at(-1), [320, 240]);
+    assert.deepEqual(shown().at(-1), [320, 240], 'safety requests catalog bounds despite video_ready=false');
     loading();
     nativeVisible = true;
-    window.dispatchEvent(new Event('focus'));
-    await settle();
-    assert.equal(veil.dataset.veil, undefined, 'a restored panel acknowledges the older host safety reveal');
+    await poll();
+    assert.equal(veil.dataset.veil, undefined, 'the next poll retries without needing a focus event');
+  });
+
+  await t.test('an advancing HEVC clock reveals source, catalog or default geometry before safety', async () => {
+    setMode('tuner');
+    for (const [id, source, catalog] of [
+      ['a', { width: 1920, height: 1080 }, {}], ['b', {}, { display_aspect: 16 / 9 }], ['a', {}, {}],
+    ]) {
+      status = { video_ready: false, playing: true, position: 0, ...source };
+      await player.playItem(movie(id, catalog));
+      await paint();
+      loading();
+      status.position = 0.5;
+      status.buffering = true;
+      await poll();
+      await paint();
+      loading();
+      status.buffering = false;
+      await poll();
+      await paint();
+      assert.equal(veil.dataset.veil, undefined);
+      assert.deepEqual(shown().at(-1), [320, 180]);
+    }
+    setMode('computer');
   });
 
   await t.test('an in-flight acknowledgement from the previous panel cannot lift a new veil', async () => {

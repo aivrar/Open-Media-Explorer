@@ -366,7 +366,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                     if mode == 'tuner':
                         self.assertLessEqual(box['outerHeight'], 130.04)
                         self.assertLessEqual(box['outerWidth'], 240.04)
-                        self.assertAlmostEqual(box['top'] + box['height'] / 2, 800 - 80 - 16 - 65, delta=1)
+                        self.assertAlmostEqual(box['top'] + box['height'] / 2, 800 - 120 - 16 - 65, delta=1)
                         self.assertAlmostEqual(box['left'] + box['width'] / 2, 200, delta=1)
             app.evaluate("el => el.style.removeProperty('--picture-ratio')")
             page.evaluate("""document.querySelector('main').innerHTML =
@@ -380,6 +380,21 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             self.assertFalse(page.evaluate('measure', 'tuner')['visible'])
             page.evaluate("""document.querySelector('main').innerHTML = '<div class="computer-results-layout has-docked-rail"></div>'""")
             self.assertAlmostEqual(page.evaluate('measure', 'computer')['width'], 296, delta=0.04)
+            for native in (True, False):
+                app.evaluate("(el, native) => el.classList.toggle('is-mpv', native)", native)
+                page.mouse.move(0, 0)
+                page.wait_for_function("""() =>
+                    getComputedStyle(document.querySelector('.video-dock-pos-btn')).opacity === '1'""")
+                for placement, expected_width in (('bottom-center', 320), ('bottom-left', 320), ('bottom-right', 300)):
+                    position.click()
+                    box = page.evaluate('measure', 'computer')
+                    self.assertEqual(page.locator('#video-dock').get_attribute('data-dock-position'), placement)
+                    self.assertAlmostEqual(box['outerWidth'], expected_width, delta=0.04)
+                    self.assertTrue(position.is_visible())
+                    if native:
+                        self.assertTrue(box['visible'], box)
+                        self.assertEqual(box['controls_w'], 96)
+            app.evaluate("el => el.classList.add('is-mpv')")
             app.evaluate("el => el.style.setProperty('--picture-ratio', '0.4')")
             portrait = page.evaluate('measure', 'computer')
             self.assertTrue(portrait['visible'], portrait)
@@ -629,14 +644,10 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             trigger.click()
             wide_left = menu.bounding_box()['x']
             self.assertTrue(page.evaluate('measure', 'library')['visible'])
-            for width, visible in ((720, False), (1200, True), (720, False)):
+            for width in (720, 1200, 720):
                 page.set_viewport_size({'width': width, 'height': 800})
-                page.wait_for_function("""() => {
-                    const anchor = document.querySelector('#player-eq').getBoundingClientRect();
-                    return document.querySelector('.eq-quick-menu').getBoundingClientRect().left === anchor.left;
-                }""")
-                self.assertEqual(page.evaluate('measure', 'library')['visible'], visible)
-                self.assertEqual(menu.bounding_box()['x'] == wide_left, visible)
+                self.assertTrue(page.evaluate('measure', 'library')['visible'])
+                self.assertEqual(menu.bounding_box()['x'] == wide_left, width == 1200)
             menu.get_by_role('menuitemradio').first.click()
             self.assertEqual(page.evaluate('window.appliedEq'), 1)
             self.assertEqual(menu.count(), 0)

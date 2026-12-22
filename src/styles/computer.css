@@ -826,7 +826,67 @@
   font-weight: 600;
 }
 .computer-crumb-divider { color: var(--text-dim); }
-.computer-directory-name { display: flex; align-items: center; gap: 9px; }
+.computer-folder-sort {
+  display: flex;
+  align-self: flex-start;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+.computer-folder-sort .btn,
+.computer-folder-year,
+.computer-folder-year-input,
+.computer-folder-move {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.computer-folder-sort .btn[aria-pressed="true"] {
+  border-color: currentColor;
+  color: var(--accent);
+  background: var(--bg-elev-1);
+  font-weight: 600;
+}
+.computer-folder-year,
+.computer-folder-year-input {
+  flex: none;
+  width: 52px;
+  padding-inline: 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--bg-elev-2);
+}
+.computer-folder-year-input { border-color: var(--accent); cursor: text; }
+.computer-folder-move { width: 24px; padding-inline: 0; }
+.computer-folder-move:disabled { opacity: 0.4; cursor: default; }
+.computer-folder-year:hover, .computer-folder-move:enabled:hover { border-color: currentColor; }
+@media (hover: hover) {
+  .computer-directory-row:not(:hover, :focus-within) .computer-folder-year.is-empty { opacity: 0; }
+}
+.computer-directory-row[data-folder-drop] { position: relative; }
+.computer-directory-row[data-folder-drop]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  background: var(--accent-strong);
+  pointer-events: none;
+}
+.computer-directory-row[data-folder-drop="before"]::after { top: 0; }
+.computer-directory-row[data-folder-drop="after"]::after { bottom: 0; }
+.computer-directory-name { display: flex; align-items: center; gap: 5px; }
+@container (width < 410px) {
+  .computer-directory-name .computer-quiet { display: none; }
+}
 .computer-directory-name .computer-quiet { margin-inline-start: auto; }
 .computer-folder-mark {
   position: relative;
@@ -1339,24 +1399,29 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   box-shadow: none;
   animation: none;
 }
-#app.has-video .has-docked-rail > .computer-music-panel { margin-bottom: var(--computer-clearance); }
-/* The docked video sits under the rail, so the grid needs no room for it. */
-#app.has-video .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums) {
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail > .computer-music-panel { margin-bottom: var(--computer-clearance); }
+/* Floating video uses scroll room where it still crosses the rail. */
+.has-docked-rail[data-video-over-rail] :is(.computer-music-panel.is-overview,
+  .computer-music-panel .computer-viewport:not(.computer-artist-albums), .computer-movie-side) {
+  padding-bottom: calc(var(--computer-clearance) + 9px);
+  scroll-padding-bottom: var(--computer-clearance);
+}
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums) {
   padding-bottom: 0;
   scroll-padding-bottom: 0;
 }
-#app.has-video .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums)::after {
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums)::after {
   height: 0;
 }
 
 /* Same right edge and width for the docked video as for the rail (the
    values live on #app because the dock is a sibling of the view). */
-#view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen) {
+#view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) {
   right: var(--computer-rail-right, 20px);
   width: var(--computer-rail-w, var(--video-w));
   max-width: none;
 }
-#view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen) video:where(:not(.video-fit-fill)) {
+#view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) video:where(:not(.video-fit-fill)) {
   object-fit: contain;
 }
 
@@ -1516,10 +1581,11 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .has-docked-rail[data-rail="movies"] .computer-movies {
   grid-template-columns: var(--computer-grid-w) minmax(0, 1fr);
 }
-#app.has-video .has-docked-rail[data-rail="movies"] .computer-movies > .computer-viewport {
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail[data-rail="movies"] .computer-movies > .computer-viewport {
   padding-bottom: 0;
   scroll-padding-bottom: 0;
 }
+#app.has-video:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .has-docked-rail .computer-movie-side { margin-bottom: 0; }
 .computer-movie-side .computer-rail-overview { padding: 3px; }
 .computer-movie-side {
   min-width: 0;

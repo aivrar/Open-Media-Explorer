@@ -7,6 +7,8 @@ import {
   getState, setCurrentItem, setPlaying, setStartingVideo, emit, subscribe, loadVolume, saveVolume, addFavorite, removeFavorite,
   isFavorite, persistFavoriteMetadata, saveSettings, withComputerStars,
 } from './state.js';
+import { eqPosition, overlapsDock } from './eq-placement.js';
+import { repositionEqQuickMenu } from './eq-quick-menu.js';
 import { bindVideoPosition } from './video-position.js';
 import { loadAdapter } from './sources.js';
 import { postSilent } from './http.js';
@@ -721,6 +723,7 @@ function bindVideoDock() {
   const fullscreen = dockFullscreen;
   const unbindPosition = bindVideoPosition(dock, $('video-dock-pos-btn'), () => {
     if (isMpvPlaybackActive()) void syncMpvSurface({ immediate: true });
+    else repositionEqQuickMenu();
   });
   const button = $('video-commercial-btn');
   const restore = dock?.querySelector?.('.video-veil-restore');
@@ -2674,14 +2677,6 @@ function clampDpr(value) {
   return Math.max(0.5, Math.min(4, number));
 }
 
-function overlapsDock(rect, dock) {
-  if (!(rect?.width > 0 && rect.height > 0 && dock?.width > 0 && dock.height > 0)) return false;
-  // Allow for rounding at the WebView/native pixel boundary.
-  const margin = 1;
-  return rect.left <= dock.left + dock.width + margin && dock.left <= rect.left + rect.width + margin
-    && rect.top <= dock.top + dock.height + margin && dock.top <= rect.top + rect.height + margin;
-}
-
 // Keyboard shortcuts yield to every open menu. Only a menu over the dock
 // needs the native window to yield as well.
 function mpvOverlayOpen(stage = null) {
@@ -2696,7 +2691,25 @@ function mpvOverlayOpen(stage = null) {
         const style = window.getComputedStyle?.(node);
         if (style?.display === 'none' || style?.visibility === 'collapse'
             || (style?.visibility === 'hidden' && !(stage && node.matches?.('.picture-panel.is-placing')))) continue;
-        if (!floating || !stage) return true;
+        if (!stage) return true;
+        // The EQ backdrop covers the viewport. Its dialog also matches
+        // [role=dialog], so measure that box once, from the centered layout.
+        if (node.matches?.('.eq-backdrop')) continue;
+        if (node.matches?.('.eq-modal')) {
+          outer ??= stage.getBoundingClientRect?.();
+          const rect = node.getBoundingClientRect();
+          const [x, y] = (node.style.translate || '').split(' ').map(parseFloat);
+          const centered = { left: rect.left - (x || 0), top: rect.top - (y || 0),
+            width: rect.width, height: rect.height };
+          const placed = eqPosition(centered, outer, window.innerWidth, window.innerHeight);
+          const dx = placed.left - centered.left;
+          const dy = placed.top - centered.top;
+          const shift = dy ? dx + 'px ' + dy + 'px' : dx ? dx + 'px' : '';
+          if (node.style.translate !== shift) node.style.translate = shift;
+          if (overlapsDock(node.getBoundingClientRect(), outer)) return true;
+          continue;
+        }
+        if (!floating && (!node.closest?.('.eq-modal') || node.matches?.(':modal, [aria-modal="true"]'))) return true;
         outer ??= stage.getBoundingClientRect?.();
         if (overlapsDock(node.getBoundingClientRect?.(), outer)) return true;
       }
@@ -2705,7 +2718,7 @@ function mpvOverlayOpen(stage = null) {
   }
   // A native select exposes the control's rect, while its popup can extend
   // across a different part of the screen.
-  return open('.modal-backdrop, dialog[open], [role="dialog"]:not(dialog, [popover], #np-options)')
+  return open('.eq-backdrop, .eq-modal, .modal-backdrop, dialog[open], [role="dialog"]:not(dialog, [popover], #np-options)')
     || open(':popover-open[aria-modal="true"]') || open('select:open')
     || open('.category-menu, .eq-quick-menu, #np-options, [role="menu"]:not([popover]), '
       + '.computer-folders[data-floating="true"], .drop-hint, .persistence-notice, .favorite-undo-toast', true)
@@ -2720,11 +2733,12 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   const fullscreen = Boolean(dock && full === dock);
   const narrowDetail = mode === 'library' && viewport_w > 0 && viewport_w <= 980
     && globalThis.document?.querySelector?.('.library-root.has-detail .detail-panel:not([hidden])');
+  repositionEqQuickMenu();
   // A toast, menu or detail pane behind the fullscreen top layer cannot
   // obscure it. Conversely an unrelated fullscreen stage owns the screen.
   const blocked = !fullscreen && (mode === 'browser' || mode === 'settings' || Boolean(narrowDetail)
     || Boolean(full && full !== document.documentElement && !full.contains?.(dock))
-    || mpvOverlayOpen(video || dock));
+    || Boolean(dock && mpvOverlayOpen(dock)));
   dock?.toggleAttribute?.('data-mpv-blocked', blocked);
   if (blocked || !dock || !video || dock.hidden || video.hidden || (mpvOpening && !mpvOpening.ready)) {
     dock?.toggleAttribute?.('data-mpv-clipped', false);
@@ -2792,7 +2806,7 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   const stage = picture.width === outer.width && picture.height === outer.height
     && picture.left === outer.left && picture.top === outer.top ? inner : picture;
   const tuner = mode === 'tuner';
-  const rail = mode === 'computer';
+  const rail = mode === 'computer' && (dock.dataset?.dockPosition ?? 'bottom-right') === 'bottom-right';
   const dx = inner.width - stage.width;
   const dy = inner.height - stage.height;
   if (!fits(stage, inner.left, inner.top, inner.left + inner.width, inner.top + inner.height)
@@ -2908,19 +2922,20 @@ function syncMpvPicture(snap) {
     if (ratio && snap.video_ready !== false && !snap.eof) applyPictureAspect(ratio);
     return;
   }
-  if (snap.video_ready === false || snap.eof) {
+  // A hidden HWND can delay output geometry until its first visible
+  // bounds. A running clock can break that cycle early.
+  const advancing = snap.active && snap.playing && !snap.buffering && snap.position > 0;
+  const shape = ratio ?? opening.catalogRatio;
+  const legacy = snap.video_ready == null && !snap.buffering && (snap.playing || snap.paused);
+  if (snap.eof || !(opening.safety || advancing || (ratio && (snap.video_ready || legacy)))) {
     opening.ready = false;
     cancelMpvOpeningFrame(opening);
     return;
   }
-  // Older hosts report only transport and dimensions.
-  const ready = ratio && (snap.video_ready === true || (!snap.buffering && (snap.playing || snap.paused)));
-  if (ready && (!opening.present || opening.ratio !== ratio)) {
+  if (!opening.present || opening.ratio !== shape) {
     opening.ready = false;
-    prepareMpvReveal(opening, ratio);
-  } else if (!ready && opening.safety && !opening.present) {
-    prepareMpvReveal(opening, opening.catalogRatio ?? ratio);
-  } else if (!ready && !opening.ready && !opening.safety) cancelMpvOpeningFrame(opening);
+    prepareMpvReveal(opening, shape);
+  }
 }
 
 function hideMpvStage({ keepVideo = false } = {}) {
@@ -4529,6 +4544,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   bindMpvPlayback({
     stageRect: () => readMpvStageBounds(),
     onSurfaceShown: revealMpvStage,
+    awaitingSurface: () => mpvOpening?.ready,
     overlayOpen: mpvOverlayOpen,
     toggleFullscreen: () => dockFullscreen?.toggle?.(),
     togglePlay: () => { togglePlay().catch(() => {}); },

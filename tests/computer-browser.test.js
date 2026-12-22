@@ -2154,7 +2154,7 @@ test('split folder and artist views keep pane heights independent of video dock 
   );
   assert.match(
     css,
-    /#app\.has-video \.has-docked-rail > \.computer-results \.computer-viewport:not\(\.computer-artist-albums\)::after\s*\{\s*height: 0;\s*\}/,
+    /#app\.has-video:not\(:has\(#video-dock:is\(\[data-dock-position="bottom-left"\], \[data-dock-position="bottom-center"\]\)\)\) \.has-docked-rail > \.computer-results \.computer-viewport:not\(\.computer-artist-albums\)::after\s*\{\s*height: 0;\s*\}/,
   );
 });
 

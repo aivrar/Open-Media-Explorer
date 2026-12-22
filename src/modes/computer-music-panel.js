@@ -383,6 +383,15 @@ export function mountComputerMusicPanel(layout, {
       if (geometry) layout.dataset.rail = railView === 'movies' ? 'movies' : 'music';
       else delete layout.dataset.rail;
     }
+    // A large or centered floating picture can still cross the start of
+    // the rail. Give its contents scroll room without shortening the rail.
+    const dock = doc.getElementById?.('video-dock');
+    const floating = dock?.dataset?.dockPosition === 'bottom-center' || dock?.dataset?.dockPosition === 'bottom-left';
+    const picture = geometry && floating && app?.classList.contains('has-video') && doc.fullscreenElement !== dock
+      ? dock.getBoundingClientRect() : null;
+    const layoutBox = picture && layout.getBoundingClientRect();
+    layout.toggleAttribute?.('data-video-over-rail', Boolean(picture?.width > 0
+      && picture.right > layoutBox.left + geometry.grid + RAIL_GAP && picture.left < layoutBox.right));
     layout.classList.toggle('is-music-panel-compact', !geometry && railView != null && railView !== 'movies');
     if (nextDocked !== docked) {
       docked = nextDocked;
@@ -397,6 +406,8 @@ export function mountComputerMusicPanel(layout, {
     if (ResizeObserver) {
       observer = new ResizeObserver(resize);
       observer.observe(layout);
+      const dock = doc.getElementById?.('video-dock');
+      if (dock) observer.observe(dock);
     } else if (win) {
       resizeListener = new AbortController();
       win.addEventListener('resize', resize, { signal: resizeListener.signal });
@@ -406,6 +417,8 @@ export function mountComputerMusicPanel(layout, {
     if (app && typeof MutationObs === 'function') {
       appObserver = new MutationObs(resize);
       appObserver.observe(app, { attributes: true, attributeFilter: ['class'] });
+      const dock = doc.getElementById?.('video-dock');
+      if (dock) appObserver.observe(dock, { attributes: true, attributeFilter: ['data-dock-position', 'hidden'] });
     }
   }
 

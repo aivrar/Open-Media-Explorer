@@ -189,7 +189,7 @@ export function handleListKeydown(event, table, listId, remove, nudge) {
 export function mountComputerTable(host, {
   columns: defaults, label, layout, columnGroup = tableGroups[layout], onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
-  selectionListId, dragSource, reorderDrop, tree = false, folderEntries, folderScope, selectionStarTitle, eqTarget,
+  selectionListId, dragSource, reorderDrop, tree = false, folderEntries, folderScope, moveFolder, changeYear, selectionStarTitle, eqTarget,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -696,10 +696,19 @@ export function mountComputerTable(host, {
   function controlTarget(event, node) {
     let current = event?.target;
     while (current && current !== node) {
-      if (current.tagName === 'BUTTON') return true;
+      if (current.tagName === 'BUTTON' || current.tagName === 'INPUT') return true;
       current = current.parentElement;
     }
     return false;
+  }
+
+  // Keep the collection payload for playlists. Only a drag originating in
+  // this tree can also be interpreted as a move between sibling folders.
+  let draggedFolder;
+  let dropRow;
+  function clearFolderDrop() {
+    if (dropRow) delete dropRow.dataset.folderDrop;
+    dropRow = null;
   }
 
   function buildFolderRow() {
@@ -737,7 +746,33 @@ export function mountComputerTable(host, {
     open.append(title);
     const facts = doc.createElement('span');
     facts.className = 'computer-quiet';
-    name.append(toggle, open, facts);
+    const badge = doc.createElement('button');
+    badge.className = 'computer-folder-year';
+    badge.type = 'button';
+    const editor = doc.createElement('input');
+    editor.className = 'computer-folder-year-input';
+    editor.inputMode = 'numeric';
+    editor.maxLength = 4;
+    editor.pattern = '[12][0-9]{3}';
+    editor.title = 'Enter a year from 1000 to 2999 or clear to use track tags. Enter saves, Escape cancels.';
+    editor.hidden = true;
+    let row;
+    function move(down) {
+      const target = down ? row.next : row.previous;
+      if (target) moveFolder(row.folder, target, down);
+    }
+    const arrows = [false, true].map(down => {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'computer-folder-move';
+      button.textContent = down ? '\u2193' : '\u2191';
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        move(down);
+      });
+      return button;
+    });
+    name.append(toggle, open, badge, editor, facts, ...arrows);
     cell.append(name);
     node.append(cell);
 
@@ -747,6 +782,72 @@ export function mountComputerTable(host, {
     const updateEq = computerEqControl(node, name, null, 'row');
     let folderRef = null;
     attachCollectionDrag(node, () => folderRef);
+    const folderType = 'application/x-worldmedia-folder-order';
+    node.addEventListener('dragstart', event => {
+      if (event.defaultPrevented || !event.dataTransfer || !folderRef?.parent) return;
+      clearFolderDrop();
+      draggedFolder = folderRef;
+      event.dataTransfer.setData(folderType, 'move');
+    });
+    node.addEventListener('dragend', () => {
+      draggedFolder = null;
+      clearFolderDrop();
+    });
+    function folderDrop(event) {
+      // playlist-drop prevents the browser default in capture for every
+      // internal Computer drop. The folder type identifies our own drag.
+      if (!draggedFolder || draggedFolder === folderRef || draggedFolder.parent !== folderRef.parent
+          || !Array.from(event.dataTransfer?.types || []).includes(folderType)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = node.getBoundingClientRect();
+      const after = event.clientY >= rect.top + rect.height / 2;
+      clearFolderDrop();
+      if (event.type === 'drop') {
+        const child = draggedFolder;
+        draggedFolder = null;
+        moveFolder(child, folderRef, after);
+      } else {
+        event.dataTransfer.dropEffect = 'move';
+        dropRow = node;
+        node.dataset.folderDrop = after ? 'after' : 'before';
+      }
+    }
+    node.addEventListener('dragover', folderDrop);
+    node.addEventListener('drop', folderDrop);
+    node.addEventListener('dragleave', event => {
+      if (dropRow === node && !node.contains(event.relatedTarget)) clearFolderDrop();
+    });
+
+    function closeEditor() {
+      editor.hidden = true;
+      badge.hidden = false;
+      node.draggable = true;
+    }
+    badge.addEventListener('click', event => {
+      event.stopPropagation();
+      node.draggable = false;
+      badge.hidden = true;
+      editor.value = String(row.year ?? '');
+      editor.hidden = false;
+      editor.focus();
+      editor.select?.();
+    });
+    editor.addEventListener('dragstart', event => event.stopPropagation());
+    editor.addEventListener('blur', closeEditor);
+    editor.addEventListener('keydown', event => {
+      event.stopPropagation();
+      if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+      event.preventDefault();
+      const value = editor.value;
+      if (event.key === 'Enter' && value && !/^[12]\d{3}$/.test(value)) {
+        editor.reportValidity?.();
+        return;
+      }
+      closeEditor();
+      badge.focus({ preventScroll: true });
+      if (event.key === 'Enter') changeYear(folderRef, value ? Number(value) : null);
+    });
     const drill = () => action?.();
     const fold = () => onToggle?.();
     toggle.addEventListener('click', (event) => {
@@ -768,6 +869,13 @@ export function mountComputerTable(host, {
       if (disconnected) onOffline();
     });
     node.addEventListener('keydown', (event) => {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+          && !event.defaultPrevented && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) move(event.key === 'ArrowDown');
+        return;
+      }
       if (event.target !== node || event.key !== 'Enter' || event.repeat) return;
       event.preventDefault();
       drill();
@@ -777,8 +885,25 @@ export function mountComputerTable(host, {
       star: star?.button, syncStar: star?.sync,
       folderToggle: toggle,
       folderOpen: open,
+      folderYear: badge,
+      folderMoves: arrows,
       bind(item) {
-        const { folder } = item;
+        const { folder, year, mode } = item;
+        row = item;
+        closeEditor();
+        delete node.dataset.folderDrop;
+        badge.textContent = year == null ? '+ Year' : String(year);
+        badge.classList.toggle('is-empty', year == null && mode !== 'year');
+        badge.title = 'Edit year for ' + folder.title + '. Clear to use track tags.';
+        badge.setAttribute('aria-label', badge.textContent + ', edit year for ' + folder.title);
+        editor.setAttribute('aria-label', 'Year for ' + folder.title);
+        arrows.forEach((button, index) => {
+          button.hidden = mode !== 'custom';
+          button.disabled = !(index ? row.next : row.previous);
+          button.title = 'Move ' + folder.title + (index ? ' down (Alt+Down)' : ' up (Alt+Up)');
+          button.setAttribute('aria-label', button.title);
+        });
+        node.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
         const depth = Number(item.depth) > 0 ? Number(item.depth) : 0;
         disconnected = folder.offline;
         action = item.action;
@@ -893,6 +1018,9 @@ export function mountComputerTable(host, {
     // inline header and folder rows above them are skipped.
     listItems: () => data,
     scrollToIndex: (index) => windowed.scrollToIndex(index + leading.length),
+    revealFolder(key) {
+      return windowed.revealIndex(leading.findIndex(row => row.folder?.key === key));
+    },
     // Shows the row of the file with this id (the playing one, for the
     // player bar's Show in Computer), centred if it was out of view.
     revealEntry(id, rowKey) {

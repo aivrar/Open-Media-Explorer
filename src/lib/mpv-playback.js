@@ -118,7 +118,7 @@ export function bindMpvPlayback(next) {
       stops.push(() => observer.disconnect());
       observer.observe(host, {
         childList: true, subtree: true, attributes: true,
-        attributeFilter: ['hidden', 'open', 'class', 'data-mode', 'data-wide-waveform', 'data-floating'],
+        attributeFilter: ['hidden', 'open', 'class', 'data-mode', 'data-wide-waveform', 'data-floating', 'data-dock-position'],
       });
       // Position-only rail and Tuner changes update custom properties on #app.
       const app = doc.getElementById?.('app');
@@ -200,9 +200,9 @@ export function syncMpvSurface({ immediate = true } = {}) {
   const write = { key };
   lastBounds = write;
   write.pending = setMpvBounds(bounds, { immediate: immediate || !bounds.visible }).then(status => {
-    if (lastBounds !== write || !bounds.visible) return;
-    if (status?.visible !== true) lastBounds = null;
-    else bridge?.onSurfaceShown?.();
+    if (lastBounds !== write) return;
+    if (bounds.visible ? status?.visible !== true : status?.visible === true) lastBounds = null;
+    else if (bounds.visible) bridge?.onSurfaceShown?.();
   }).catch(() => {
     if (lastBounds === write) lastBounds = null;
   });
@@ -339,6 +339,9 @@ function startPoll(token) {
   };
   const tick = async () => {
     if (token !== generation || !sessionActive) return;
+    // Retry a denied show or remeasure a temporarily clipped opening even
+    // if transport is busy or the next status response is delayed.
+    if (!lastBounds || bridge?.awaitingSurface?.()) void syncMpvSurface({ immediate: true });
     if (pendingTransport) return schedule();
     try {
       const revision = transportRevision;

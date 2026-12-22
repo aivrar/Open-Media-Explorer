@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.87. Learn to install the app, browse ten public sources,
+It covers version 0.2.88. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.87
+## New in 0.2.16 to 0.2.88
+
+- **MPV EQ/Drag/HEVC Fixes & Computer Subfolder Year/Custom Sorting (v0.2.88):**
+  MPV stays visible beside Equalizer and `EQ ^` when room permits, Computer tab
+  keeps floating video drag/move arrows even with a docked rail, Tuner HEVC
+  videos reveal cleanly without stalling on `"Loading ..."`, playlist export
+  reads simply `Export`, and Computer subfolders now sort by `A-Z`, reversible
+  `Year` (with inline year editing), or drag-and-drop `Custom` order.
 
 - **Computer Playlist `.m3u8` Export, Unified Import & Optional Browser Full Screen (v0.2.87):**
   Computer playlists can now export UTF-8 `.m3u8` files to Downloads and import

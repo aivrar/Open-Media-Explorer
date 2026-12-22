@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.87 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.87/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.87/WorldMediaWindows-0.2.87-portable.zip)
-&middot; [What's new in v0.2.87](docs/RELEASE_NOTES_0.2.87.md)
+[**Download v0.2.88 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.88/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.88/WorldMediaWindows-0.2.88-portable.zip)
+&middot; [What's new in v0.2.88](docs/RELEASE_NOTES_0.2.88.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.87:** **Computer Playlist UTF-8 `.m3u8` Export & Unified Import (Discussion #9) + Optional Browser Video Full Screen (Issue #11)**
-> (Export Computer playlists as UTF-8 `.m3u8` to Downloads, import `.m3u`/`.m3u8`/`.cue` from one unified `Import` button or drag-and-drop, and choose between `In app` and edge-to-edge `Whole screen` video fullscreen in Browser Options or Settings).
-> See the [v0.2.87 Release Notes](docs/RELEASE_NOTES_0.2.87.md)
+> **New in v0.2.88:** **MPV EQ/Drag/HEVC Fixes (Issue #10) + Computer Subfolder `Year` & `Custom` Sorting (Discussion #9)**
+> (MPV now stays visible beside Equalizer and `EQ ^`, Computer tab keeps video move/drag arrows even with a docked right rail, Tuner HEVC videos no longer hang on `"Loading ..."` while audio plays, playlist export reads simply `Export`, and Computer subfolders now sort by `A-Z`, reversible `Year` with inline year editing, or drag-and-drop `Custom` order).
+> See the [v0.2.88 Release Notes](docs/RELEASE_NOTES_0.2.88.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
