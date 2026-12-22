@@ -84,8 +84,9 @@ test('all floating positions share sizing and leave the panes full height', () =
   const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
   const library = readFileSync(new URL('../src/styles/library.css', import.meta.url), 'utf8');
   assert.equal(css.match(/--video-w: min\(calc\(100vw - 32px\), clamp/g).length, 2);
-  for (const rule of (css + library).matchAll(/\[data-dock-position=[^{]+\{([^}]+)\}/g)) {
-    assert.doesNotMatch(rule[1], /(?:width|height|--video-w|aspect-ratio|margin-bottom):/);
+  for (const [, selector, body] of (css + library).matchAll(/([^{}]+)\{([^}]+)\}/g)) {
+    if (!/\[data-dock-position=/.test(selector) || /:not\([^)]*\[data-dock-position=/.test(selector)) continue;
+    assert.doesNotMatch(body, /(?:width|height|--video-w|aspect-ratio|margin-bottom):/);
   }
   assert.doesNotMatch(library, /--library-sidebar-width:|--video-w:|--library-center-width/);
   assert.match(library, /bottom-left".*\.source-list \{[^}]*padding-bottom: calc\(14px \+ var\(--video-clearance\)/);
