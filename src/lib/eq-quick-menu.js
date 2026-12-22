@@ -430,6 +430,11 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     if (!draggedPreset) closeEqQuickMenu({ restoreFocus: false });
   };
   const onBlur = () => draggedPreset ? endDrag() : onWindowDismiss();
+  const onResize = () => {
+    if (activeMenu !== state) return;
+    if (trigger.isConnected !== false && (target || document.getElementById('app')?.classList.contains('is-mpv'))) placeMenu(menu, trigger);
+    else onWindowDismiss();
+  };
   const onScroll = (event) => {
     if (nodeInside(menu, event.target)) return;
     const rect = trigger.getBoundingClientRect?.();
@@ -463,7 +468,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     document.removeEventListener?.('pointerdown', onOutsidePointerDown, capture);
     document.removeEventListener?.('keydown', onKeyDown, capture);
     if (target) document.removeEventListener?.('scroll', onScroll, capture);
-    win?.removeEventListener?.('resize', onWindowDismiss);
+    win?.removeEventListener?.('resize', onResize);
     win?.removeEventListener?.('blur', onBlur);
     win?.removeEventListener?.('dragend', endDrag, capture);
     win?.removeEventListener?.('pagehide', endDrag);
@@ -479,7 +484,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   document.addEventListener?.('pointerdown', onOutsidePointerDown, capture);
   document.addEventListener?.('keydown', onKeyDown, capture);
   if (target) document.addEventListener?.('scroll', onScroll, capture);
-  win?.addEventListener?.('resize', onWindowDismiss);
+  win?.addEventListener?.('resize', onResize);
   win?.addEventListener?.('blur', onBlur);
   win?.addEventListener?.('dragend', endDrag, capture);
   win?.addEventListener?.('pagehide', endDrag);
