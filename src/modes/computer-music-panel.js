@@ -461,6 +461,20 @@ export function mountComputerMusicPanel(layout, {
     return Array.isArray(saved?.expanded) ? saved.expanded : [];
   }
 
+  function refreshPlace(focused = details.focusedRow?.()) {
+    // A scan can temporarily leave a manually folded tree flat or fully open.
+    const manualTreeOverride = details.hasManualTreeOverride?.() === true;
+    return {
+      ...focused,
+      top: details.viewport?.scrollTop ?? focused?.top ?? 0,
+      panelTop: panel.scrollTop,
+      sort: details.sortChoice?.(),
+      expanded: details.expandedKeys?.() ?? [],
+      manualTreeOverride,
+      keepTree: expandLock?.get?.() !== true || manualTreeOverride,
+    };
+  }
+
   function syncTreeControls() {
     const active = shownType === 'folder' && details?.hasSubfolders?.() === true;
     expandAllButton.hidden = !active;
@@ -527,11 +541,8 @@ export function mountComputerMusicPanel(layout, {
             getScreen()?.markSelection?.();
           }
           parents.push({
-            ...location,
+            ...refreshPlace(location),
             parentKey: item.key,
-            panelTop: panel.scrollTop,
-            sort: details.sortChoice?.(),
-            expanded: typeof details?.expandedKeys === 'function' ? details.expandedKeys() : [],
             keepTree: true,
           });
           show(find('folder', child.key) || child);
@@ -651,7 +662,8 @@ export function mountComputerMusicPanel(layout, {
     parents.length = 0;
     if (target) {
       following = target;
-      show(target.item, undefined, target.type);
+      const sameFolder = target.type === 'folder' && shownType === 'folder' && target.item.key === item?.key;
+      show(target.item, sameFolder ? refreshPlace() : undefined, target.type, { force });
     } else showOverview(data || {});
     if (focusInside && !panel.contains(doc.activeElement)) {
       (recentCards.get(focusedRecent) || panel).focus({ preventScroll: true });
@@ -945,20 +957,12 @@ export function mountComputerMusicPanel(layout, {
         return;
       }
       if (next) {
-        const focused = details.focusedRow?.() || {};
-        show(next, {
-          ...focused,
-          top: details.viewport?.scrollTop ?? focused.top ?? 0,
-          panelTop: panel.scrollTop,
-          sort: details.sortChoice?.(),
-          expanded: typeof details.expandedKeys === 'function' ? details.expandedKeys() : [],
-          keepTree: expandLock?.get?.() !== true,
-        }, undefined, { force });
+        show(next, refreshPlace(), undefined, { force });
       } else {
         const removedPlace = placeKey(type, item);
         const rootPlace = parents[0];
         parents.length = 0;
-        show(selected, rootPlace);
+        show(selected, rootPlace, type, { force });
         places.delete(removedPlace);
       }
       if (focus && !panel.contains(doc.activeElement)) closeButton.focus({ preventScroll: true });

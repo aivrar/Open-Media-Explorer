@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { purgeComputerArtworkCaches, purgeComputerArtworkFor } from '../src/lib/artwork.js';
 import { getState, initState, normalizeSettings, saveSettings, STORAGE_KEYS } from '../src/lib/state.js';
 import {
   computerSessionPlaylist, createComputerSessionPlaylist, deleteComputerSessionPlaylist, renameComputerSessionPlaylist,
@@ -9,6 +10,7 @@ import {
 import { clearComputerDragPayload, COMPUTER_DRAG_TYPE } from '../src/lib/computer-selection.js';
 import { renderComputer } from '../src/modes/computer.js';
 import { COMPUTER_FOLDER_ORDER_KEY, resetFolderOrderCache, setFolderOrder } from '../src/lib/computer-folder-order.js';
+import { getComputerFolderName, setComputerFolderName } from '../src/lib/computer-folder-names.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
@@ -117,7 +119,7 @@ function libraryItems() {
   ];
 }
 
-function setup(t) {
+function setup(t, { folders = saved, items = libraryItems() } = {}) {
   const doc = new EventTarget();
   doc.createElement = (tagName) => Object.assign(new Node('', tagName), { ownerDocument: doc });
   doc.body = doc.createElement('body');
@@ -142,7 +144,7 @@ function setup(t) {
   }
   const emit = (name, value) => { for (const fn of listeners.get(name) || []) fn(value); };
   const app = { currentItem: null, settings: {} };
-  let state = { revision: 1, loaded: true, folders: saved, items: libraryItems(), error: '', status: idle };
+  let state = { revision: 1, loaded: true, folders, items, error: '', status: idle };
   const subscribers = new Set();
   const library = {
     getComputerLibrary: () => state,
@@ -151,8 +153,8 @@ function setup(t) {
     openComputerLibrary() {},
     closeComputerLibrary() {},
     foldersChanged() {},
-    rescan() {},
-    rescanFolder() {},
+    rescan: t.mock.fn(),
+    rescanFolder: t.mock.fn(),
     cancel() {},
     retry() {},
     refreshAvailability() {},
@@ -531,6 +533,233 @@ test('expanded descendants support range selection and return directly to the br
   event(labelled(panel, 'Back to Creed'));
   assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
   assert.ok(rowTitled(panel, 'Alpha'));
+});
+
+function openLockedFolder(t, title = 'Creed', options) {
+  const view = setup(t, options);
+  showFolders(view.host);
+  const panel = openFolder(view.host, title);
+  event(labelled(view.host, 'Always expand subfolders'));
+  return { ...view, panel };
+}
+
+function assertCollapsed(host, panel, count) {
+  assert.equal(toggles(panel).length, count);
+  assert.ok(toggles(panel).every((node) => node.getAttribute('aria-expanded') === 'false'));
+  assert.equal(isVisible(labelled(panel, 'Expand all subfolders')), true);
+  assert.equal(labelled(host, 'Always expand subfolders').getAttribute('aria-pressed'), 'true');
+}
+
+for (const [label, scope] of [
+  ['Rescan this folder', ['music', '']],
+  ['Rescan Music', ['music']],
+  ['Rescan all folders', null],
+]) {
+  test(`${label} preserves a main folder collapse with and without library changes`, (t) => {
+    const folders = [...saved, { id: 'backup', path: 'E:\\Backup', available: true }];
+    const items = libraryItems();
+    items[0].has_cover = true;
+    items.find(({ id }) => id === 'Inner one').folder = 'backup';
+    const { host, panel, library } = openLockedFolder(t, 'Music', { folders, items });
+    event(labelled(panel, 'Collapse all subfolders'));
+    if (label !== 'Rescan this folder') event(text(host, 'Folders (2)'));
+    const rescan = labelled(host, label) || text(host, label);
+    assert.equal(isVisible(rescan), true);
+    event(rescan);
+    assert.deepEqual(library.rescanFolder.mock.calls.map(({ arguments: args }) => args), scope ? [scope] : []);
+    assert.equal(library.rescan.mock.callCount(), scope ? 0 : 1);
+
+    const songs = regions(panel, 'Folder songs');
+    library.change({ status: { ...idle, scanning: true, phase: 'walking' } });
+    assert.equal(rescan.disabled, true);
+    assertCollapsed(host, panel, 4);
+    library.change({ status: { ...idle, revision: 2 } });
+    assert.equal(rescan.disabled, false);
+    assert.equal(regions(panel, 'Folder songs'), songs);
+    assertCollapsed(host, panel, 4);
+
+    if (scope) {
+      t.after(purgeComputerArtworkCaches);
+      const artChange = { ids: new Set(['One']), subtrees: [['music']], dirs: [] };
+      assert.equal(purgeComputerArtworkFor(artChange), true);
+      library.change({ artGeneration: 1, artChange, revision: 2 });
+    } else {
+      library.change({ artGeneration: 1, revision: 2 });
+    }
+    assert.notEqual(regions(panel, 'Folder songs'), songs);
+    assertCollapsed(host, panel, 4);
+
+    event(rescan);
+    library.change({ status: { ...idle, scanning: true, phase: 'reading' } });
+    const changed = [...items.filter(({ id }) => id !== 'Inner two'), track('New', 'Bonus/New.flac')];
+    library.change({ items: changed, revision: 3 });
+    assert.equal(rowTitled(panel, 'Other'), undefined);
+    assert.ok(rowTitled(panel, 'Bonus'));
+    assertCollapsed(host, panel, 4);
+    library.change({ status: { ...idle, revision: 3 } });
+    assertCollapsed(host, panel, 4);
+  });
+}
+
+test('locked rescans keep Collapse all through forced refreshes and new subfolders', (t) => {
+  const { host, panel, library } = openLockedFolder(t);
+  event(labelled(panel, 'Collapse all subfolders'));
+  const songs = regions(panel, 'Folder songs');
+  library.change({ artGeneration: 1 });
+  assert.notEqual(regions(panel, 'Folder songs'), songs);
+  assertCollapsed(host, panel, 2);
+
+  const items = [...libraryItems(), track('Higher', 'Creed/Human Clay/Higher.flac')];
+  library.change({ items, revision: 2 });
+  assert.ok(rowTitled(panel, 'Human Clay'));
+  assertCollapsed(host, panel, 3);
+  library.change({ items: [...items, track('Three', 'Creed/My Own Prison/Three.flac')], revision: 3 });
+  assertCollapsed(host, panel, 3);
+});
+
+test('a locked manual collapse survives a flat intermediate snapshot during a rescan', (t) => {
+  const { host, panel, library } = openLockedFolder(t);
+  event(labelled(panel, 'Collapse all subfolders'));
+  event(labelled(panel, 'Rescan this folder'));
+  const scanning = { ...idle, scanning: true, phase: 'reading' };
+  library.change({ status: scanning });
+  assertCollapsed(host, panel, 2);
+  const items = library.getComputerLibrary().items.filter(({ rel }) => !/^Creed\/[^/]+\//.test(rel));
+  library.change({ items, revision: 2 });
+  assert.equal(toggles(panel).length, 0);
+  library.change({ folders: [...saved] });
+  assert.equal(toggles(panel).length, 0);
+  library.change({ status: { ...idle, revision: 3 } });
+  assert.equal(toggles(panel).length, 0);
+  library.change({ items: [...items, track('Higher', 'Creed/Human Clay/Higher.flac')], revision: 3 });
+  assertCollapsed(host, panel, 1);
+});
+
+test('locked rescan keeps individual subfolders collapsed and their siblings expanded', (t) => {
+  const { host, panel, library } = openLockedFolder(t);
+  const toggle = (title) => klass(rowTitled(panel, title), 'computer-folder-toggle');
+  event(toggle('My Own Prison'));
+  library.change({ items: [...libraryItems(), track('Three', 'Creed/My Own Prison/Three.flac')], revision: 2 });
+  assert.equal(toggle('My Own Prison').getAttribute('aria-expanded'), 'false');
+  assert.equal(rowTitled(panel, 'One'), undefined);
+  assert.equal(toggle('Weathered').getAttribute('aria-expanded'), 'true');
+  assert.equal(rowTitled(panel, 'Alpha').getAttribute('data-tree-depth'), '3');
+  assert.equal(isVisible(labelled(panel, 'Expand all subfolders')), true);
+  assert.equal(labelled(host, 'Always expand subfolders').getAttribute('aria-pressed'), 'true');
+
+  const items = library.getComputerLibrary().items;
+  library.change({ items: items.filter(({ rel }) => !rel.startsWith('Creed/My Own Prison/')), revision: 3 });
+  assert.equal(isVisible(labelled(panel, 'Collapse all subfolders')), true);
+  library.change({ items, revision: 4 });
+  assert.equal(toggle('My Own Prison').getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle('Weathered').getAttribute('aria-expanded'), 'true');
+  assert.equal(rowTitled(panel, 'Alpha').getAttribute('data-tree-depth'), '3');
+});
+
+test('Expand all restores automatic expansion of new subfolders on a locked rescan', (t) => {
+  const { panel, library } = openLockedFolder(t);
+  event(labelled(panel, 'Collapse all subfolders'));
+  event(labelled(panel, 'Expand all subfolders'));
+  library.change({ items: [...libraryItems(), track('Higher', 'Creed/Human Clay/Higher.flac')], revision: 2 });
+  assert.equal(rowTitled(panel, 'Higher').getAttribute('data-tree-depth'), '1');
+  assert.equal(isVisible(labelled(panel, 'Collapse all subfolders')), true);
+});
+
+test('locked rescan expands the first subfolder of a previously flat folder', (t) => {
+  const { panel, library } = openLockedFolder(t, 'Singles');
+  assert.equal(toggles(panel).length, 0);
+  library.change({ items: [...libraryItems(), track('New', 'Singles/Bonus/New.flac')], revision: 2 });
+  assert.equal(rowTitled(panel, 'New').getAttribute('data-tree-depth'), '1');
+  assert.equal(isVisible(labelled(panel, 'Collapse all subfolders')), true);
+});
+
+test('locked rescan keeps a followed folder collapsed until playback switches folders', (t) => {
+  const { host, app, emit, library } = setup(t);
+  const panel = klass(host, 'computer-music-panel');
+  panel.parentElement.getBoundingClientRect = () => ({ width: 1024 });
+  showFolders(host);
+  app.currentItem = { id: 'computer:Loose 0' };
+  emit('current-item', app.currentItem);
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Creed');
+  assert.equal(text(panel, 'Close').hidden, true);
+  event(labelled(host, 'Always expand subfolders'));
+  event(labelled(panel, 'Collapse all subfolders'));
+  const title = () => text(klass(panel, 'computer-inline-header'), 'Title');
+  event(title());
+  event(title());
+  regions(panel, 'Folder songs').scrollTop = 36;
+  panel.scrollTop = 20;
+  const songs = regions(panel, 'Folder songs');
+  library.change({ folders: [...saved] });
+  assert.notEqual(regions(panel, 'Folder songs'), songs);
+  assertCollapsed(host, panel, 2);
+  library.change({ artGeneration: 1 });
+  assertCollapsed(host, panel, 2);
+
+  const items = [...libraryItems(), track('Higher', 'Creed/Human Clay/Higher.flac'), track('Live', 'Adele/Live.flac')];
+  library.change({ items, revision: 2 });
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Creed');
+  assertCollapsed(host, panel, 3);
+  assert.equal(regions(panel, 'Folder songs').scrollTop, 36);
+  assert.equal(panel.scrollTop, 20);
+  assert.equal(title().parentElement.getAttribute('aria-sort'), 'descending');
+
+  app.currentItem = { id: 'computer:Live' };
+  emit('current-item', app.currentItem);
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Adele');
+  assert.equal(rowTitled(panel, 'Hello').getAttribute('data-tree-depth'), '1');
+
+  app.currentItem = { id: 'computer:Loose 0' };
+  emit('current-item', app.currentItem);
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Creed');
+  assert.equal(rowTitled(panel, 'Higher').getAttribute('data-tree-depth'), '1');
+
+  event(labelled(panel, 'Collapse all subfolders'));
+  event(labelled(panel, 'Open Weathered'));
+  event(labelled(panel, 'Collapse all subfolders'));
+  app.currentItem = { id: 'computer:Live' };
+  emit('current-item', app.currentItem);
+  library.change({ folders: [...saved] });
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
+  assertCollapsed(host, panel, 1);
+  event(labelled(panel, 'Back to Creed'));
+  assertCollapsed(host, panel, 3);
+});
+
+test('renaming a locked folder keeps its manual collapse during the forced refresh', (t) => {
+  const { host, panel, library } = openLockedFolder(t);
+  event(labelled(panel, 'Collapse all subfolders'));
+  const key = JSON.stringify(['music', 'Creed']);
+  const previous = getComputerFolderName(key);
+  t.after(() => setComputerFolderName(key, previous));
+  setComputerFolderName(key, 'Creed collection');
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed collection');
+  assertCollapsed(host, panel, 2);
+  const items = [...library.getComputerLibrary().items, track('Higher', 'Creed/Human Clay/Higher.flac')];
+  library.change({ items, revision: 2 });
+  assertCollapsed(host, panel, 3);
+});
+
+test('locked rescans preserve a drilled folder and restore its collapsed parent if removed', (t) => {
+  const { host, panel, library } = openLockedFolder(t);
+  event(labelled(panel, 'Collapse all subfolders'));
+  event(labelled(panel, 'Open Weathered'));
+  event(labelled(panel, 'Collapse all subfolders'));
+  const items = [...libraryItems(), track('Live', 'Creed/Weathered/Live.flac')];
+  library.change({ items, revision: 2 });
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
+  assertCollapsed(host, panel, 1);
+  event(labelled(panel, 'Back to Creed'));
+  assertCollapsed(host, panel, 2);
+  library.change({ items: items.filter(({ rel }) => !rel.startsWith('Creed/') || /^Creed\/[^/]+$/.test(rel)), revision: 3 });
+  assert.equal(toggles(panel).length, 0);
+  library.change({ items, revision: 4 });
+  assertCollapsed(host, panel, 2);
+
+  event(labelled(panel, 'Open Weathered'));
+  library.change({ items: items.filter(({ rel }) => !rel.startsWith('Creed/Weathered/')), revision: 5 });
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
+  assertCollapsed(host, panel, 1);
 });
 
 test('locked rescan expands new descendants and virtualizes 600 additional songs', (t) => {
@@ -995,4 +1224,9 @@ test('Custom reorder hint pulses twice with static reduced-motion and forced-col
   assert.match(css, /@keyframes computer-folder-sort-blink \{[^}]*var\(--accent\)[^}]*var\(--accent-contrast\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.computer-folder-sort \.btn\.is-reorder-hint \{[^}]*animation: none;[^}]*background: var\(--accent\)/);
   assert.match(css, /@media \(forced-colors: active\) \{\s*\.computer-folder-sort \.btn\.is-reorder-hint \{[^}]*animation: none;[^}]*outline: 2px solid Highlight/);
+});
+
+test('folder song counts reserve a fixed column so Year badges align vertically across rows', () => {
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  assert.match(css, /\.computer-directory-name \.computer-quiet \{[^}]*flex: 0 0 84px;[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/);
 });

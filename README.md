@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.89 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.89/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.89/WorldMediaWindows-0.2.89-portable.zip)
-&middot; [What's new in v0.2.89](docs/RELEASE_NOTES_0.2.89.md)
+[**Download v0.2.90 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.90/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.90/WorldMediaWindows-0.2.90-portable.zip)
+&middot; [What's new in v0.2.90](docs/RELEASE_NOTES_0.2.90.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.89:** **Computer Subfolder Sort Guard & `Custom` Button Hint (Discussion #9)**
-> (Subfolder drag-and-drop and `Alt+Arrow` reordering are now disabled while browsing in `A-Z` or `Year` so an accidental move never overwrites your saved `Custom` order; attempting a move pulses the `Custom` button as a cue while folder-to-playlist drags continue working seamlessly).
-> See the [v0.2.89 Release Notes](docs/RELEASE_NOTES_0.2.89.md)
+> **New in v0.2.90:** **Computer Folder Rescan & Year Column Alignment Fixes (Issue #10)**
+> (Rescanning a folder while `Always expand subfolders` is on now preserves manual subfolder collapse overrides instead of snapping everything back open, and subfolder `Year` badges now align along straight vertical edges regardless of song-count width).
+> See the [v0.2.90 Release Notes](docs/RELEASE_NOTES_0.2.90.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

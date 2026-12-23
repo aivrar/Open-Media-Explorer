@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.90 - 2026-12-23
+
+Computer folder panel polish preserving manual subfolder collapse overrides across rescans when `Always expand subfolders` is enabled and aligning subfolder `Year` badges into a straight vertical column regardless of song-count digit width (Issue #10).
+
+### Computer Folder Rescan & Year Column Alignment Fixes (Issue #10)
+- **Preserve manual subfolder collapse across rescans (`src/modes/computer-music-panel.js`, `src/modes/computer-browse.js`, `tests/computer-folder-tree.test.js`):** Preserved full and partial manual collapse overrides when `Always expand subfolders` (`computerFoldersExpandLock`) is active across panel **Rescan**, Folders-dialog **Rescan**, **Rescan all folders**, forced refreshes, intermediate flat scan snapshots, folder renames, and followed folders in the docked rail; clicking **Expand all subfolders** restores automatic expansion for newly added subfolders, and flat folders gaining their first subfolder continue to expand automatically.
+- **Aligned subfolder `Year` badge column (`src/styles/computer.css`, `tests/computer-folder-tree.test.js`):** Gave `.computer-directory-name .computer-quiet` a fixed `84px` single-line ellipsis column so `Year` badges, `+ Year` pills, and inline year editors align along straight vertical edges regardless of single-digit, double-digit, or longer song counts.
+
 ## 0.2.89 - 2026-12-22
 
 Computer subfolder sort polish disallowing accidental folder reorders while on `A-Z` or `Year` so saved `Custom` orders are never overwritten, and blinking the `Custom` sort button as guidance when a move is rejected (Discussion #9).

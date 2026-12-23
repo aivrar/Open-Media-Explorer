@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.90 (2026-12-23)
+
+**Computer Folder Rescan & Year Column Alignment Fixes (Issue #10):**
+Preserved manual subfolder collapse overrides (both **Collapse all subfolders** and individual subfolder chevrons) across rescans, forced refreshes, intermediate scan ticks, folder renames, and followed docked-rail folders while **`Always expand subfolders`** is enabled — while still letting **Expand all subfolders** restore automatic expansion for newly discovered subfolders. Also reserved a fixed `84px` song-count column in Computer folder rows so `Year` badges and `+ Year` pills line up along straight vertical edges regardless of single-digit vs multi-digit song counts.
+[Release notes](../RELEASE_NOTES_0.2.90.md)
+
 ## v0.2.89 (2026-12-22)
 
 **Computer Subfolder Sort Guard & `Custom` Button Hint (Discussion #9):**

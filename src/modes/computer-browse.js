@@ -946,6 +946,7 @@ export function mountFolderSongs(host, folder, {
     onPlay: (index, entry, options) => playFolderRow(play, entries, index, folder, options, sort),
   });
   const expanded = new Set();
+  let manualTreeOverride = saved?.manualTreeOverride === true;
   function eachDescendant(visit) {
     const pending = [...(folder.children?.values?.() || [])];
     const seen = new Set([folder.key]);
@@ -1024,8 +1025,9 @@ export function mountFolderSongs(host, folder, {
   }
 
   function toggleFolder(key) {
-    if (expanded.has(key)) expanded.delete(key);
-    else expanded.add(key);
+    const collapsed = expanded.delete(key);
+    if (!collapsed) expanded.add(key);
+    manualTreeOverride = collapsed || !allExpanded();
     paint(list.viewport.scrollTop || 0, key);
   }
 
@@ -1040,6 +1042,7 @@ export function mountFolderSongs(host, folder, {
   }
 
   function expandAll() {
+    manualTreeOverride = false;
     let changed = false;
     eachDescendant((node) => {
       if (expanded.has(node.key)) return;
@@ -1051,6 +1054,7 @@ export function mountFolderSongs(host, folder, {
   }
 
   function collapseAll() {
+    manualTreeOverride = true;
     if (!expanded.size) {
       onTreeChange?.();
       return;
@@ -1071,6 +1075,7 @@ export function mountFolderSongs(host, folder, {
     expandAll,
     collapseAll,
     expandedKeys: () => [...expanded],
+    hasManualTreeOverride: () => manualTreeOverride,
     cover,
     destroy({ keepCover } = {}) {
       clearReorderHint();

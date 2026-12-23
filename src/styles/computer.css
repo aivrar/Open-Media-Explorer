@@ -917,7 +917,13 @@
 @container (width < 410px) {
   .computer-directory-name .computer-quiet { display: none; }
 }
-.computer-directory-name .computer-quiet { margin-inline-start: auto; }
+.computer-directory-name .computer-quiet {
+  flex: 0 0 84px;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .computer-folder-mark {
   position: relative;
   flex: none;
