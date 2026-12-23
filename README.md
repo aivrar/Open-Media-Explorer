@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.90 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.90/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.90/WorldMediaWindows-0.2.90-portable.zip)
-&middot; [What's new in v0.2.90](docs/RELEASE_NOTES_0.2.90.md)
+[**Download v0.2.91 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.91/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.91/WorldMediaWindows-0.2.91-portable.zip)
+&middot; [What's new in v0.2.91](docs/RELEASE_NOTES_0.2.91.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.90:** **Computer Folder Rescan & Year Column Alignment Fixes (Issue #10)**
-> (Rescanning a folder while `Always expand subfolders` is on now preserves manual subfolder collapse overrides instead of snapping everything back open, and subfolder `Year` badges now align along straight vertical edges regardless of song-count width).
-> See the [v0.2.90 Release Notes](docs/RELEASE_NOTES_0.2.90.md)
+> **New in v0.2.91:** **Computer Recently Added Deduplication & Folder Back Focus Fixes (Issue #10)**
+> (`Recently added` music and movies now deduplicate online/offline copies and artist-prefixed album-tag splits while keeping distinct editions separate, and mouse-clicking Back from a subfolder in Folders no longer leaves that subfolder's `EQ` button highlighted).
+> See the [v0.2.91 Release Notes](docs/RELEASE_NOTES_0.2.91.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

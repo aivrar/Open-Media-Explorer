@@ -275,6 +275,96 @@ class DropLayoutTest(unittest.TestCase):
                         self.assertGreaterEqual(contrast, 4.5)
                         self.assertTrue(in_view)
 
+    def test_folder_back_focus_and_eq_menu_in_chromium(self):
+        page = self.new_page(viewport={'width': 1100, 'height': 800})
+        self.route_app(page)
+        page.evaluate(r"""async () => {
+            const { renderComputer } = await import('/modes/computer.js');
+            const host = document.getElementById('view-host');
+            host.replaceChildren();
+            host.dataset.mode = 'computer';
+            const items = ['Band/Album/Track.flac', 'Band/Album/Disc/Bonus.flac'].map((rel, id) => ({
+                id: String(id), kind: 'audio', folder: 'music', title: rel.split('/').pop(),
+                rel, ext: 'flac', duration: 180, probed: true,
+            }));
+            const snapshot = {
+                items, folders: [{ id: 'music', path: 'D:\\Music', available: true }],
+                status: { scanning: false, phase: 'idle', ffprobe: true, revision: 1 }, loaded: true,
+            };
+            renderComputer(host, {
+                library: {
+                    getComputerLibrary: () => snapshot, subscribeComputerLibrary: () => () => {},
+                    openComputerLibrary() {},
+                },
+                appState: () => ({ currentItem: null, settings: {} }), onState: () => () => {},
+            });
+        }""")
+        page.get_by_role('button', name='Music 2', exact=True).click()
+        page.get_by_label('Music view').select_option('folders')
+        tile = page.locator('.computer-album-card').filter(has_text='Band')
+        tile.click()
+        panel = page.locator('.computer-music-panel')
+        album = panel.get_by_role('button', name='Open Album', exact=True)
+        disc = panel.get_by_role('button', name='Open Disc', exact=True)
+        album_row = panel.get_by_role('row').filter(has_text='Album')
+        disc_row = panel.get_by_role('row').filter(has_text='Disc')
+        back_to_band = panel.get_by_role('button', name='Back to Band')
+        back_to_album = panel.get_by_role('button', name='Back to Album')
+        eq_menu = page.locator('.eq-quick-menu')
+
+        album_row.hover()
+        row_eq = album_row.get_by_role('button', name='Pin EQ to Album')
+        row_eq.click()
+        eq_menu.wait_for()
+        self.assertEqual(panel.get_attribute('aria-label'), 'Songs in Band')
+        album.evaluate('button => button.click()')
+        self.assertEqual(eq_menu.count(), 0)
+        hero_eq = panel.locator('.computer-album-hero').get_by_role('button', name='Pin EQ to Album')
+        hero_eq.click()
+        eq_menu.wait_for()
+        back_to_band.evaluate('button => button.dispatchEvent(new MouseEvent("click", { detail: 1 }))')
+        self.assertEqual(eq_menu.count(), 0)
+        self.assertTrue(panel.evaluate('node => node === document.activeElement'))
+
+        album.click()
+        disc.click()
+        back_to_album.click()
+        self.assertTrue(back_to_band.evaluate('node => node === document.activeElement'))
+        page.mouse.move(0, 0)
+        self.assertFalse(disc_row.evaluate('node => node.matches(":focus-within")'))
+        back_to_band.click()
+        page.mouse.move(0, 0)
+        self.assertTrue(panel.evaluate('node => node === document.activeElement'))
+        self.assertFalse(album_row.evaluate('node => node.matches(":focus-within")'))
+        page.wait_for_function('getComputedStyle(document.querySelector(".computer-eq-row")).opacity === "0"')
+
+        cdp = page.context.new_cdp_session(page)
+        for pointer in ('touch', 'pen'):
+            with self.subTest(pointer=pointer):
+                album.click()
+                box = back_to_band.bounding_box()
+                x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+                if pointer == 'touch':
+                    cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
+                    cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+                else:
+                    for event_type in ('mousePressed', 'mouseReleased'):
+                        cdp.send('Input.dispatchMouseEvent', {
+                            'type': event_type, 'pointerType': pointer, 'x': x, 'y': y,
+                            'button': 'left', 'clickCount': 1,
+                        })
+                page.wait_for_function('document.activeElement.getAttribute("aria-label") === "Songs in Band"')
+
+        album.click()
+        disc.click()
+        back_to_album.press('Enter')
+        self.assertTrue(disc_row.evaluate('node => node === document.activeElement'))
+        back_to_band.press('Space')
+        self.assertTrue(album_row.evaluate('node => node === document.activeElement'))
+        album.click()
+        page.keyboard.press('Escape')
+        self.assertTrue(tile.evaluate('node => node === document.activeElement'))
+
     def test_sort_resize_and_clipping_in_real_tables(self):
         page = self.new_page()
         self.route_app(page)

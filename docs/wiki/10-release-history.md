@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.91 (2026-12-23)
+
+**Computer Recently Added Deduplication & Folder Back Focus Fixes (Issue #10):**
+Deduplicated **`Recently added`** music albums and movies across multiple saved folders (preferring online copies over offline roots and refreshing overviews when folders connect or disconnect) and collapsed artist-prefixed album-tag splits (such as `"Artist - Album"` alongside `"Album"` for the same artist) into the fuller album while keeping genuinely distinct editions and different-year remakes separate. Also kept focus off subfolder table rows after mouse, touch, or pen clicks on **Back** in the Computer Folders panel so the returned-to subfolder's **`EQ`** button no longer stays highlighted until you click elsewhere (while preserving keyboard Back row focus and scroll restoration).
+[Release notes](../RELEASE_NOTES_0.2.91.md)
+
 ## v0.2.90 (2026-12-23)
 
 **Computer Folder Rescan & Year Column Alignment Fixes (Issue #10):**

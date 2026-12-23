@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.91 - 2026-12-23
+
+Computer tab polish deduplicating `Recently added` music albums and movies (handling offline/multi-folder duplicates and artist-prefixed album-tag splits) and preventing the subfolder row `EQ` button from staying highlighted after clicking Back with the mouse (Issue #10).
+
+### Computer Recently Added Deduplication & Folder Back Focus Fixes (Issue #10)
+- **Deduplicate `Recently added` music & movies (`src/lib/computer-catalog.js`, `src/modes/computer.js`, `tests/computer-catalog.test.js`, `tests/computer-docked-rail.test.js`):** Added `recentMusicAlbums` and `recentMovieEntries` to deduplicate `Recently added` entries across multiple saved folders (preferring online copies via live folder availability and invalidating overview caches when roots connect/disconnect) and collapse artist-prefixed album-tag splits (e.g., `"Artist - Album"` vs `"Album"` for the same artist, including Unicode separators) into the fuller representative album while keeping distinct editions, different artists, distinct `"Unknown album"` directories, and different-year movie remakes separate.
+- **Prevent stuck subfolder `EQ` button highlight on pointer Back (`src/modes/computer-music-panel.js`, `src/modes/computer-browse.js`, `tests/computer-folder-tree.test.js`, `tests_python/test_computer_drop_layout.py`):** Kept focus off subfolder table rows when clicking **Back** via mouse, touch, or pen at any folder depth (preventing `:focus-within` from keeping `.computer-eq-row` highlighted) while preserving scroll/tree state, keyboard `Enter`/`Space` Back focus restoration, and closing anchored EQ quick menus when leaving a folder.
+
 ## 0.2.90 - 2026-12-23
 
 Computer folder panel polish preserving manual subfolder collapse overrides across rescans when `Always expand subfolders` is enabled and aligning subfolder `Year` badges into a straight vertical column regardless of song-count digit width (Issue #10).

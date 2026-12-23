@@ -1,7 +1,8 @@
 import {
   albumsOf, artistsOf, audiobooksOf, bookAuthorsOf, bookGenresOf, booksOf, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
   computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, pluralCount, prepareEntrySearch, showsOf,
-  computerSearchHits, computerSortName, searchGroups, sortBy, totalDurationText, totalLengthText, videoFileNameTitle, videosOf,
+  computerSearchHits, computerSortName, recentMovieEntries, recentMusicAlbums, searchGroups, sortBy, totalDurationText,
+  totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
 import { droppedPlaylistItems, indexedDropRefs, mediaFiles, skippedDropMessage } from '../lib/computer-dropped-files.js';
 import { exportComputerPlaylist } from '../lib/computer-client.js';
@@ -731,7 +732,7 @@ export function renderComputer(host, {
       catalog.movieOverview = {
         counts: [pluralCount(movies.length, 'movie')],
         length: length && `${length} in total`,
-        recent: [...movies].sort((a, b) => (Number(b.entry.mtime) || 0) - (Number(a.entry.mtime) || 0)).slice(0, 8),
+        recent: recentMovieEntries(movies, 8, offline),
       };
     }
     return catalog.movieOverview;
@@ -754,8 +755,7 @@ export function renderComputer(host, {
           pluralCount(collection('artists').length, 'artist'),
         ],
         length: length && `${length} in total`,
-        // Newest year first, then the most recently added files on top.
-        recent: newestAlbums(albums).sort((a, b) => (Number(b.added) || 0) - (Number(a.added) || 0)).slice(0, 12),
+        recent: recentMusicAlbums(albums, 12, offline),
       };
     }
     const folderCount = snapshot.folders?.length || 0;
@@ -1824,12 +1824,11 @@ export function renderComputer(host, {
       case 'audiobooks': return catalog.books ||= booksOf(audioBooks);
       case 'book-authors': return catalog.bookAuthors ||= bookAuthorsOf(collection('audiobooks'));
       case 'book-genres': return catalog.bookGenres ||= bookGenresOf(collection('audiobooks'));
-      case 'movies': return catalog.movies ||= moviesOf(videos).map((entry) => ({
-        key: entry.id,
-        title: preferences.videoTitles === 'filename' ? (videoFileNameTitle(entry) || 'Unknown movie')
-          : (entry.title || fileName(entry) || 'Unknown movie'),
-        artEntryId: entry.id, error: entry.error, entry,
-      }));
+      case 'movies': return catalog.movies ||= moviesOf(videos).map((entry) => {
+        const filename = preferences.videoTitles === 'filename' ? videoFileNameTitle(entry).trim() : '';
+        const title = filename || entry.title?.trim() || fileName(entry).trim() || 'Unknown movie';
+        return { key: entry.id, title, artEntryId: entry.id, error: entry.error, entry };
+      });
     }
   }
 
@@ -2043,9 +2042,14 @@ export function renderComputer(host, {
     if (savedFolders !== snapshot.folders) {
       savedFolders = snapshot.folders;
       const next = new Set(savedFolders.filter(({ available }) => available === false).map(({ id }) => id));
-      if (screenType !== 'favorites' && (next.size !== offlineFolders.size || [...next].some((id) => !offlineFolders.has(id)))) {
-        saved ??= screenLocation();
-        resetScreen(null);
+      if (next.size !== offlineFolders.size || [...next].some((id) => !offlineFolders.has(id))) {
+        delete catalog.overview;
+        delete catalog.overviewWithFolders;
+        delete catalog.movieOverview;
+        if (screenType !== 'favorites') {
+          saved ??= screenLocation();
+          resetScreen(null);
+        }
       }
       offlineFolders = next;
       delete catalog.musicFolders;

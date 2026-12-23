@@ -265,11 +265,14 @@ export function discNumber(entry) {
   return Number(discFolder(directoryOf(entry))?.[1]) || 1;
 }
 
-export function computerAlbumKey(song) {
+function albumDirectoryOf(song) {
   const directory = directoryOf(song);
   const disc = discFolder(directory);
-  const albumDirectory = disc ? directory.slice(0, disc.index) : directory;
-  return JSON.stringify([song.folder, albumDirectory, normalize(song.album?.trim() || 'Unknown album')]);
+  return disc ? directory.slice(0, disc.index) : directory;
+}
+
+export function computerAlbumKey(song) {
+  return JSON.stringify([song.folder, albumDirectoryOf(song), normalize(song.album?.trim() || 'Unknown album')]);
 }
 
 export function compareTracks(a, b) {
@@ -460,8 +463,84 @@ function sortGroups(groups, last) {
   return groups.sort((a, b) => Number(a.key === last) - Number(b.key === last) || compareNames(a.title, b.title));
 }
 
+const compareNewestAlbums = (a, b) => compareNumbers(b.year, a.year) || compareNames(a.title, b.title);
+
 export function newestAlbums(albums) {
-  return [...albums].sort((a, b) => compareNumbers(b.year, a.year) || compareNames(a.title, b.title));
+  return [...albums].sort(compareNewestAlbums);
+}
+
+// Keep the original item for playback, but rank its group by the newest file in any copy.
+function recentItems(items, limit, { keyOf, timeOf, compareCopies, breakTie }) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = keyOf(item);
+    const time = Number(timeOf(item)) || 0;
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { item, time });
+    } else {
+      group.time = Math.max(group.time, time);
+      if (compareCopies(item, group.item) < 0) group.item = item;
+    }
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.time - a.time || (breakTie ? breakTie(a.item, b.item) : 0))
+    .slice(0, limit).map(group => group.item);
+}
+
+function recentName(name) {
+  return normalize((name || '').normalize('NFKC'))
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\p{Pd}\u2212]/gu, '-').replace(/\s+/g, ' ').trim();
+}
+
+function recentAlbumKey(album) {
+  const artist = recentName(album.artist);
+  let title = recentName(album.title);
+  if (artist && artist !== 'various artists' && title.startsWith(artist)) {
+    const suffix = title.slice(artist.length).match(/^\s*[-:\/|]\s*(\S.*)$/);
+    if (suffix) title = suffix[1];
+  }
+  if (!title || title === 'unknown album') {
+    const directory = album.tracks?.length ? albumDirectoryOf(album.tracks[0]) : '';
+    return directory ? artist + '\0unknown album\0' + directory : album;
+  }
+  return artist + '\0' + title;
+}
+
+const compareFlags = (a, b) => Number(Boolean(a)) - Number(Boolean(b));
+const entryOffline = entry => entry?.offline;
+
+export function recentMusicAlbums(albums, limit = 12, offline = entryOffline) {
+  // All tracks in an album share a root folder.
+  const unavailable = album => offline(album.tracks?.[0]);
+  return recentItems(albums, limit, {
+    keyOf: recentAlbumKey,
+    timeOf: album => album.added,
+    compareCopies: (a, b) => compareFlags(unavailable(a), unavailable(b))
+      || compareFlags(a.error, b.error)
+      || compareFlags(b.artEntryId, a.artEntryId)
+      || (b.tracks?.length || 0) - (a.tracks?.length || 0)
+      || compareNumbers(b.added, a.added)
+      || compareNewestAlbums(a, b),
+    breakTie: compareNewestAlbums,
+  });
+}
+
+export function recentMovieEntries(movies, limit = 8, offline = entryOffline) {
+  return recentItems(movies, limit, {
+    keyOf(movie) {
+      const { entry } = movie;
+      // The title preference and the "Unknown movie" label are display only.
+      const title = recentName(entry.title) || recentName(videoFileNameTitle(entry));
+      const year = Number(entry.year) || '';
+      return title ? title + '\0' + year : movie;
+    },
+    timeOf: movie => movie.entry.mtime,
+    compareCopies: (a, b) => compareFlags(offline(a.entry), offline(b.entry))
+      || compareFlags(a.entry.error, b.entry.error)
+      || compareNumbers(b.entry.mtime, a.entry.mtime),
+  });
 }
 
 export const musicArtistName = entry => entry.album_artist?.trim() || entry.artist?.trim() || 'Various Artists';

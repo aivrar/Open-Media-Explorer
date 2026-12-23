@@ -4,6 +4,7 @@ import {
   bookAuthorsOf, bookGenresOf, computerBookKey, prefersEmbeddedCover,
   albumsOf, artistsOf, audiobooksOf, booksOf, compareNames, discNumber, durationText, durationTooltip, entryDurationText, episodeCode, folderTree, isAudioSnippet,
   episodeTitle, formatDetails, formatLabel, genresOf, movieBadges, movieCodecs, moviesOf, musicOf, prepareEntrySearch,
+  recentMovieEntries, recentMusicAlbums,
   searchEntries, showsOf, sizeText, sortBy, totalDurationText, totalLengthText, videoFileNameTitle, videoQuality, videoTitle, videosOf,
 } from '../src/lib/computer-catalog.js';
 import { computerQueueState, makeComputerItem, playComputerEntries } from '../src/lib/computer-play.js';
@@ -84,6 +85,88 @@ test('direct tracks and disc folders share a normalized album key, even with pat
   }
   assert.equal(albumsOf([track, { ...track, album: 'Another title' }]).length, 2);
   assert.equal(albumsOf([track, { ...track, folder: 'other-saved-folder' }]).length, 2);
+});
+
+test('recent albums keep the full online copy and rank it by the newest split tag or backup', () => {
+  const song = { artist: 'Lacuna Coil', album: 'Unleashed Memories', folder: 'music', rel: 'Album/1.flac' };
+  const albums = albumsOf([
+    { ...song, id: 'backup', folder: 'backup', offline: true, mtime: 40, has_cover: true },
+    { ...song, id: 'split', album: 'Lacuna Coil - Unleashed Memories', rel: 'Album/3.flac', mtime: 50 },
+    { ...song, id: 'one', mtime: 1 },
+    { ...song, id: 'two', rel: 'Album/2.flac', mtime: 2 },
+    { ...song, id: 'ep', album: 'The EPs', mtime: 30 },
+    { ...song, id: 'reissue', album: 'The EPs (Japanese Reissue)', mtime: 20 },
+  ]);
+  const [backup, split, full, ep, reissue] = albums;
+  albums.forEach(Object.freeze);
+  Object.freeze(albums);
+  assert.equal(recentMusicAlbums([backup, full])[0], full);
+  assert.deepEqual(recentMusicAlbums([split, ep, full]), [full, ep]);
+  assert.deepEqual(recentMusicAlbums(albums), [full, ep, reissue]);
+  assert.deepEqual(recentMusicAlbums(albums, 2), [full, ep]);
+  assert.equal(full.added, 2);
+});
+
+test('recent albums strip only a complete artist prefix with a separator and a remaining title', () => {
+  const album = { artist: 'Bj\u00f6rk', title: 'Debut' };
+  for (const separator of ['-', ' : ', '/', ' |', '\u2013 ', ' \u2014 ']) {
+    const copy = { artist: 'BJORK', title: 'Bj\u00f6rk' + separator + 'DEBUT' };
+    assert.equal(recentMusicAlbums([album, copy]).length, 1, separator);
+  }
+  for (const [artist, title, prefixed] of [
+    ['Lacuna Coil', 'Unleashed Memories', 'LACUNA\u00a0\u2009COIL\u2011UNLEASHED   MEMORIES'],
+    ['AC/DC', 'Back in Black', 'ac\uff0fdc \u2212 Back in Black'],
+    ["Guns N' Roses", 'Use Your Illusion I', 'GUNS N\u2019 ROSES\uff1a Use Your Illusion I'],
+  ]) {
+    assert.equal(recentMusicAlbums([{ artist, title }, { artist, title: prefixed }]).length, 1, prefixed);
+  }
+  for (const [artist, title, other] of [
+    ['Bjork', 'Bjork Debut', 'Debut'], ['Bjork', 'Bjork - ', ''], ['Bjork', 'Bjork', ''],
+    ['Various Artists', 'Various Artists: Debut', 'Debut'], ['', '- Debut', 'Debut'],
+    ['Various Artists', 'Various\u00a0Artists \u2013 Greatest Hits', 'Greatest Hits'],
+  ]) {
+    assert.equal(recentMusicAlbums([{ artist, title }, { artist, title: other }]).length, 2, title);
+  }
+  assert.equal(recentMusicAlbums(['Artist A', 'Artist B'].map(artist => ({ artist, title: 'Greatest Hits' }))).length, 2);
+});
+
+test('recent unknown albums match the relative album directory across roots, including disc folders', () => {
+  const [backup, first, second] = albumsOf([
+    { folder: 'backup', rel: 'First/CD1/song.flac', offline: true, mtime: 10 },
+    { folder: 'music', rel: 'First/song.flac', mtime: 1 },
+    { folder: 'music', rel: 'Second/song.flac', mtime: 5 },
+  ]);
+  assert.deepEqual(recentMusicAlbums([backup, first, second]), [first, second]);
+  const loose = albumsOf(['backup', 'music'].map(folder => ({ folder, rel: 'song.flac' })));
+  assert.deepEqual(recentMusicAlbums(loose), loose);
+});
+
+test('recent album quality takes priority over file time, with year and title breaking ties', () => {
+  const album = { title: 'Zebra', added: 1, year: 2001, artEntryId: 'cover' };
+  const copies = [
+    { ...album, tracks: [{ offline: true }], added: 9 },
+    { ...album, error: 'bad file', added: 8 },
+    { ...album, artEntryId: '', added: 7, tracks: [{}, {}] },
+    { ...album, added: 0, year: 2020 },
+    { ...album, year: 2000 },
+    album,
+  ];
+  const newer = { title: 'Next', added: 9, year: 2002 };
+  const first = { title: 'Alpha', added: 9, year: 2001 };
+  assert.deepEqual(recentMusicAlbums([...copies, first, newer]), [newer, first, album]);
+});
+
+test('recent movies prefer usable copies, keep remakes and untitled files, and limit after grouping', () => {
+  const movie = (title, mtime, fields = {}, display = title) => ({ title: display, entry: { title, mtime, ...fields } });
+  const backup = movie('DUNE', 10, { year: 1984, offline: true });
+  const original = movie('Dune', 1, { year: '1984' }, 'Dune (original filename)');
+  const remake = movie('Dune', 7, { year: 2021 });
+  const broken = movie('Dune', 9, { error: 'bad file' });
+  const undated = movie('Dune', 3);
+  const unnamed = [movie('', 2, {}, 'Unknown movie'), movie('  ', 1, {}, 'Unknown movie')];
+  const movies = [backup, broken, remake, original, movie('Dune', 2), undated, ...unnamed];
+  assert.deepEqual(recentMovieEntries(movies), [original, undated, remake, ...unnamed]);
+  assert.deepEqual(recentMovieEntries(movies, 2), [original, undated]);
 });
 
 test('search precomputes a key once per entry and matches all accent-insensitive words across fields', () => {

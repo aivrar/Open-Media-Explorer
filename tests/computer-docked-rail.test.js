@@ -333,6 +333,54 @@ test('the docked rail keeps the grid width through pin, swap, Close and Escape',
   assert.equal(app.style['--computer-rail-w'], '678px');
 });
 
+test('Recently added follows root availability even when the indexed files do not change', (t) => {
+  const folders = [...saved, { id: 'backup', path: 'E:\\Backup', available: false }];
+  const { host, library, size } = setup(t, [
+    audio('copy', { folder: 'backup', album: 'RECORD', mtime: 10 }),
+    audio('original', { album: 'Record', mtime: 1 }),
+    video('film-copy', { folder: 'backup', title: 'FILM', year: 2000, mtime: 10 }),
+    video('film', { title: 'Film', year: 2000, mtime: 1 }),
+  ], folders);
+  size(1440);
+  const recentTitles = panel => children(panel).filter(node => node.className === 'computer-rail-card')
+    .map(node => klass(node, 'computer-rail-card-title').textContent);
+  const swapped = folders.map(folder => ({ ...folder, available: !folder.available }));
+  const music = klass(host, 'computer-music-panel');
+  assert.deepEqual(recentTitles(music), ['Record']);
+  library.change({ folders: swapped });
+  assert.deepEqual(recentTitles(music), ['RECORD']);
+  library.change({ folders });
+  assert.deepEqual(recentTitles(music), ['Record']);
+  event(text(host, 'Videos 2'));
+  select(host, 'Video view', 'movies');
+  assert.deepEqual(recentTitles(labelled(host, 'Movie details')), ['Film']);
+  library.change({ folders: swapped });
+  assert.deepEqual(recentTitles(labelled(host, 'Movie details')), ['FILM']);
+  library.change({ folders });
+  assert.deepEqual(recentTitles(labelled(host, 'Movie details')), ['Film']);
+});
+
+test('Recently added movies keep the same groups when switching title sources', (t) => {
+  const { host, size } = setup(t, [
+    video('first', { title: 'Film', year: 2001, rel: 'Films/Original.mkv', mtime: 8 }),
+    video('copy', { title: 'FILM', year: 2001, rel: 'Backup/Copy.mp4', mtime: 7 }),
+    video('remake', { title: 'Film', year: 2021, rel: 'Films/Remake.mkv', mtime: 6 }),
+    video('undated', { title: 'Film', rel: 'Films/Undated.mkv', mtime: 5 }),
+    video('filename', { title: ' ', rel: 'Films/Only Filename.mkv', mtime: 4 }),
+    video('filename-copy', { title: '', rel: 'Backup/Only Filename.mp4', mtime: 3 }),
+    video('unknown-a', { title: '', rel: '', mtime: 2 }),
+    video('unknown-b', { title: '', rel: '', mtime: 1 }),
+  ]);
+  size(1440);
+  event(text(host, 'Videos 8'));
+  select(host, 'Video view', 'movies');
+  const recentTitles = () => children(labelled(host, 'Movie details'))
+    .filter(node => node.className === 'computer-rail-card-title').map(node => node.textContent);
+  assert.deepEqual(recentTitles(), ['Film', 'Film', 'Film', 'Only Filename.mkv', 'Unknown movie', 'Unknown movie']);
+  select(host, 'Video titles', 'filename');
+  assert.deepEqual(recentTitles(), ['Original', 'Remake', 'Undated', 'Only Filename', 'Unknown movie', 'Unknown movie']);
+});
+
 test('the rail shows the pinned tile, then the playing album, then the overview', (t) => {
   const { host, appState, emit, play, size } = setup(t, library12());
   size(1440);

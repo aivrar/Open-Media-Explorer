@@ -291,6 +291,68 @@ test('a folder icon expands indented tracks in place and the folder name still d
   assert.equal(rowTitled(panel, 'Beta').getAttribute('data-tree-depth'), '2');
 });
 
+test('pointer Back restores the folder tree without leaving focus on a row and its EQ control', (t) => {
+  const { host, doc, flushFrame } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  event(labelled(panel, 'Expand folder'));
+  regions(panel, 'Folder songs').scrollTop = 24;
+  panel.scrollTop = 12;
+  event(labelled(panel, 'Open Weathered'));
+  event(labelled(panel, 'Open Disc'));
+  const back = labelled(panel, 'Back to Weathered');
+  event(back, 'click', { detail: 1, pointerType: 'mouse' });
+  flushFrame();
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
+  assert.equal(isVisible(back), true);
+  assert.ok(doc.activeElement === back, 'Back keeps focus while there is another parent');
+  assert.equal(rowTitled(panel, 'Disc').contains(doc.activeElement), false);
+
+  event(back, 'click', { detail: 1, pointerType: 'touch' });
+  flushFrame();
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
+  assert.equal(regions(panel, 'Folder songs').scrollTop, 24);
+  assert.equal(panel.scrollTop, 12);
+  assert.equal(hasClass(rowTitled(panel, 'My Own Prison'), 'is-expanded'), true);
+  assert.equal(hasClass(rowTitled(panel, 'Weathered'), 'is-expanded'), false);
+  assert.equal(isVisible(back), false);
+  assert.ok(doc.activeElement === panel, 'the panel takes focus when Back is hidden');
+  assert.equal(rowTitled(panel, 'Weathered').contains(doc.activeElement), false);
+
+  event(labelled(panel, 'Open Weathered'));
+  event(back, 'click', { detail: 0, pointerType: 'pen' });
+  flushFrame();
+  assert.equal(doc.activeElement, panel);
+});
+
+test('keyboard Back restores focus to the subfolder row for continued navigation', (t) => {
+  const { host, doc, flushFrame } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  event(labelled(panel, 'Open Weathered'));
+  event(labelled(panel, 'Open Disc'));
+  event(labelled(panel, 'Back to Weathered'), 'click', { detail: 0, pointerType: '' });
+  flushFrame();
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
+  assert.ok(doc.activeElement === rowTitled(panel, 'Disc'));
+  event(labelled(panel, 'Back to Creed'), 'click', { detail: 0 });
+  flushFrame();
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
+  assert.ok(doc.activeElement === rowTitled(panel, 'Weathered'));
+});
+
+test('Escape closes a drilled-in folder panel and returns to its root tile', (t) => {
+  const { host, doc, flushFrame } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  event(labelled(panel, 'Open Weathered'));
+  event(labelled(panel, 'Open Disc'));
+  assert.equal(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented, true);
+  flushFrame();
+  assert.equal(panel.hidden, true);
+  assert.equal(doc.activeElement, cardTitled(host, 'Creed'));
+});
+
 test('expanded child tracks indent the whole row and expanded folders take the accent', (t) => {
   const { host } = setup(t);
   showFolders(host);

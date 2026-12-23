@@ -59,7 +59,7 @@ PROBE_TIMEOUT = 15
 PROBE_OUTPUT_LIMIT = 64 * 1024
 LISTING_TIMEOUT = 30
 EXTRACT_TIMEOUT = 120
-USER_AGENT = "WorldMediaWindows/0.2.90"
+USER_AGENT = "WorldMediaWindows/0.2.91"
 ALLOWED_CONTENT_TYPES = frozenset({
     "application/x-7z-compressed",
     "application/octet-stream",

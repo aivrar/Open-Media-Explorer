@@ -2,6 +2,7 @@ import { mediaFiles } from '../lib/computer-dropped-files.js';
 import { pickPictureFile, pickPlaylistFile } from '../lib/playlist-drop.js';
 import { computerEqControl } from '../lib/eq-computer-controls.js';
 import { containerTarget, folderTarget, groupTarget, itemTarget } from '../lib/eq-computer-pins.js';
+import { releaseEqControl } from '../lib/eq-quick-menu.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtSource } from '../lib/artwork.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
@@ -663,7 +664,7 @@ export function mountFolderBrowser(host, tree, folder, {
         searchRoots = folder ? directories : currentTree.roots;
         tiles.updateQuery(text, location, opts);
       },
-      destroy() { closeFolderRename(); grid.destroy(); page.remove(); },
+      destroy() { closeFolderRename(); releaseEqControl(page); grid.destroy(); page.remove(); },
     };
     tiles.updateQuery(query, saved, { reuse: false });
     return tiles;
@@ -740,7 +741,7 @@ export function mountFolderBrowser(host, tree, folder, {
       searchRoots = currentFolder ? directories : currentTree.roots;
       screen.updateQuery(text, location, opts);
     },
-    destroy() { closeFolderRename(); grid.destroy(); table.destroy(); page.remove(); },
+    destroy() { closeFolderRename(); releaseEqControl(page); grid.destroy(); table.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved, { reuse: false });
   return screen;
@@ -1080,6 +1081,7 @@ export function mountFolderSongs(host, folder, {
     destroy({ keepCover } = {}) {
       clearReorderHint();
       controls.clear();
+      releaseEqControl(page);
       if (!keepCover) cover.dispose?.();
       list.destroy();
       page.remove();

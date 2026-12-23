@@ -703,10 +703,17 @@ export function mountComputerMusicPanel(layout, {
     }
   }
 
-  function back() {
+  function back(event) {
     if (!parents.length || !item.parent) return;
     const saved = parents.pop();
-    show(find('folder', saved.parentKey || item.parent.key) || item.parent, saved);
+    const parent = find('folder', saved.parentKey || item.parent.key) || item.parent;
+    if (event?.pointerType || event?.detail > 0) {
+      // Restore the view without focusing a row and revealing its EQ control.
+      show(parent, { ...saved, key: undefined });
+      (backButton.hidden ? panel : backButton).focus({ preventScroll: true });
+    } else {
+      show(parent, saved);
+    }
   }
 
   // Close returns the docked rail to its overview and dismisses a narrow sheet.
