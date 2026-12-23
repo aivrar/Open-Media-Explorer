@@ -855,6 +855,36 @@
   background: var(--bg-elev-1);
   font-weight: 600;
 }
+.computer-folder-sort .btn.is-reorder-hint {
+  animation: computer-folder-sort-blink 440ms steps(1, end) 2;
+}
+@keyframes computer-folder-sort-blink {
+  0% {
+    background-color: var(--accent);
+    color: var(--accent-contrast);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  55%, 100% {
+    background-color: transparent;
+    color: inherit;
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .computer-folder-sort .btn.is-reorder-hint {
+    animation: none;
+    background: var(--accent);
+    color: var(--accent-contrast);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+}
+@media (forced-colors: active) {
+  .computer-folder-sort .btn.is-reorder-hint {
+    animation: none;
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
 .computer-folder-year,
 .computer-folder-year-input {
   flex: none;

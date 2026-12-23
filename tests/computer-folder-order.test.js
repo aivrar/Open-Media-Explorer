@@ -105,3 +105,16 @@ test('invalid years and failed writes keep the saved order and year', t => {
   assert.ok(setFolderOrder(key, { year: null, sort: 'alpha' }));
   assert.equal(store.getItem(COMPUTER_FOLDER_ORDER_KEY), null);
 });
+
+test('a Custom-only write checks the latest saved mode before replacing the order', t => {
+  const store = storage(t);
+  const key = node('Band').key;
+  const order = [node('Second').key, node('First').key];
+  assert.ok(setFolderOrder(key, { sort: 'custom', order }));
+  for (const sort of ['alpha', 'year']) {
+    const raw = JSON.stringify({ v: 1, folders: { [key]: { sort, order } } });
+    store.setItem(COMPUTER_FOLDER_ORDER_KEY, raw);
+    assert.equal(setFolderOrder(key, { order: [...order].reverse() }, { requiredSort: 'custom' }), false);
+    assert.equal(store.getItem(COMPUTER_FOLDER_ORDER_KEY), raw);
+  }
+});

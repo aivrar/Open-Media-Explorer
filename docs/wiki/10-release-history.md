@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.89 (2026-12-22)
+
+**Computer Subfolder Sort Guard & `Custom` Button Hint (Discussion #9):**
+Disallowed sibling drag-and-drop and `Alt+ArrowUp` / `Alt+ArrowDown` subfolder reordering while browsing in **`A-Z`** or **`Year`** so an accidental move never switches tabs or overwrites an existing saved **`Custom`** order. Attempting a subfolder reorder in `A-Z` or `Year` suppresses drop insertion indicators and pulses the **`Custom`** sort button twice (with static reduced-motion and forced-colors fallbacks plus a polite status announcement) to guide you to switch to `Custom` first, while keeping folder-to-playlist dragging working cleanly in every sort mode.
+[Release notes](../RELEASE_NOTES_0.2.89.md)
+
 ## v0.2.88 (2026-12-22)
 
 **MPV EQ/Drag/HEVC Fixes (Issue #10) + Computer Subfolder `Year` & `Custom` Sorting (Discussion #9):**

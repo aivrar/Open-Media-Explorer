@@ -759,7 +759,7 @@ export function mountComputerTable(host, {
     let row;
     function move(down) {
       const target = down ? row.next : row.previous;
-      if (target) moveFolder(row.folder, target, down);
+      if (target && viewport.contains(node)) moveFolder(row.folder, target, down);
     }
     const arrows = [false, true].map(down => {
       const button = doc.createElement('button');
@@ -784,7 +784,7 @@ export function mountComputerTable(host, {
     attachCollectionDrag(node, () => folderRef);
     const folderType = 'application/x-worldmedia-folder-order';
     node.addEventListener('dragstart', event => {
-      if (event.defaultPrevented || !event.dataTransfer || !folderRef?.parent) return;
+      if (event.defaultPrevented || !event.dataTransfer || !folderRef?.parent || !viewport.contains(node)) return;
       clearFolderDrop();
       draggedFolder = folderRef;
       event.dataTransfer.setData(folderType, 'move');
@@ -796,22 +796,28 @@ export function mountComputerTable(host, {
     function folderDrop(event) {
       // playlist-drop prevents the browser default in capture for every
       // internal Computer drop. The folder type identifies our own drag.
-      if (!draggedFolder || draggedFolder === folderRef || draggedFolder.parent !== folderRef.parent
+      if (!draggedFolder || draggedFolder === folderRef || draggedFolder.parent !== folderRef.parent || !viewport.contains(node)
           || !Array.from(event.dataTransfer?.types || []).includes(folderType)) return;
+      clearFolderDrop();
+      // Accept sibling drops in every sort so a release delivers a drop event.
+      // Only Custom shows an insertion marker, and moveFolder guards the write.
       event.preventDefault();
       event.stopPropagation();
-      const rect = node.getBoundingClientRect();
-      const after = event.clientY >= rect.top + rect.height / 2;
-      clearFolderDrop();
       if (event.type === 'drop') {
         const child = draggedFolder;
         draggedFolder = null;
-        moveFolder(child, folderRef, after);
-      } else {
-        event.dataTransfer.dropEffect = 'move';
-        dropRow = node;
-        node.dataset.folderDrop = after ? 'after' : 'before';
+        moveFolder(child, folderRef, dropsAfter(event));
+        return;
       }
+      event.dataTransfer.dropEffect = row.mode === 'custom' ? 'move' : 'copy';
+      if (row.mode === 'custom') {
+        dropRow = node;
+        node.dataset.folderDrop = dropsAfter(event) ? 'after' : 'before';
+      }
+    }
+    function dropsAfter(event) {
+      const rect = node.getBoundingClientRect();
+      return event.clientY >= rect.top + rect.height / 2;
     }
     node.addEventListener('dragover', folderDrop);
     node.addEventListener('drop', folderDrop);
@@ -871,6 +877,7 @@ export function mountComputerTable(host, {
     node.addEventListener('keydown', (event) => {
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
           && !event.defaultPrevented && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        if (row.mode !== 'custom' && !row.previous && !row.next) return;
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) move(event.key === 'ArrowDown');
@@ -903,7 +910,8 @@ export function mountComputerTable(host, {
           button.title = 'Move ' + folder.title + (index ? ' down (Alt+Down)' : ' up (Alt+Up)');
           button.setAttribute('aria-label', button.title);
         });
-        node.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+        if (mode === 'custom') node.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+        else node.removeAttribute('aria-keyshortcuts');
         const depth = Number(item.depth) > 0 ? Number(item.depth) : 0;
         disconnected = folder.offline;
         action = item.action;
@@ -1063,6 +1071,8 @@ export function mountComputerTable(host, {
       wheel(0);
       sizing.destroy();
       hideDropLine();
+      draggedFolder = null;
+      clearFolderDrop();
       dropListeners?.abort();
       unwatchMulti();
       const selection = computerSelection();

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.89 - 2026-12-22
+
+Computer subfolder sort polish disallowing accidental folder reorders while on `A-Z` or `Year` so saved `Custom` orders are never overwritten, and blinking the `Custom` sort button as guidance when a move is rejected (Discussion #9).
+
+### Computer Subfolder Sort Guard & `Custom` Button Hint (Discussion #9)
+- **Protect saved `Custom` order in `A-Z` / `Year` (`src/lib/computer-folder-order.js`, `src/modes/computer-browse.js`, `src/modes/computer-table.js`, `src/styles/computer.css`, `tests/computer-folder-order.test.js`, `tests/computer-folder-tree.test.js`):** Blocked sibling drag-and-drop and `Alt+ArrowUp` / `Alt+ArrowDown` subfolder reordering whenever the parent folder's active sort mode is `alpha` (`A-Z`) or `year` (verifying against the latest saved mode so stale rows cannot overwrite `Custom` order), suppressed drop insertion bars on disallowed sibling targets, added a two-pulse `Custom` button blink hint (`is-reorder-hint` with `prefers-reduced-motion` and `forced-colors` fallbacks plus polite `role="status"` announcements for outer and nested folders), and kept folder-to-playlist dragging working across siblings without false hints.
+
 ## 0.2.88 - 2026-12-22
 
 MPV video usability and Computer folder organization release keeping MPV visible beside Equalizer/`EQ ^`, restoring Computer tab video drag/move arrows with a docked rail, fixing Tuner HEVC H.265 stuck loading screens (Issue #10), shortening the playlist `Export` button label, and adding `A-Z`, `Year` (with inline year editing), and `Custom` drag-and-drop sorting for Computer subfolders (Discussion #9).

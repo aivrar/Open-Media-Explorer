@@ -855,6 +855,36 @@ export function mountFolderSongs(host, folder, {
   });
   const doc = host.ownerDocument;
   const controls = new Map();
+  const reorderStatus = element(doc, 'span', 'sr-only');
+  reorderStatus.setAttribute('role', 'status');
+  reorderStatus.setAttribute('aria-live', 'polite');
+  reorderStatus.setAttribute('aria-atomic', 'true');
+  let announcementTimer;
+  let hintTimer;
+
+  function clearReorderHint() {
+    clearTimeout(announcementTimer);
+    clearTimeout(hintTimer);
+    controls.get('custom')?.classList.remove('is-reorder-hint');
+    reorderStatus.textContent = '';
+  }
+
+  function notifyReorderBlocked(parent) {
+    const custom = controls.get('custom');
+    if (!custom) return;
+    clearReorderHint();
+    if (parent === folder) {
+      void custom.offsetWidth; // Restart both pulses even during an earlier hint.
+      custom.classList.add('is-reorder-hint');
+    }
+    // Let the live region become empty before posting the same message again.
+    announcementTimer = setTimeout(() => {
+      reorderStatus.textContent = parent === folder ? 'Switch to Custom to reorder folders.'
+        : `Open ${parent.title} and switch to Custom to reorder its subfolders.`;
+    }, 50);
+    hintTimer = setTimeout(clearReorderHint, 1200);
+  }
+
   if (folder.children.size) {
     const group = element(doc, 'div', 'computer-folder-sort');
     group.setAttribute('role', 'group');
@@ -871,11 +901,13 @@ export function mountFolderSongs(host, folder, {
       controls.set(mode, control);
       group.append(control);
     }
+    group.append(reorderStatus);
     page.append(group);
   }
 
   function syncControls() {
     const { sort, yearDir } = folderOrder(folder.key);
+    if (sort === 'custom' && controls.get('custom')?.getAttribute('aria-pressed') === 'false') clearReorderHint();
     for (const [mode, control] of controls) {
       control.setAttribute('aria-pressed', String(sort === mode));
       if (mode !== 'year') continue;
@@ -890,12 +922,16 @@ export function mountFolderSongs(host, folder, {
   function moveFolder(child, sibling, after) {
     const parent = child.parent;
     if (!parent || sibling?.parent !== parent || child === sibling) return;
+    if (folderOrder(parent.key, { refresh: true }).sort !== 'custom') return notifyReorderBlocked(parent);
     const rows = sortChildFolders(parent);
     const at = rows.indexOf(sibling);
     if (at < 0 || !rows.includes(child)) return;
     const moved = reorderKeyedList(rows, row => row.key, [child.key], at + Number(after));
     if (!moved.changed) return;
-    setFolderOrder(parent.key, { sort: 'custom', order: moved.items.map(row => row.key) });
+    if (!setFolderOrder(parent.key, { order: moved.items.map(row => row.key) }, { requiredSort: 'custom' })) {
+      if (folderOrder(parent.key).sort !== 'custom') notifyReorderBlocked(parent);
+      return;
+    }
     paint(list.viewport.scrollTop, child.key, true);
   }
 
@@ -1037,6 +1073,8 @@ export function mountFolderSongs(host, folder, {
     expandedKeys: () => [...expanded],
     cover,
     destroy({ keepCover } = {}) {
+      clearReorderHint();
+      controls.clear();
       if (!keepCover) cover.dispose?.();
       list.destroy();
       page.remove();

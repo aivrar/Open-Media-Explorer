@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getState, initState, normalizeSettings, saveSettings, STORAGE_KEYS } from '../src/lib/state.js';
 import {
-  createComputerSessionPlaylist, deleteComputerSessionPlaylist, renameComputerSessionPlaylist,
+  computerSessionPlaylist, createComputerSessionPlaylist, deleteComputerSessionPlaylist, renameComputerSessionPlaylist,
   setComputerSessionPlaylistLocked,
 } from '../src/lib/computer-session-playlists.js';
+import { clearComputerDragPayload, COMPUTER_DRAG_TYPE } from '../src/lib/computer-selection.js';
 import { renderComputer } from '../src/modes/computer.js';
-import { resetFolderOrderCache } from '../src/lib/computer-folder-order.js';
+import { COMPUTER_FOLDER_ORDER_KEY, resetFolderOrderCache, setFolderOrder } from '../src/lib/computer-folder-order.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
@@ -664,13 +665,29 @@ test('shuffle follows only the active subfolder, including after row reuse', asy
   assert.equal(badge(panel), undefined);
 });
 
-test('folder sort, inline years, keyboard and sibling drops drive the displayed and played order', t => {
+function setupFolderSort(t) {
   const old = globalThis.localStorage;
   globalThis.localStorage = memoryStorage();
   resetFolderOrderCache();
   t.after(() => { globalThis.localStorage = old; resetFolderOrderCache(); });
-  const { host, play } = setup(t);
-  showFolders(host);
+  const view = setup(t);
+  showFolders(view.host);
+  return view;
+}
+
+function folderDrag() {
+  const data = new Map();
+  return {
+    get types() { return [...data.keys()]; },
+    setData(type, value) { data.set(type, value); },
+    getData(type) { return data.get(type) || ''; },
+    clearData() { data.clear(); },
+    dropEffect: 'none',
+  };
+}
+
+test('folder sort, inline years, keyboard and sibling drops drive the displayed and played order', t => {
+  const { host, play } = setupFolderSort(t);
   const panel = openFolder(host, 'Creed');
   const names = () => toggles(panel).map(toggle => klass(rowOf(toggle), 'computer-cell-wrap').textContent);
   const first = 'My Own Prison';
@@ -704,6 +721,8 @@ test('folder sort, inline years, keyboard and sibling drops drive the displayed 
   edit(last, '');
   assert.equal(year(last).textContent, '+ Year');
   assert.deepEqual(names(), [first, last]);
+  event(text(panel, 'Custom'));
+  assert.equal(row(first).getAttribute('aria-keyshortcuts'), 'Alt+ArrowUp Alt+ArrowDown');
   event(row(first), 'keydown', { altKey: true, key: 'ArrowDown' });
   assert.equal(text(panel, 'Custom').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(names(), [last, first]);
@@ -714,9 +733,8 @@ test('folder sort, inline years, keyboard and sibling drops drive the displayed 
   assert.equal(play.mock.calls.at(-1).arguments[2].shuffle, true);
   event(row(first), 'keydown', { altKey: true, key: 'ArrowUp' });
   assert.deepEqual(names(), [first, last]);
-  event(text(panel, 'A\u2013Z'));
   event(klass(row(last), 'computer-folder-toggle'));
-  const dataTransfer = { types: [], setData(type) { this.types.push(type); } };
+  const dataTransfer = folderDrag();
   event(row(first), 'dragstart', { dataTransfer });
   assert.ok(dataTransfer.types.includes('application/x-worldmedia-computer'), 'retain the playlist payload');
   const track = { types: ['application/x-worldmedia-computer'] };
@@ -726,14 +744,255 @@ test('folder sort, inline years, keyboard and sibling drops drive the displayed 
   assert.equal(event(row('Disc'), 'dragover', { dataTransfer }).defaultPrevented, false);
   const target = row(last);
   target.getBoundingClientRect = () => ({ top: 40, height: 36 });
+  assert.equal(event(target, 'dragover', { dataTransfer, clientY: 42 }).defaultPrevented, true);
+  assert.equal(target.dataset.folderDrop, 'before');
   const data = { dataTransfer, clientY: 70 };
   assert.equal(event(target, 'dragover', data).defaultPrevented, true);
+  assert.equal(dataTransfer.dropEffect, 'move');
   assert.equal(target.dataset.folderDrop, 'after');
   const drop = Object.assign(new Event('drop', { cancelable: true }), data);
   drop.preventDefault(); // playlist-drop.js handles internal drops in capture.
   target.dispatchEvent(drop);
+  assert.equal(target.dataset.folderDrop, undefined);
+  assert.equal(hasClass(text(panel, 'Custom'), 'is-reorder-hint'), false);
   assert.equal(text(panel, 'Custom').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(names(), [last, 'Disc', first]);
   assert.equal(event(row(first), 'dragover', { dataTransfer }).defaultPrevented, false);
   assert.equal(year(first).textContent, '1997');
+});
+
+for (const mode of ['A\u2013Z', 'Year']) {
+  test(mode + ' rejects sibling moves and preserves the saved Custom order and playlist payload', t => {
+    const { host, library, play } = setupFolderSort(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const playlist = createComputerSessionPlaylist({ name: 'Folder drag destination' });
+    t.after(() => deleteComputerSessionPlaylist(playlist.id));
+    const pill = labelled(host, 'Folder drag destination, 0 tracks');
+    const items = libraryItems();
+    items[0].year = 1997;
+    items[2].year = 2001;
+    items.push(track('Higher', 'Creed/Human Clay/Higher.flac'));
+    library.change({ items, revision: 2 });
+    const panel = openFolder(host, 'Creed');
+    const group = labelled(panel, 'Sort subfolders');
+    const custom = text(group, 'Custom');
+    const status = klass(group, 'sr-only');
+    const hinted = () => hasClass(custom, 'is-reorder-hint');
+    const names = () => toggles(panel).map(toggle => klass(rowOf(toggle), 'computer-cell-wrap').textContent);
+    const savedOrder = () => globalThis.localStorage.getItem(COMPUTER_FOLDER_ORDER_KEY);
+    const checkPlayback = expected => {
+      for (const action of ['Play folder', 'Shuffle']) {
+        event(text(panel, action));
+        const [queue] = play.mock.calls.at(-1).arguments;
+        assert.deepEqual(queue.slice(0, 5).map(entry => entry.id), expected);
+      }
+    };
+    event(custom);
+    event(rowTitled(panel, 'Weathered'), 'keydown', { key: 'ArrowUp', altKey: true });
+    const manual = ['Human Clay', 'Weathered', 'My Own Prison'];
+    assert.deepEqual(names(), manual);
+    const savedCustom = savedOrder();
+    assert.ok(savedCustom);
+    const sort = text(group, mode);
+    event(sort);
+    const sorted = mode === 'Year' ? ['My Own Prison', 'Weathered', 'Human Clay']
+      : ['Human Clay', 'My Own Prison', 'Weathered'];
+    assert.deepEqual(names(), sorted);
+    const savedSorted = savedOrder();
+    const source = rowTitled(panel, sorted[0]);
+    const target = rowTitled(panel, sorted[1]);
+    target.getBoundingClientRect = () => ({ top: 40, height: 36 });
+    assert.equal(source.getAttribute('aria-keyshortcuts'), null);
+    assert.equal(status.getAttribute('role'), 'status');
+    assert.equal(status.getAttribute('aria-live'), 'polite');
+    assert.equal(status.getAttribute('aria-atomic'), 'true');
+    assert.equal(status.textContent, '');
+
+    function hoverSibling() {
+      const dataTransfer = folderDrag();
+      event(source, 'dragstart', { dataTransfer });
+      const payload = JSON.parse(dataTransfer.getData(COMPUTER_DRAG_TYPE));
+      assert.equal(payload.name, sorted[0]);
+      assert.deepEqual(payload.items.map(item => item.ref), mode === 'Year' ? ['One', 'Two'] : ['Higher']);
+      assert.equal(event(target, 'dragover', { dataTransfer }).defaultPrevented, true);
+      assert.equal(target.dataset.folderDrop, undefined);
+      assert.equal(hinted(), false);
+      return dataTransfer;
+    }
+
+    const canceled = hoverSibling();
+    canceled.dropEffect = 'none';
+    event(target, 'dragleave', { relatedTarget: null });
+    event(source, 'dragend', { dataTransfer: canceled });
+    assert.equal(hinted(), false);
+
+    const self = hoverSibling();
+    event(target, 'dragleave', { relatedTarget: null });
+    assert.equal(event(source, 'dragover', { dataTransfer: self }).defaultPrevented, false);
+    assert.equal(event(source, 'drop', { dataTransfer: self }).defaultPrevented, false);
+    event(source, 'dragend', { dataTransfer: self });
+    assert.equal(hinted(), false);
+
+    const copied = hoverSibling();
+    const json = copied.getData(COMPUTER_DRAG_TYPE);
+    event(target, 'dragleave', { relatedTarget: null });
+    clearComputerDragPayload(); // Require the pill to read the actual DataTransfer payload.
+    assert.equal(event(pill, 'dragover', { dataTransfer: copied }).defaultPrevented, true);
+    assert.equal(copied.dropEffect, 'copy');
+    assert.equal(event(pill, 'drop', { dataTransfer: copied }).defaultPrevented, true);
+    assert.deepEqual(computerSessionPlaylist(playlist.id).items.map(item => item.ref),
+      JSON.parse(json).items.map(item => item.ref));
+    assert.equal(copied.getData(COMPUTER_DRAG_TYPE), json);
+    event(source, 'dragend', { dataTransfer: copied });
+    assert.equal(hinted(), false);
+    assert.equal(status.textContent, '');
+
+    const direct = hoverSibling();
+    event(target, 'dragleave', { relatedTarget: null });
+    assert.equal(event(target, 'drop', { dataTransfer: direct }).defaultPrevented, true);
+    assert.equal(hinted(), true);
+    t.mock.timers.tick(50);
+    assert.equal(status.textContent, 'Switch to Custom to reorder folders.');
+    direct.dropEffect = 'none';
+    event(source, 'dragend', { dataTransfer: direct });
+    assert.equal(status.textContent, 'Switch to Custom to reorder folders.', 'dragend must not restart the announcement');
+    t.mock.timers.tick(1150);
+    assert.equal(hinted(), false, 'drop and dragend must only notify once');
+    assert.equal(status.textContent, '');
+
+    for (const [node, key] of [[source, 'ArrowDown'], [target, 'ArrowUp']]) {
+      const pressed = event(node, 'keydown', { key, altKey: true });
+      assert.equal(pressed.defaultPrevented, true);
+      assert.equal(pressed.cancelBubble, true);
+      assert.equal(hinted(), true);
+    }
+    assert.equal(sort.getAttribute('aria-pressed'), 'true');
+    assert.equal(savedOrder(), savedSorted);
+    assert.deepEqual(names(), sorted);
+    checkPlayback(mode === 'Year' ? ['One', 'Two', 'Alpha', 'Beta', 'Higher']
+      : ['Higher', 'One', 'Two', 'Alpha', 'Beta']);
+    event(custom);
+    assert.equal(hinted(), false);
+    assert.equal(status.textContent, '');
+    assert.equal(savedOrder(), savedCustom);
+    assert.deepEqual(names(), manual);
+    checkPlayback(['Higher', 'Alpha', 'Beta', 'One', 'Two']);
+  });
+}
+
+test('a stale Custom row cannot overwrite a newer sort preference', t => {
+  const { host } = setupFolderSort(t);
+  const panel = openFolder(host, 'Creed');
+  const custom = text(panel, 'Custom');
+  event(custom);
+  const source = rowTitled(panel, 'My Own Prison');
+  const target = rowTitled(panel, 'Weathered');
+  assert.ok(source.hasAttribute('aria-keyshortcuts'));
+  const parent = JSON.stringify(['music', 'Creed']);
+  const order = toggles(panel).map(toggle => toggle.dataset.folderKey);
+  target.getBoundingClientRect = () => ({ top: 40, height: 36 });
+  for (const sort of ['alpha', 'year']) {
+    assert.ok(setFolderOrder(parent, { sort: 'custom', order }));
+    const dataTransfer = folderDrag();
+    event(source, 'dragstart', { dataTransfer });
+    event(target, 'dragover', { dataTransfer, clientY: 70 });
+    assert.equal(target.dataset.folderDrop, 'after');
+    const before = JSON.stringify({ v: 1, folders: { [parent]: { sort, order } } });
+    globalThis.localStorage.setItem(COMPUTER_FOLDER_ORDER_KEY, before);
+    event(target, 'drop', { dataTransfer, clientY: 70 });
+    event(source, 'dragend', { dataTransfer });
+    assert.equal(target.dataset.folderDrop, undefined);
+    assert.equal(hasClass(custom, 'is-reorder-hint'), true);
+    assert.equal(globalThis.localStorage.getItem(COMPUTER_FOLDER_ORDER_KEY), before);
+    assert.ok(setFolderOrder(parent, { sort: 'custom', order }));
+    globalThis.localStorage.setItem(COMPUTER_FOLDER_ORDER_KEY, before);
+    event(source, 'keydown', { key: 'ArrowDown', altKey: true });
+    assert.equal(globalThis.localStorage.getItem(COMPUTER_FOLDER_ORDER_KEY), before);
+  }
+});
+
+test('nested sibling moves use their own parent sort and announce where to enable Custom', t => {
+  const { host, library } = setupFolderSort(t);
+  library.change({ items: [...libraryItems(), track('Extra', 'Creed/Weathered/Encore/Extra.flac')], revision: 2 });
+  const parent = JSON.stringify(['music', 'Creed', 'Weathered']);
+  const disc = JSON.stringify(['music', 'Creed', 'Weathered', 'Disc']);
+  const encore = JSON.stringify(['music', 'Creed', 'Weathered', 'Encore']);
+  assert.ok(setFolderOrder(parent, { sort: 'year', order: [disc, encore] }));
+  const panel = openFolder(host, 'Creed');
+  const custom = text(panel, 'Custom');
+  const status = klass(labelled(panel, 'Sort subfolders'), 'sr-only');
+  const row = title => rowTitled(panel, title);
+  const expand = () => event(klass(row('Weathered'), 'computer-folder-toggle'));
+  const dataTransfer = folderDrag();
+  const saved = () => globalThis.localStorage.getItem(COMPUTER_FOLDER_ORDER_KEY);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  event(custom);
+  expand();
+  assert.equal(row('Disc').getAttribute('data-tree-depth'), '1');
+  assert.equal(row('Encore').getAttribute('data-tree-depth'), '1');
+  row('Encore').getBoundingClientRect = () => ({ top: 40, height: 36 });
+  const before = saved();
+  event(row('Disc'), 'dragstart', { dataTransfer });
+  assert.equal(event(row('Weathered'), 'dragover', { dataTransfer }).defaultPrevented, false);
+  assert.equal(event(row('Weathered'), 'drop', { dataTransfer }).defaultPrevented, false);
+  assert.equal(event(row('Encore'), 'dragover', { dataTransfer }).defaultPrevented, true);
+  event(row('Encore'), 'drop', { dataTransfer });
+  event(row('Disc'), 'dragend', { dataTransfer });
+  assert.equal(saved(), before);
+  assert.equal(hasClass(custom, 'is-reorder-hint'), false);
+  t.mock.timers.tick(50);
+  assert.equal(status.textContent, 'Open Weathered and switch to Custom to reorder its subfolders.');
+
+  assert.ok(setFolderOrder(parent, { sort: 'custom' }));
+  event(text(panel, 'A\u2013Z'));
+  event(row('Disc'), 'keydown', { altKey: true, key: 'ArrowDown' });
+  const folderPrefs = JSON.parse(saved()).folders;
+  assert.deepEqual(folderPrefs[parent].order, [encore, disc]);
+  assert.equal(folderPrefs[JSON.stringify(['music', 'Creed'])], undefined);
+});
+
+test('repeated reorder hints restart the fallback timer and closing the folder clears the hint', t => {
+  const { host, emit } = setupFolderSort(t);
+  const panel = openFolder(host, 'Creed');
+  const group = labelled(panel, 'Sort subfolders');
+  const custom = text(group, 'Custom');
+  const status = klass(group, 'sr-only');
+  const attempt = () => event(rowTitled(panel, 'My Own Prison'), 'keydown', { key: 'ArrowDown', altKey: true });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reflows = 0;
+  Object.defineProperty(custom, 'offsetWidth', { get() {
+    assert.equal(hasClass(custom, 'is-reorder-hint'), false);
+    return ++reflows;
+  } });
+  attempt();
+  t.mock.timers.tick(800);
+  assert.equal(status.textContent, 'Switch to Custom to reorder folders.');
+  attempt();
+  assert.equal(reflows, 2);
+  assert.equal(status.textContent, '');
+  t.mock.timers.tick(500);
+  assert.equal(status.textContent, 'Switch to Custom to reorder folders.');
+  assert.equal(hasClass(custom, 'is-reorder-hint'), true);
+  t.mock.timers.tick(1000);
+  assert.equal(hasClass(custom, 'is-reorder-hint'), false);
+  assert.equal(status.textContent, '');
+  attempt();
+  event(custom);
+  t.mock.timers.tick(1200);
+  assert.equal(hasClass(custom, 'is-reorder-hint'), false);
+  assert.equal(status.textContent, '');
+  event(text(group, 'A\u2013Z'));
+  attempt();
+  emit('mode-change', 'library');
+  t.mock.timers.tick(1200);
+  assert.equal(hasClass(custom, 'is-reorder-hint'), false);
+  assert.equal(status.textContent, '');
+});
+
+test('Custom reorder hint pulses twice with static reduced-motion and forced-colors alternatives', () => {
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  assert.match(css, /\.computer-folder-sort \.btn\.is-reorder-hint \{[^}]*animation: computer-folder-sort-blink [^;]* 2;/);
+  assert.match(css, /@keyframes computer-folder-sort-blink \{[^}]*var\(--accent\)[^}]*var\(--accent-contrast\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.computer-folder-sort \.btn\.is-reorder-hint \{[^}]*animation: none;[^}]*background: var\(--accent\)/);
+  assert.match(css, /@media \(forced-colors: active\) \{\s*\.computer-folder-sort \.btn\.is-reorder-hint \{[^}]*animation: none;[^}]*outline: 2px solid Highlight/);
 });

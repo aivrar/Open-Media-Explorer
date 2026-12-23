@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.88. Learn to install the app, browse ten public sources,
+It covers version 0.2.89. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.88
+## New in 0.2.16 to 0.2.89
+
+- **Computer Subfolder Sort Guard & `Custom` Button Hint (v0.2.89):**
+  Subfolder drag-and-drop and `Alt+Arrow` reordering are now disabled while on
+  the `A-Z` or `Year` tabs so an accidental move never overwrites a saved
+  `Custom` order, pulsing the `Custom` button to guide you when a move is
+  rejected while keeping folder-to-playlist dragging intact.
 
 - **MPV EQ/Drag/HEVC Fixes & Computer Subfolder Year/Custom Sorting (v0.2.88):**
   MPV stays visible beside Equalizer and `EQ ^` when room permits, Computer tab

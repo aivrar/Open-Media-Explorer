@@ -76,16 +76,18 @@ export function removeFolderOrderForRoot(rootId) {
   if (map.size !== before) save(map);
 }
 
-export function folderOrder(key) {
-  const saved = preferences().get(key);
+export function folderOrder(key, { refresh = false } = {}) {
+  const saved = preferences(refresh).get(key);
   return { sort: 'alpha', yearDir: 'asc', year: null, ...saved, order: saved?.order?.slice() || [] };
 }
 
-export function setFolderOrder(key, patch) {
+export function setFolderOrder(key, patch, { requiredSort } = {}) {
   if (!key || typeof key !== 'string') return false;
   if (patch?.year != null && validYear(patch.year) == null) return false;
   const map = new Map(preferences(true));
-  const next = clean({ ...map.get(key), ...patch });
+  const current = map.get(key);
+  if (requiredSort && (current?.sort || 'alpha') !== requiredSort) return false;
+  const next = clean({ ...current, ...patch });
   if (Object.keys(next).length) map.set(key, next);
   else map.delete(key);
   return save(map);
