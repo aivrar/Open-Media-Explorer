@@ -6,6 +6,7 @@ import {
   getState, emit, saveSettings, setShowExplicitContent, setSourceEnabled, clearCache, subscribe,
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
 } from './state.js';
+import { bindTourReplay } from './guided-tour.js';
 import { loudnessStatus, manualLoudness } from './loudness-schedule.js';
 import { SOURCES } from './sources.js';
 import { openDownloadsFolder } from './download-client.js';
@@ -56,7 +57,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.91';
+const VERSION = '0.2.92';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -773,6 +774,10 @@ function buildModal() {
         </section>
         <section>
           <h3>About</h3>
+          <div class="row">
+            <span>Get to know Open Media Explorer</span>
+            <button class="btn" type="button" data-act="guided-tour">Guided tour</button>
+          </div>
           <div class="row backup-row">
             <div>
               <label>Updates</label>
@@ -1345,6 +1350,7 @@ function buildModal() {
     document.removeEventListener('keydown', onKeyDown);
     if (previousFocus?.focus) previousFocus.focus();
   }
+  bindTourReplay(root, close);
   root.querySelector('[data-act="close"]').addEventListener('click', close);
   let pressedInside = false;
   root.addEventListener('pointerdown', (e) => { pressedInside = e.target !== root; });

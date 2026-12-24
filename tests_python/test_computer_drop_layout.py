@@ -119,7 +119,7 @@ class DropLayoutTest(unittest.TestCase):
                             self.assertEqual(pixels.getpixel((x + dx, y + dy)), expected)
 
 
-    def route_app(self, page):
+    def route_app(self, page, *, existing_profile=True):
         def serve(route):
             path = urlsplit(route.request.url).path.lstrip('/') or 'index.html'
             if path.startswith('api/'):
@@ -133,9 +133,44 @@ class DropLayoutTest(unittest.TestCase):
             else:
                 route.abort()
 
+        if existing_profile:
+            page.add_init_script("if (!localStorage.getItem('worldmedia.settings.v1')) localStorage.setItem('worldmedia.settings.v1', '{}')")
         page.route('**/*', serve)
         page.goto('http://local-drop.test/', timeout=10000)
         page.wait_for_selector('.drop-hint', state='attached')
+
+    def test_guided_tour_is_skippable_and_repeatable_in_chromium(self):
+        page = self.new_page()
+        page.emulate_media(reduced_motion='reduce', forced_colors='active')
+        self.route_app(page, existing_profile=False)
+        tour = page.get_by_role('dialog', name='Welcome to Open Media Explorer')
+        tour.wait_for()
+        self.assertTrue(tour.get_by_role('button', name='Next').evaluate('node => node === document.activeElement'))
+        duration = page.locator('.tour-spot').evaluate("node => getComputedStyle(node).transitionDuration")
+        self.assertLessEqual(float(duration.removesuffix('s')), 0.001)
+        page.keyboard.press('Tab')
+        self.assertTrue(tour.get_by_role('button', name='Skip tour').evaluate('node => node === document.activeElement'))
+        page.keyboard.press('ArrowRight')
+        page.get_by_role('heading', name='Top navigation tabs').wait_for()
+        page.keyboard.press('ArrowLeft')
+        tour.get_by_role('button', name='Skip tour').click()
+        page.wait_for_function("JSON.parse(localStorage.getItem('worldmedia.settings.v1')).guidedTourSeen === true")
+        page.reload()
+        about = page.get_by_role('button', name='About', exact=True)
+        about.click()
+        replay = page.get_by_role('button', name='Replay guided tour')
+        for _ in range(2):
+            replay.click()
+            tour.wait_for()
+            page.keyboard.press('Escape')
+            tour.wait_for(state='detached')
+            self.assertTrue(replay.evaluate('node => node === document.activeElement'))
+        page.get_by_role('button', name='Settings', exact=True).click()
+        page.get_by_role('button', name='Guided tour', exact=True).click()
+        tour.wait_for()
+        self.assertEqual(page.locator('[data-settings-modal]').count(), 0)
+        page.keyboard.press('Escape')
+        self.assertTrue(page.locator('#settings-btn').evaluate('node => node === document.activeElement'))
 
     def test_window_drop_opens_computer_and_plays_a_local_file(self):
         page = self.new_page()
@@ -337,6 +372,12 @@ class DropLayoutTest(unittest.TestCase):
         self.assertTrue(panel.evaluate('node => node === document.activeElement'))
         self.assertFalse(album_row.evaluate('node => node.matches(":focus-within")'))
         page.wait_for_function('getComputedStyle(document.querySelector(".computer-eq-row")).opacity === "0"')
+        album.click()
+        panel.locator('.computer-folder-sort').dispatch_event('dblclick')
+        self.assertEqual(panel.get_attribute('aria-label'), 'Songs in Album')
+        panel.dispatch_event('dblclick', {'button': 0})
+        self.assertTrue(panel.evaluate('node => node === document.activeElement'))
+        self.assertFalse(album_row.evaluate('node => node.matches(":focus-within")'))
 
         cdp = page.context.new_cdp_session(page)
         for pointer in ('touch', 'pen'):

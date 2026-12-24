@@ -2536,6 +2536,7 @@ class AssetRegistry:
         cache_enabled: Any = lambda: True,
     ) -> None:
         self.connector = connector or SafeConnector()
+        self._song_art_connector = None
         self.clock = clock
         self.ttl_seconds = max(60.0, min(float(ASSET_TTL_SECONDS if ttl_seconds is None else ttl_seconds), 24 * 60 * 60))
         # A caller that sets only the token lifetime keeps the cache on the same lifetime.
@@ -2567,6 +2568,10 @@ class AssetRegistry:
         if not isinstance(item_id, str) or not item_id.strip() or len(item_id) > 512 or _CONTROL.search(item_id):
             raise _error(HTTPStatus.BAD_REQUEST, "INVALID_ASSET_SCOPE", "Artwork item scope is invalid.")
         canonical = canonical_http_url(url)
+        if source_id == "song-art":
+            target = urllib.parse.urlsplit(canonical)
+            if not _song_art_origin(target.scheme, target.hostname, target.port or 443):
+                raise _error(HTTPStatus.FORBIDDEN, "ASSET_TARGET_REJECTED", "Song cover artwork must use Apple's image CDN.")
         # Resolve at registration so rejected/private targets never become
         # apparently valid opaque URLs.
         self.connector.resolve(canonical)
@@ -2627,20 +2632,27 @@ class AssetRegistry:
 
     def _read(self, token: str) -> AssetBlob:
         registration = self.get(token)
-        cached = self.cache.get(registration.url)
+        song_art = registration.source_id == "song-art"
+        cache_key = f"song-art:{registration.url}" if song_art else registration.url
+        cached = self.cache.get(cache_key)
         if cached:
             return cached
-        with self._fetch_locks.lease(registration.url):
+        with self._fetch_locks.lease(cache_key):
             registration = self.get(token)
-            cached = self.cache.get(registration.url)
+            cached = self.cache.get(cache_key)
             if cached:
                 return cached
             with self._lock:
                 if self._closed:
                     raise _error(HTTPStatus.SERVICE_UNAVAILABLE, "ASSET_SERVICE_STOPPED", "Artwork service is stopping.", True)
                 cache_epoch = self._cache_epoch
+                if song_art and self._song_art_connector is None:
+                    self._song_art_connector = _clone_connector(
+                        self.connector, lambda target: _song_art_origin(target.scheme, target.host, target.port),
+                    )
+                connector = self._song_art_connector if song_art else self.connector
             try:
-                fetched = BoundedFetcher(self.connector, clock=self.clock, cancel=self._cancel, holds=self._challenge_holds).fetch(
+                fetched = BoundedFetcher(connector, clock=self.clock, cancel=self._cancel, holds=self._challenge_holds).fetch(
                     registration.url,
                     accept="image/webp,image/png,image/jpeg,image/gif;q=0.9,image/x-icon;q=0.5",
                     allowed_types=_ARTWORK_FETCH_TYPES,
@@ -2651,7 +2663,7 @@ class AssetRegistry:
                 # A browser check is not an answer about the image: keep showing the
                 # validated artwork from the last successful fetch, if there is any.
                 if error.code == "CATALOG_SOURCE_CHALLENGE":
-                    stale = self.cache.get(registration.url, allow_stale=True)
+                    stale = self.cache.get(cache_key, allow_stale=True)
                     if stale:
                         return stale
                 raise
@@ -2670,7 +2682,7 @@ class AssetRegistry:
                         float(self.clock.time()) + self.ttl_seconds,
                     )
                 try:
-                    return self.cache.put(registration.url, data, content_type, ttl=self.cache_ttl_seconds)
+                    return self.cache.put(cache_key, data, content_type, ttl=self.cache_ttl_seconds)
                 except OSError:
                     etag = '"' + hashlib.sha256(data).hexdigest() + '"'
                     return AssetBlob(
@@ -2727,6 +2739,10 @@ class AssetRegistry:
                     return False
                 self._condition.wait(min(remaining, 0.1))
             return True
+
+
+def _song_art_origin(scheme: str, host: str, port: int) -> bool:
+    return scheme == "https" and port == 443 and host.endswith(".mzstatic.com")
 
 
 def _clone_connector(connector: Any, policy: Callable[[ResolvedTarget], bool]) -> Any:

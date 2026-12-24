@@ -34,6 +34,7 @@ export const NOW_PLAYING_DISPLAY_DEFAULTS = Object.freeze({
   nowPlayingBackgroundBlur: 'medium',
   nowPlayingDetails: DEFAULT_NOW_PLAYING_DETAILS,
   nowPlayingWikipedia: true,
+  nowPlayingSongArt: true,
 });
 
 export function normalizeNowPlayingBackground(value) {
@@ -101,6 +102,7 @@ export function nowPlayingDisplay(settings = {}) {
     visualizerLevel: normalizeNowPlayingVisualizerLevel(s.nowPlayingVisualizerLevel),
     details: s.nowPlayingDetails !== false,
     wikipedia: s.nowPlayingWikipedia !== false,
+    songArt: s.nowPlayingSongArt !== false,
     artFxBleed: normalizeArtSettings(s).nowPlayingArtFxBleed,
   };
 }

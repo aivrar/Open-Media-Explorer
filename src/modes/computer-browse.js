@@ -519,6 +519,17 @@ export function searchFolders(directories, text, hits) {
   return names.concat(files);
 }
 
+export function onFolderSpaceDoubleClick(container, goUp) {
+  container.addEventListener('dblclick', (event) => {
+    if (event.defaultPrevented || (event.button != null && event.button !== 0)) return;
+    const target = event.target;
+    if (target !== container && target.closest?.(
+      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid',
+    ) !== target) return;
+    goUp(event);
+  });
+}
+
 export function mountFolderBrowser(host, tree, folder, {
   kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
   openBook, videoTitleSource, onRenameFolder, searchHits,
@@ -539,6 +550,9 @@ export function mountFolderBrowser(host, tree, folder, {
   let entries;
   let currentTree = tree;
   let currentFolder = folder;
+  onFolderSpaceDoubleClick(page, (event) => {
+    if (currentFolder) onBack?.(event);
+  });
   let directories = topFolders(currentTree, currentFolder, { isVideo, docked: Boolean(tileActions) });
   let searchRoots = currentFolder ? directories : currentTree.roots;
   const hitsFor = searchHits || ((text) => computerSearchHits(currentTree.entries, text));

@@ -24,7 +24,7 @@ test('the defaults: Cover at 60, the Visualizer at 35 when chosen, the details s
   assert.deepEqual(Object.values(NOW_PLAYING_BACKGROUND_LABELS), ['Off', 'Cover', 'Visualizer', 'Cover + Visualizer']);
   assert.deepEqual(NOW_PLAYING_DISPLAY_DEFAULTS, {
     nowPlayingBackground: 'cover', nowPlayingBackgroundLast: 'cover', nowPlayingCoverLevel: 60, nowPlayingVisualizerLevel: 35,
-    nowPlayingBackgroundBlur: 'medium', nowPlayingDetails: true, nowPlayingWikipedia: true,
+    nowPlayingBackgroundBlur: 'medium', nowPlayingDetails: true, nowPlayingWikipedia: true, nowPlayingSongArt: true,
   });
 });
 
@@ -52,7 +52,7 @@ test('the normalizers: known modes only, levels a whole 1 to 100, anything else 
   assert.equal(backgroundHasVisualizer('cover'), false);
   assert.equal(backgroundHasVisualizer(undefined), false, 'the default is the cover');
   assert.deepEqual(nowPlayingDisplay({}), {
-    background: 'cover', cover: true, visualizer: false, coverLevel: 60, visualizerLevel: 35, details: true, wikipedia: true, artFxBleed: false,
+    background: 'cover', cover: true, visualizer: false, coverLevel: 60, visualizerLevel: 35, details: true, wikipedia: true, songArt: true, artFxBleed: false,
   });
   assert.equal(nowPlayingDisplay({ nowPlayingDetails: false }).details, false);
   assert.equal(nowPlayingDisplay({ nowPlayingArtFxBleed: true }).artFxBleed, true);
@@ -67,6 +67,9 @@ test('settings: the new fields are normalized, the old blur values kept, its off
   assert.equal(fresh.nowPlayingDetails, true);
   assert.equal(fresh.nowPlayingBackgroundBlur, 'medium');
   assert.equal(fresh.nowPlayingWikipedia, true);
+  assert.equal(fresh.nowPlayingSongArt, true);
+  assert.equal(nowPlayingDisplay(normalizeSettings({ nowPlayingSongArt: false })).songArt, false);
+  assert.equal(normalizeSettings({ nowPlayingSongArt: 'false' }).nowPlayingSongArt, true);
   const saved = normalizeSettings({
     nowPlayingBackground: 'cover-visualizer', nowPlayingCoverLevel: 20, nowPlayingVisualizerLevel: '80',
     nowPlayingDetails: false, nowPlayingBackgroundBlur: 'off',

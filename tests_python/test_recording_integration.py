@@ -21,7 +21,7 @@ import worldmedia_server
 from worldmedia_ffmpeg import ToolStatus
 from worldmedia_jobs import JobError, JobRegistry
 from worldmedia_media import MediaRegistry, SafeConnector
-from worldmedia_recording import PROFILES, RecordingService
+from worldmedia_recording import PROFILES, RecordingService, RecordingTool, build_record_args
 from worldmedia_runtime import get_runtime_paths
 
 
@@ -33,8 +33,34 @@ class LiveFixtureHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, _format, *_args):
         pass
 
+    def do_HEAD(self):
+        if urlsplit(self.path).path == "/dropping.mp3":
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.end_headers()
+        else:
+            super().do_HEAD()
+
     def do_GET(self):
         parsed = urlsplit(self.path)
+        if parsed.path == "/dropping.mp3":
+            with self.server.session_lock:
+                self.server.radio_requests += 1
+                attempt = self.server.radio_requests
+            if attempt == 1:
+                self.send_error(503)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.end_headers()
+            data = self.server.radio_audio
+            try:
+                for start in range(0, len(data), 1024):
+                    self.wfile.write(data[start:start + 1024])
+                    time.sleep(0.06)
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+            return
         if parsed.path == "/index.m3u8":
             session = parse_qs(parsed.query).get("session", ["default"])[0]
             with self.server.session_lock:
@@ -80,6 +106,11 @@ class RealRecordingIntegrationTests(unittest.TestCase):
             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
             "-t", "8", "-c:a", "pcm_s16le", str(cls.media / "tone.wav"),
         ], check=True, timeout=60)
+        radio = subprocess.run([
+            FFMPEG, "-hide_banner", "-loglevel", "error", "-i", str(cls.media / "tone.wav"),
+            "-t", "4", "-c:a", "libmp3lame", "-b:a", "32k", "-write_xing", "0", "-id3v2_version", "0",
+            "-f", "mp3", "pipe:1",
+        ], check=True, capture_output=True, timeout=20)
         subprocess.run([
             FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
             "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=10",
@@ -110,6 +141,8 @@ class RealRecordingIntegrationTests(unittest.TestCase):
         cls.upstream.hls_entries = cls.hls_entries
         cls.upstream.sessions = {}
         cls.upstream.session_lock = threading.Lock()
+        cls.upstream.radio_requests = 0
+        cls.upstream.radio_audio = radio.stdout
         cls.upstream_thread = threading.Thread(target=cls.upstream.serve_forever, daemon=True)
         cls.upstream_thread.start()
 
@@ -141,18 +174,19 @@ class RealRecordingIntegrationTests(unittest.TestCase):
         self.jobs.shutdown(timeout=10)
         self.case.cleanup()
 
-    def register(self, kind: str, *, source: str | None = None):
+    def register(
+        self, kind: str, *, source: str | None = None, delivery: str = "live",
+        url_path: str | None = None, recording_kind: str = "",
+    ):
         port = self.upstream.server_port
         source = source or ("iptv-org" if kind == "video" else "radio-browser")
+        path = url_path or (f"/index.m3u8?session={time.time_ns()}" if kind == "video" else "/tone.wav")
         return self.registry.register({
             "item_id": f"{source}:integration:{kind}:{time.time_ns()}",
-            "url": (
-                f"http://127.0.0.1:{port}/index.m3u8?session={time.time_ns()}"
-                if kind == "video" else f"http://127.0.0.1:{port}/tone.wav"
-            ),
-            "delivery": "live", "media_type": "hls" if kind == "video" else "audio",
+            "url": f"http://127.0.0.1:{port}{path}",
+            "delivery": delivery, "media_type": "hls" if kind == "video" else "audio",
             "capture_headers": {}, "title": f"Integration {kind}",
-            "source": source, "download_name": "",
+            "source": source, "download_name": "", "recording_kind": recording_kind,
         })
 
     def run_recording(
@@ -297,6 +331,45 @@ class RealRecordingIntegrationTests(unittest.TestCase):
                 bitrate = int(stream.get("bit_rate") or 0) / 1000
                 self.assertLessEqual(abs(bitrate - profile["audio"]), max(12, profile["audio"] * 0.12))
                 self.assertGreater(float(probe["format"]["duration"]), 0)
+
+    def test_low_bitrate_radio_retries_503_and_eof_then_stops_gracefully(self) -> None:
+        registration = self.register(
+            "audio", url_path="/dropping.mp3", recording_kind="audio",
+        )
+        origin = f"http://127.0.0.1:{self.relay.server_port}"
+        job_id = self.service.start(registration.token, "balanced", origin)["id"]
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            status = self.jobs.snapshot(job_id)
+            if self.upstream.radio_requests >= 3 and status["state"] == "running":
+                break
+            self.assertIn(status["state"], {"queued", "preparing", "running"}, status)
+            time.sleep(0.05)
+        else:
+            self.fail(self.jobs.snapshot(job_id))
+        self.registry.expire_item(registration.item_id, grace_seconds=0)
+        self.jobs.request_stop(job_id)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = self.jobs.snapshot(job_id)
+            if status["state"] in {"completed", "failed", "cancelled"}:
+                self.assertEqual(status["state"], "completed", status)
+                self.assertEqual(self.jobs.get(job_id).return_code, 0)
+                self.assertGreater(float(self.probe(Path(status["output_path"]))["format"]["duration"]), 0)
+                return
+            time.sleep(0.05)
+        self.fail(self.jobs.snapshot(job_id))
+
+    def test_finite_audio_converter_exits_at_eof_without_stop(self) -> None:
+        registration = self.register("audio", delivery="on-demand")
+        origin = f"http://127.0.0.1:{self.relay.server_port}"
+        output = Path(self.case.name) / "finite.mp3"
+        args = build_record_args(
+            RecordingTool(Path(FFMPEG), Path(FFPROBE)), f"{origin}/api/v1/media/{registration.token}",
+            output, kind="audio", profile="balanced", delivery=registration.delivery,
+        )
+        subprocess.run(args, check=True, capture_output=True, timeout=10)
+        self.assertAlmostEqual(float(self.probe(output)["format"]["duration"]), 8, delta=0.1)
 
     def test_recording_eq_preamp_is_measurably_baked_into_output(self) -> None:
         flat = {"preamp": 0, "bands": [0] * 10, "bypassed": False}

@@ -14,7 +14,7 @@ from unittest import mock
 
 from worldmedia_ffmpeg import ToolStatus
 from worldmedia_jobs import DuplicateJobError, JobLimitError, JobRegistry, JobStateError
-from worldmedia_media import MediaRegistry, SafeConnector
+from worldmedia_media import MediaError, MediaRegistry, SafeConnector
 from worldmedia_recording import (
     PROFILES,
     RecordingController,
@@ -163,6 +163,32 @@ class RecordingArgumentTests(unittest.TestCase):
             )
             self.assertIn("0:a:0", required)
             self.assertNotIn("0:a:0?", required)
+
+    def test_reconnect_options_precede_input_and_only_endless_raw_audio_reconnects_at_eof(self) -> None:
+        for kind, delivery, media_type, endless, reconnect_eof in (
+            ("audio", "live", "audio", True, True),
+            ("audio", "unknown", "audio", True, True),
+            ("audio", "live", "audio", False, False),
+            ("audio", "on-demand", "audio", True, False),
+            ("audio", "live", "hls", True, False),
+            ("audio", "live", "dash", True, False),
+            ("video", "live", "video", True, False),
+        ):
+            args = build_record_args(
+                self.tool, self.relay, Path("out"), kind=kind, delivery=delivery, media_type=media_type,
+                profile=next(iter(PROFILES)), endless=endless,
+            )
+            inputs = args[:args.index("-i")]
+            for flag, value in {
+                "-rw_timeout": "30000000", "-reconnect": "1", "-reconnect_streamed": "1",
+                "-reconnect_delay_max": "10", "-reconnect_on_network_error": "1",
+                "-reconnect_on_http_error": "408,429,500,502,503,504",
+            }.items():
+                self.assertEqual(inputs[inputs.index(flag) + 1], value)
+            if reconnect_eof:
+                self.assertEqual(inputs[inputs.index("-reconnect_at_eof") + 1], "1")
+            else:
+                self.assertNotIn("-reconnect_at_eof", args)
 
     def test_all_builders_reject_remote_or_injected_inputs_and_use_no_shell(self) -> None:
         hostile = [
@@ -319,6 +345,41 @@ class RecordingServiceTests(unittest.TestCase):
         self.assertEqual(self.jobs.list(), [])
         self.assertFalse(registration.capture)
 
+    def test_on_demand_audio_is_rejected_without_claiming_the_registration(self) -> None:
+        registration = self.registration(delivery="on-demand", recording_kind="audio")
+        service = RecordingService(self.registry, self.jobs, self.ffmpeg, self.paths)
+        with self.assertRaises(RecordingError) as rejected:
+            service.start(registration.token, "balanced", "http://127.0.0.1:18080")
+        self.assertEqual(rejected.exception.code, "RECORDING_NOT_LIVE")
+        self.assertFalse(registration.capture)
+        self.assertEqual(self.jobs.list(), [])
+
+    def test_long_capture_keeps_the_reconnect_token_alive_without_new_http_requests(self) -> None:
+        now = [1000.0]
+        with mock.patch("worldmedia_media.time.time", side_effect=lambda: now[0]):
+            self.registry = MediaRegistry(self.registry.connector, ttl_seconds=60)
+            registration = self.registration(delivery="unknown", recording_kind="audio")
+            self.registry.mark_capture(registration.token)
+            child = self.registry.child(registration, "http://127.0.0.1:18080/child.mp3")
+            initial_expiry = registration.expires_at
+            process = mock.Mock()
+            process.poll.side_effect = lambda: 0 if now[0] > initial_expiry + 240 else None
+            process.returncode = 0
+            service = RecordingService(self.registry, self.jobs, self.ffmpeg, self.paths)
+
+            def tick(_):
+                now[0] += 15
+
+            with mock.patch("worldmedia_recording.time.monotonic", side_effect=lambda: now[0]), \
+                    mock.patch("worldmedia_recording.time.sleep", side_effect=tick):
+                self.assertEqual(service._wait_escalating(process, RecordingController(), registration), 0)
+            self.assertIs(self.registry.get(registration.token), registration)
+            self.assertIs(self.registry.get(child.token), child)
+            self.assertGreater(registration.expires_at, now[0])
+            self.registry.release_root(registration.token, grace_seconds=0)
+            with self.assertRaises(MediaError):
+                self.registry.get(registration.token)
+
     def test_start_gate_uses_audio_progress_and_requires_a_complete_video_fragment(self) -> None:
         service = object.__new__(RecordingService)
         service.jobs = mock.Mock()
@@ -355,11 +416,10 @@ class RecordingServiceTests(unittest.TestCase):
                 service = RecordingService(
                     self.registry, self.jobs, self.ffmpeg, self.paths, popen=factory, runner=runner,
                 )
-                started = service.start(
-                    self.registration("hls" if kind == "video" else "audio").token,
-                    "balanced", "http://127.0.0.1:9124",
-                )
+                registration = self.registration("hls" if kind == "video" else "audio")
+                started = service.start(registration.token, "balanced", "http://127.0.0.1:9124")
                 self.wait_state(started["id"], {"running"})
+                self.assertTrue(registration.capture)
                 self.jobs.request_stop(started["id"])
                 completed = self.wait_state(started["id"], {"completed", "failed"})
                 self.assertEqual(completed["state"], "completed", completed)

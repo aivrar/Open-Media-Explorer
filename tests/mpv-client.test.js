@@ -569,7 +569,9 @@ serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipp
   let overlay = false;
   const style = { display: 'grid', visibility: 'visible' };
   globalThis.window = { innerWidth: 900, innerHeight: 600, getComputedStyle: () => style };
-  globalThis.document = { querySelector: () => overlay };
+  globalThis.document = {
+    querySelector: selector => selector === 'dialog.guided-tour-modal[open]' ? null : overlay,
+  };
   const outer = { left: 300, top: 160, width: 320, height: 180 };
   const inner = { ...outer };
   const flags = new Map();

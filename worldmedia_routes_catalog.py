@@ -792,11 +792,11 @@ def handle_media_relay(handler, server, method: str, token: str, *, dash_query: 
             )
         if not server.RELAY_SLOTS.acquire(timeout=1.5):
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "RELAY_BUSY", "Media relay is busy.", retryable=True)
-        playing_audio = (
+        live_audio = (
             method == "GET" and dash_query is None and registration.media_type == "audio"
-            and registration.delivery in {"live", "unknown"} and registration.token == registration.root_token
-            and not registration.capture
+            and registration.delivery in {"live", "unknown"}
         )
+        playing_audio = live_audio and registration.token == registration.root_token and not registration.capture
         try:
             if playing_audio:
                 server.MEDIA_REGISTRY.begin_playing_relay(registration.token)
@@ -873,16 +873,24 @@ def handle_media_relay(handler, server, method: str, token: str, *, dash_query: 
                     )
                     _copy_relay_body(handler, server, upstream, available=True, aligner=aligner, stripper=stripper)
                     return None
+                lengths = upstream.response.headers.get_all("Content-Length", [])
+                length = lengths[0].strip(" \t") if lengths and not upstream.response.chunked else None
+                if length is not None and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,20}", length)):
+                    raise ApiError(HTTPStatus.BAD_GATEWAY, "INVALID_UPSTREAM_LENGTH", "Media source returned an invalid length.")
                 handler.send_response(upstream.response.status)
                 handler.send_header("Content-Type", content_type)
                 handler._send_upstream_safety_headers()
-                for name in ("Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag", "Content-Encoding"):
+                if length is not None:
+                    handler.send_header("Content-Length", length)
+                for name in ("Content-Range", "Accept-Ranges", "Last-Modified", "ETag", "Content-Encoding"):
+                    if length is None and name == "Accept-Ranges":
+                        continue
                     value = upstream.response.getheader(name)
                     if value and len(value) <= 2048 and not re.search(r"[\r\n\0]", value):
                         handler.send_header(name, value)
                 handler.send_header("Cache-Control", "no-store")
                 handler.send_header("X-Request-ID", getattr(handler, "request_id", server.new_request_id()))
-                if not upstream.response.getheader("Content-Length"):
+                if length is None:
                     handler.send_header("Connection", "close")
                     handler.close_connection = True
                 handler.end_headers()
@@ -894,7 +902,10 @@ def handle_media_relay(handler, server, method: str, token: str, *, dash_query: 
                     dash=dash_query is not None, range_value=range_value,
                 )
                 # Live audio needs its first bytes without a full 64 KiB read.
-                available = playing_audio and not is_manifest and 200 <= upstream.response.status < 300
+                available = (
+                    (playing_audio or (live_audio and registration.capture))
+                    and not is_manifest and 200 <= upstream.response.status < 300
+                )
                 _copy_relay_body(handler, server, upstream, available=available, aligner=aligner)
                 return None
             finally:

@@ -3,7 +3,7 @@ import { containerTarget } from '../lib/eq-computer-pins.js';
 import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
 import { attachCollectionDrag } from '../lib/computer-selection.js';
 import { computerCover, computerCoverToken, mountAlbumPage } from './computer-albums.js';
-import { folderCoverSource, folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
+import { folderCoverSource, folderPlaybackEntries, mountFolderSongs, mountGroupedSongs, onFolderSpaceDoubleClick } from './computer-browse.js';
 import { ALPHA_INDEX_WIDTH } from './computer-alpha-scrubber.js';
 
 // Below this results-area width the rail is dropped: tiles go full width and a
@@ -703,11 +703,15 @@ export function mountComputerMusicPanel(layout, {
     }
   }
 
+  onFolderSpaceDoubleClick(panel, (event) => {
+    if (shownType === 'folder' && parents.length) back(event);
+  });
+
   function back(event) {
     if (!parents.length || !item.parent) return;
     const saved = parents.pop();
     const parent = find('folder', saved.parentKey || item.parent.key) || item.parent;
-    if (event?.pointerType || event?.detail > 0) {
+    if (event?.type === 'dblclick' || event?.pointerType || event?.detail > 0) {
       // Restore the view without focusing a row and revealing its EQ control.
       show(parent, { ...saved, key: undefined });
       (backButton.hidden ? panel : backButton).focus({ preventScroll: true });

@@ -1289,6 +1289,38 @@ class CacheAndServiceTests(unittest.TestCase):
 
 
 class AssetTests(unittest.TestCase):
+    def test_song_cover_relay_confines_the_initial_target_redirects_and_cache(self) -> None:
+        url = "https://is1-ssl.mzstatic.com/cover.png"
+        outside = "https://images.example.test/cover.png"
+
+        class RedirectConnector(FakeConnector):
+            def with_target_policy(self, policy):
+                checked = super().with_target_policy(policy)
+
+                def open_checked(initial, **kwargs):
+                    checked.resolve(initial)
+                    return FakeConnector.open(checked, outside, **kwargs)
+
+                checked.open = open_checked
+                return checked
+
+        with tempfile.TemporaryDirectory() as directory:
+            connector = RedirectConnector({url: response(200, PNG_1X1, "image/png")})
+            registry = AssetRegistry(Path(directory), connector=connector)
+            scope = {"source_id": "song-art", "item_id": "Test song"}
+            for unsafe in (outside, url.replace("https:", "http:"), url.replace(".com/", ".com:8443/"),
+                           url.replace(".com/", ".com.example.test/")):
+                with self.subTest(unsafe=unsafe), self.assertRaises(CatalogError) as rejected:
+                    registry.register({"url": unsafe, **scope})
+                self.assertEqual(rejected.exception.code, "ASSET_TARGET_REJECTED")
+            generic = registry.register({"url": url, **{**scope, "source_id": "gpodder"}})
+            self.assertEqual(registry.read(generic.token).data, PNG_1X1)
+            cover = registry.register({"url": url, **scope})
+            with self.assertRaises(CatalogError) as redirect:
+                registry.read(cover.token)
+            self.assertEqual(redirect.exception.code, "CATALOG_TARGET_REJECTED")
+            self.assertEqual([call[0] for call in connector.calls], [url])
+
     def test_mime_magic_dimensions_and_size_are_enforced(self) -> None:
         self.assertEqual(validate_image(PNG_1X1, "image/png"), (1, 1))
         for data, mime, code in (

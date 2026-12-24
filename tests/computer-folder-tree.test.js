@@ -11,12 +11,13 @@ import { clearComputerDragPayload, COMPUTER_DRAG_TYPE } from '../src/lib/compute
 import { renderComputer } from '../src/modes/computer.js';
 import { COMPUTER_FOLDER_ORDER_KEY, resetFolderOrderCache, setFolderOrder } from '../src/lib/computer-folder-order.js';
 import { getComputerFolderName, setComputerFolderName } from '../src/lib/computer-folder-names.js';
-import { FakeElement } from './helpers/fake-dom.js';
+import { FakeElement, closestTagOrClass } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
 const idle = { scanning: false, phase: 'idle', ffprobe: true, revision: 1 };
 
 class Node extends FakeElement {
+  closest = closestTagOrClass;
   style = {
     setProperty(name, value) { this[name] = value; },
     removeProperty(name) { delete this[name]; },
@@ -289,6 +290,27 @@ test('a folder icon expands indented tracks in place and the folder name still d
   assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
   assert.equal(rowTitled(panel, 'Alpha').getAttribute('data-tree-depth'), '2');
   assert.equal(rowTitled(panel, 'Beta').getAttribute('data-tree-depth'), '2');
+});
+
+test('double-clicking blank space goes up one music folder without focusing a row', t => {
+  const { host, doc, flushFrame } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  event(labelled(panel, 'Open Weathered'));
+  const back = labelled(panel, 'Back to Creed');
+  event(back, 'dblclick');
+  event(klass(panel, 'computer-folder-sort'), 'dblclick');
+  event(rowTitled(panel, 'Disc'), 'dblclick');
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
+  event(regions(panel, 'Folder songs'), 'dblclick', { button: 2 });
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
+  event(regions(panel, 'Folder songs'), 'dblclick', { detail: 2 });
+  flushFrame();
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
+  assert.equal(doc.activeElement, panel);
+  assert.equal(rowTitled(panel, 'Weathered').contains(doc.activeElement), false);
+  event(panel, 'dblclick');
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
 });
 
 test('pointer Back restores the folder tree without leaving focus on a row and its EQ control', (t) => {

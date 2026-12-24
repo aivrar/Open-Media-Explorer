@@ -1,15 +1,16 @@
 /**
- * About — what World Media is, where its content comes from, and the
+ * About - what World Media is, where its content comes from, and the
  * isolation/privacy guarantees the build makes.
  *
- * Pure DOM, no fetches. Information here is curated, not crawled — counts
+ * Pure DOM, no fetches. Information here is curated. Source counts
  * shown are reference values; live counts live in Library's sidebar.
  */
 
+import { bindTourReplay } from '../lib/guided-tour.js';
 import { SOURCES, getSourceColor } from '../lib/sources.js';
 import { PROCESSOR_EXTRAS_RELEASED } from '../lib/processor-budget.js';
 
-const VERSION = '0.2.91';
+const VERSION = '0.2.92';
 const PROJECT_URL = 'https://github.com/aivrar/Open-Media-Explorer';
 
 export function renderAbout(host) {
@@ -23,8 +24,9 @@ export function renderAbout(host) {
             Radio, live TV, podcasts, public archives, and independent media in one portable player.
           </p>
           <a class="about-project-link" href="${PROJECT_URL}" target="_blank" rel="noopener noreferrer">
-            View World Media on GitHub <span aria-hidden="true">↗</span>
+            View World Media on GitHub <span aria-hidden="true">\u2197</span>
           </a>
+          <button class="btn" type="button" data-act="guided-tour">Replay guided tour</button>
         </header>
 
         <section class="about-section">
@@ -61,7 +63,7 @@ export function renderAbout(host) {
                   <span class="about-source-dot" style="background:${getSourceColor(s.id)}"></span>
                   <h3>${escape(s.displayName)}</h3>
                 </div>
-                <div class="about-source-types">${escape(s.types.join(' / '))} · ${escape(s.capabilities.join(' · '))}</div>
+                <div class="about-source-types">${escape(s.types.join(' / '))} \xb7 ${escape(s.capabilities.join(' \xb7 '))}</div>
                 <p class="about-source-blurb">${escape(s.description)}</p>
                 <dl class="about-source-meta">
                   <dt>Home</dt><dd><a href="${s.homepage}" target="_blank" rel="noopener">${escape(stripScheme(s.homepage))}</a></dd>
@@ -77,6 +79,8 @@ export function renderAbout(host) {
           <ul class="about-bullets">
             <li><strong>No accounts.</strong> Nothing to sign up for. There is no remote World Media account service.</li>
             <li><strong>No telemetry.</strong> The app does not phone home. It does not collect usage data.</li>
+            <li><strong>Song cover art.</strong> Now Playing can send the announced artist and song title to
+              Apple via the local proxy to find a cover. Turn off Song cover art under Display to stop lookups.</li>
             <li><strong>No API keys.</strong> All listed sources are accessed using public, anonymous endpoints.</li>
             <li>
               <strong>Bounded same-origin relays.</strong> Catalog metadata crosses an HTTPS-only,
@@ -95,8 +99,8 @@ export function renderAbout(host) {
           <h2>Licenses</h2>
           <p>
             The World Media app itself is open source under the MIT license.
-            Content from the listed sources retains its original license — check each
-            item’s metadata for specifics. The app surfaces license info on every
+            Content from the listed sources retains its original license \u2014 check each
+            item\u2019s metadata for specifics. The app surfaces license info on every
             card via the source badge and the detail panel.
           </p>
           <p>
@@ -129,7 +133,7 @@ export function renderAbout(host) {
                 software without specific prior written permission.</li>
             </ul>
             <p>THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-              “AS IS” AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+              \u201cAS IS\u201d AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
               LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
               A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
               HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
@@ -199,7 +203,7 @@ export function renderAbout(host) {
             <span class="about-build-line">Runtime: bundled Python + localhost HTTP server + WebView2 shell.</span>
           </p>
           <p class="about-updates-note">
-            Check for updates often — new features, stream fixes, and polish arrive regularly.
+            Check for updates often \u2014 new features, stream fixes, and polish arrive regularly.
             Open <strong>Settings &gt; Updates</strong> and click <strong>Check for updates</strong>,
             or visit <a href="${PROJECT_URL}/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.
           </p>
@@ -208,6 +212,7 @@ export function renderAbout(host) {
       </div>
     </div>
   `;
+  bindTourReplay(host);
   showVisualizerCredits(host);
 }
 

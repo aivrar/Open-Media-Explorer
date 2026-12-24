@@ -20,6 +20,8 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  *     tunerFavoritesOnly: bool,
  *     tunerToneKnobs: bool,
  *     tunerStations: bool,
+ *     guidedTourSeen: bool,   // completed or skipped
+ *     nowPlayingSongArt: bool,   // live song covers, default on
  *     nowPlayingSurprise: bool,
  *     showTechnicalDetails: bool,
  *     videoSize: 'normal' | 'large',
@@ -221,6 +223,8 @@ const DEFAULT_SETTINGS = {
   nowPlayingSurprise: false,
   nowPlayingShowSurprise: false,
   nowPlayingWikipedia: true,
+  nowPlayingSongArt: true,
+  guidedTourSeen: false,
   nowPlayingWideWaveform: false,
   libraryCardSize: 'default',
   hideFavoriteMoveButtons: false,
@@ -332,6 +336,8 @@ export function normalizeSettings(value) {
     nowPlayingSurprise: source.nowPlayingSurprise === true,
     nowPlayingShowSurprise: source.nowPlayingShowSurprise === true,
     nowPlayingWikipedia: source.nowPlayingWikipedia !== false,
+    nowPlayingSongArt: source.nowPlayingSongArt !== false,
+    guidedTourSeen: source.guidedTourSeen === true,
     nowPlayingWideWaveform: source.nowPlayingWideWaveform === true,
     libraryCardSize: normalizeLibraryCardSize(source.libraryCardSize),
     hideFavoriteMoveButtons: source.hideFavoriteMoveButtons === true,

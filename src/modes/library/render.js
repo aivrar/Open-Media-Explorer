@@ -12,7 +12,7 @@
  */
 
 import { retireStationEq, stationEqControl } from './eq-pins.js';
-import { isEqPresetDrag } from '../../lib/eq-quick-menu.js';
+import { closeEqQuickMenu, isEqPresetDrag } from '../../lib/eq-quick-menu.js';
 import {
   getState, isFavorite, isLocalFileFavorite, addFavorite, removeFavorite, moveFavorite,
   favoriteGroupMoves, moveFavoriteGroup, moveFavoriteGroupTo,
@@ -23,7 +23,7 @@ import { isWebBookmarkItem } from '../../lib/browser-client.js';
 import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups.js';
 import { syncFavoriteTitles } from './favorite-titles.js';
 import { startReorderScroll } from './reorder-scroll.js';
-import { buildCategoryButton, closeDetachedCategoryMenu, updateCategoryButton } from './card-category.js';
+import { buildCategoryButton, closeCategoryMenu, closeDetachedCategoryMenu, updateCategoryButton } from './card-category.js';
 import {
   canonicalArtworkUrl, computerItemArtSource, getComputerArtEpoch, isArtworkRelayUrl, isStationImageSource,
   playlistCoverSourceFor, stationImageSourceFor,
@@ -1616,6 +1616,18 @@ function renderCard(item, opts = {}) {
     } },
   });
   card.__item = item;
+  card.addEventListener('contextmenu', (event) => {
+    if (event.defaultPrevented) return;
+    const target = event.target;
+    const button = target.closest?.('button');
+    if ((button && button !== openButton) || target.closest?.(
+      '.card-eq, .computer-eq, .card-cat-btn, .card-fav-btn, .card-category, .card-order, input, textarea, select, a',
+    )) return;
+    event.preventDefault();
+    closeEqQuickMenu();
+    closeCategoryMenu({ restoreFocus: false });
+    openDetail(card.__item, { focus: true });
+  });
 
   const thumb = el('div', { className: 'card-thumb' });
   const placeholder = el('div', { className: 'placeholder' });

@@ -1,5 +1,16 @@
 /** Lightweight DOM and media doubles for deterministic player unit tests. */
 
+// For event delegation in the card and folder DOM doubles.
+export function closestTagOrClass(selectors) {
+  const parts = selectors.split(',').map(s => s.trim());
+  for (let node = this; node; node = node.parentElement || node.parentNode) {
+    if (parts.some(s => s.startsWith('.')
+      ? node.className?.split(/\s+/).includes(s.slice(1)) || node.classList?.contains(s.slice(1))
+      : node.tagName === s.toUpperCase())) return node;
+  }
+  return null;
+}
+
 export class FakeClassList {
   constructor() { this.values = new Set(); }
   add(...names) { names.forEach((name) => this.values.add(name)); }

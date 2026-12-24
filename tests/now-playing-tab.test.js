@@ -1217,6 +1217,166 @@ test('the empty state hides Open in Tuner live and keeps Open Library', () => {
   h.view.destroy();
 });
 
+test('song covers use an isolated relay and restore both station images on changes', async t => {
+  const pending = [];
+  const logo = '/api/v1/assets/station_logo_000123';
+  const cover = '/api/v1/assets/album_cover_000123';
+  const item = radio({ thumbnail: logo });
+  const h = harness({ item, playing: true, title: 'Miles Davis - So What', extra: {
+    fetchSongArtwork(query, { signal }) {
+      return new Promise(resolve => pending.push({ query, signal, resolve }));
+    },
+    async resolveArtwork(target, { signal }) {
+      assert.ok(signal);
+      assert.notEqual(target, item);
+      assert.match(target.thumbnail, /^https:/);
+      target.thumbnail = cover;
+    },
+  } });
+  t.after(() => h.view.destroy());
+  const announce = title => {
+    h.state.nowPlaying = title ? { itemId: item.id, title } : null;
+    h.bus.emit(NOW_PLAYING_EVENT, h.state.nowPlaying);
+  };
+  const pair = url => {
+    for (const img of [h.view.parts.artImg, h.view.parts.backdropImg]) assert.equal(img.getAttribute('src'), url);
+    assert.equal(item.thumbnail, logo);
+  };
+  await settle();
+  pair(logo);
+  announce('Miles Davis - So What');
+  assert.equal(pending.length, 1);
+  announce('Nina Simone - Sinnerman');
+  assert.ok(pending[0].signal.aborted);
+  pending[0].resolve('https://a.mzstatic.com/old');
+  await settle();
+  pair(logo);
+  pending[1].resolve('https://a.mzstatic.com/new');
+  await settle();
+  pair(cover);
+  assert.deepEqual(h.loads.map(load => load.source), [logo, cover]);
+  announce(null);
+  pair(logo);
+  announce('Other - Song');
+  pending[2].resolve(null);
+  await settle();
+  pair(logo);
+  announce('Other - Next');
+  h.state.settings.nowPlayingSongArt = false;
+  h.bus.emit('settings-change', h.state.settings);
+  assert.ok(pending[3].signal.aborted);
+  announce('Other - Disabled');
+  assert.equal(pending.length, 4);
+  h.state.settings.nowPlayingSongArt = true;
+  h.bus.emit('settings-change', h.state.settings);
+  h.state.item = radio({ id: 'other', thumbnail: logo });
+  h.bus.emit('current-item', h.state.item);
+  assert.ok(pending[4].signal.aborted);
+  await settle();
+  pair(logo);
+  h.state.nowPlaying = { itemId: 'other', title: 'Artist - Song' };
+  h.bus.emit(NOW_PLAYING_EVENT, h.state.nowPlaying);
+  h.view.destroy();
+  assert.ok(pending[5].signal.aborted);
+});
+
+test('switching from a song cover to live TV restores logo sizing without fetching TV song art', async t => {
+  const logo = '/api/v1/assets/television_logo_0123';
+  const fetchSongArtwork = t.mock.fn(async () => 'https://a.mzstatic.com/song');
+  const h = harness({
+    item: radio({ thumbnail: logo }), playing: true, title: 'Miles Davis - So What',
+    resolveTo: '/api/v1/assets/album_cover_000123', extra: { fetchSongArtwork },
+  });
+  t.after(() => h.view.destroy());
+  await settle();
+  assert.ok(!h.view.parts.art.classList.contains('is-logo'));
+  h.state.item = radio({ id: 'tv', type: 'tv', thumbnail: logo });
+  h.state.nowPlaying = { itemId: 'tv', title: 'News - Headlines' };
+  h.bus.emit('current-item', h.state.item);
+  await settle();
+  assert.ok(h.view.parts.art.classList.contains('is-logo'));
+  assert.equal(h.view.parts.artImg.getAttribute('src'), logo);
+  assert.equal(h.view.parts.backdropImg.getAttribute('src'), logo);
+  assert.equal(fetchSongArtwork.mock.callCount(), 1);
+});
+
+test('a pending cover decode cannot overwrite Computer art or start a lookup for podcast audio', async t => {
+  const logo = '/api/v1/assets/station_logo_000123';
+  const cover = '/api/v1/assets/album_cover_000123';
+  const local = makeComputerItem({ id: 'local-track', kind: 'audio', ext: 'flac' });
+  const fetchSongArtwork = t.mock.fn(async () => 'https://a.mzstatic.com/song');
+  let finishCover;
+  let coverSignal;
+  const h = harness({
+    item: radio({ thumbnail: logo }), playing: true, title: 'Miles Davis - So What',
+    resolveTo: cover, extra: { fetchSongArtwork },
+    async loadImage(image, source, { signal }) {
+      if (source === cover) {
+        coverSignal = signal;
+        await new Promise(resolve => { finishCover = resolve; });
+      }
+      image.setAttribute('src', source);
+    },
+  });
+  t.after(() => h.view.destroy());
+  await settle();
+  assert.ok(finishCover);
+  h.state.item = local;
+  h.bus.emit('current-item', local);
+  assert.ok(coverSignal.aborted);
+  finishCover();
+  await settle();
+  assert.notEqual(h.view.parts.artImg.getAttribute('src'), cover);
+  assert.notEqual(h.view.parts.backdropImg.getAttribute('src'), cover);
+  for (const item of [
+    radio({ source: 'gpodder', type: 'audio', thumbnail: logo }),
+    radio({ delivery: 'on-demand', thumbnail: logo }),
+  ]) {
+    h.state.item = item;
+    h.state.nowPlaying = { itemId: item.id, title: 'Artist - Episode' };
+    h.bus.emit('current-item', item);
+    await settle();
+    assert.equal(h.view.parts.artImg.getAttribute('src'), logo);
+  }
+  assert.equal(fetchSongArtwork.mock.callCount(), 1);
+});
+
+test('a late logo waits behind the song cover and a failed replacement leaves it visible', async t => {
+  const logo = '/api/v1/assets/late_logo_00012345';
+  const cover = '/api/v1/assets/album_cover_000123';
+  let finishLogo;
+  let fail = false;
+  const h = harness({
+    item: radio({ thumbnail: logo }), playing: true, title: 'Miles Davis - So What',
+    extra: {
+      fetchSongArtwork: async () => 'https://a.mzstatic.com/song',
+      resolveArtwork: async target => { target.thumbnail = cover; },
+    },
+    async loadImage(image, source) {
+      if (source === logo) await new Promise(resolve => { finishLogo = resolve; });
+      if (fail) throw new Error('missing image');
+      image.setAttribute('src', source);
+    },
+  });
+  t.after(() => h.view.destroy());
+  const { artImg, backdropImg } = h.view.parts;
+  await settle();
+  assert.equal(artImg.getAttribute('src'), cover);
+  finishLogo();
+  await settle();
+  assert.equal(artImg.getAttribute('src'), cover);
+  h.state.settings.nowPlayingSongArt = false;
+  h.bus.emit('settings-change', h.state.settings);
+  assert.equal(artImg.getAttribute('src'), logo);
+  assert.equal(backdropImg.getAttribute('src'), logo);
+  fail = true;
+  h.state.settings.nowPlayingSongArt = true;
+  h.bus.emit('settings-change', h.state.settings);
+  await settle();
+  assert.equal(artImg.getAttribute('src'), logo);
+  assert.equal(backdropImg.getAttribute('src'), logo);
+});
+
 test('a playing station: large picture, name, category, song with star and Copy, details and the large meter', async () => {
   const item = radio();
   const groups = { groupOf: () => 'g1', nameOf: () => 'Evening' };
@@ -2977,11 +3137,15 @@ test('Display uses concise labels and switches Details and Wiki at once', (t) =>
   const children = optionsPanel.all();
   assert.deepEqual(children.filter(el => el.tagName === 'H3').map(el => el.children[0]?.textContent || el.textContent),
     ['Background', 'Artwork', 'Display']);
-  assert.deepEqual(children.filter(el => el.tagName === 'LABEL').slice(-4).map(el => el.textContent),
-    ['Details', 'Wiki', 'Surprise me', 'Wide waveform']);
+  assert.deepEqual(children.filter(el => el.tagName === 'LABEL').slice(-5).map(el => el.textContent),
+    ['Details', 'Song cover art', 'Wiki', 'Surprise me', 'Wide waveform']);
   assert.ok(!children.some(el => el.textContent === 'Show' || el.className === 'np-opt-desc'));
   assert.equal(options.detailsSwitch.checked, true);
   assert.equal(options.wikiSwitch.checked, true);
+  assert.equal(options.songArtSwitch.checked, true);
+  options.songArtSwitch.checked = false;
+  options.songArtSwitch.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingSongArt, false);
   assert.equal(details.hidden, false);
   options.detailsSwitch.checked = false;
   options.detailsSwitch.dispatchEvent(new Event('change'));
@@ -2998,7 +3162,7 @@ test('Display uses concise labels and switches Details and Wiki at once', (t) =>
   assert.equal(details.hidden, false);
   h.deps.saveSettings({ nowPlayingDetails: false, nowPlayingShowSurprise: true, nowPlayingWideWaveform: true });
   options.reset.click();
-  assert.ok(options.detailsSwitch.checked && options.wikiSwitch.checked);
+  assert.ok(options.detailsSwitch.checked && options.wikiSwitch.checked && options.songArtSwitch.checked);
   assert.ok(!options.showSurpriseSwitch.checked && !options.wideWaveformSwitch.checked);
 });
 

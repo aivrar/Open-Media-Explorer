@@ -22,13 +22,14 @@ import {
 } from '../src/lib/state.js';
 import { renderComputer } from '../src/modes/computer.js';
 import { computerAnchorTop, computerWindow, mountComputerWindow } from '../src/modes/computer-window.js';
-import { FakeElement } from './helpers/fake-dom.js';
+import { FakeElement, closestTagOrClass } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
 const idle = { scanning: false, phase: 'idle', ffprobe: true, revision: 1 };
 const settle = () => new Promise(setImmediate);
 
 class Node extends FakeElement {
+  closest = closestTagOrClass;
   style = { setProperty(name, value) { this[name] = value; } };
   dataset = {};
   scrollTop = 0;
@@ -697,6 +698,24 @@ test('videos show episodes, lengths, sizes and quality including the optional co
   ui.emit('mode-change', 'library');
   ui.mount();
   assert.ok(isVisible(labelled(ui.host, 'Search videos')));
+});
+
+test('only blank space goes back in an open video folder without focusing its origin card', t => {
+  const { host, doc, play } = setup(t, { items: [video('Film')] });
+  event(text(host, 'Videos 1'));
+  select(host, 'Video view', 'folders');
+  event(cardsOf(host)[0]);
+  const back = text(host, 'Back');
+  event(back, 'dblclick');
+  event(klass(host, 'computer-detail-header'), 'dblclick');
+  event(klass(host, 'computer-inline-header'), 'dblclick');
+  event(tableRows(host)[0], 'dblclick');
+  assert.equal(play.mock.callCount(), 1);
+  assert.equal(text(host, 'Back'), back);
+  event(klass(host, 'computer-album-page'), 'dblclick');
+  assert.equal(text(host, 'Back'), undefined);
+  assert.ok(cardsOf(host).length);
+  assert.equal(doc.activeElement, klass(host, 'computer-results'));
 });
 
 test('All videos, Movies and Folders pass a dimmed row and its error to playback', (t) => {

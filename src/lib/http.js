@@ -9,13 +9,14 @@
 import { noteOutsideAnswer } from './connection-evidence.js';
 
 function rewriteForProxy(url) {
+  if (url.startsWith('/api/v1/proxy?url=')) return url;
   const prefix = (typeof window !== 'undefined' && window.WORLDMEDIA_PROXY) || '';
   if (!prefix) return null;
   return prefix + encodeURIComponent(url);
 }
 
 const DEFAULT_HEADERS = {
-  'User-Agent': 'WorldMediaWindows/0.2.91',
+  'User-Agent': 'WorldMediaWindows/0.2.92',
   Accept: 'application/json, text/plain, */*',
 };
 
@@ -260,7 +261,7 @@ function looksLikeHtmlOrXml(text, contentType) {
 function acceptsJsonContentType(contentType) {
   const type = String(contentType || '').split(';', 1)[0].trim().toLowerCase();
   return !type || type === 'application/json' || type === 'text/json'
-    || type.endsWith('+json') || type === 'application/javascript' || type === 'text/plain';
+    || type.endsWith('+json') || type === 'application/javascript' || type === 'text/javascript' || type === 'text/plain';
 }
 
 async function request(url, options = {}, responseKind = 'json') {

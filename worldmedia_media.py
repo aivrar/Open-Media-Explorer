@@ -36,7 +36,7 @@ DEFAULT_TTL_SECONDS = 6 * 60 * 60
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.2.91"
+RELAY_USER_AGENT = "WorldMediaWindows/0.2.92"
 # One root may hold at most half the registry, so a full-length VOD movie with
 # multiple video renditions, separate audio, and WebVTT subtitles still fits.
 MAX_CHILDREN_PER_ROOT = 12288
@@ -1247,7 +1247,7 @@ class MediaRegistry:
             return registration
 
     def _renew_live_locked(self, root_token: str, now: float) -> None:
-        """Slide a live root's lease on use: every relay request looks its token up.
+        """Slide a live or recording root's lease on use.
 
         Once less than half of live_ttl_seconds is left, the root, its children
         and its DASH templates all move to now + live_ttl_seconds together, so a
@@ -1257,10 +1257,13 @@ class MediaRegistry:
         _prune_locked skips them because expires_at no longer matches.
         """
         root = self._entries.get(root_token)
-        if (root is None or root.delivery != "live" or root.released or root.expires_at <= now
-                or root.expires_at - now >= self.live_ttl_seconds / 2):
+        if (root is None or root.released or root.expires_at <= now
+                or not (root.delivery == "live" or (root.capture and root.delivery == "unknown"))):
             return
-        deadline = now + self.live_ttl_seconds
+        ttl = self.live_ttl_seconds
+        if root.expires_at - now >= ttl / 2:
+            return
+        deadline = now + ttl
         for registration in self._entries.values():
             if registration.root_token == root_token:
                 registration.expires_at = deadline
@@ -1819,6 +1822,8 @@ class MediaRegistry:
             entry = self._entries.get(token)
             if entry is not None:
                 entry.capture = True
+                if entry.root_token == token:
+                    self._renew_live_locked(token, time.time())
 
     def _live_root_locked(self, token: str, now: float) -> MediaRegistration | None:
         root = self._entries.get(token)
@@ -1919,7 +1924,12 @@ class MediaRegistry:
     def expire_item(self, item_id: str, *, grace_seconds: float = 5.0) -> None:
         deadline = time.time() + max(0.0, min(float(grace_seconds), 30.0))
         with self._lock:
-            roots = {entry.root_token for entry in self._entries.values() if entry.item_id == item_id}
+            # Playback changes must leave the recording's independent root
+            # and all its children alive until the job calls release_root().
+            roots = {
+                entry.token for entry in self._entries.values()
+                if entry.token == entry.root_token and entry.item_id == item_id and not entry.capture
+            }
             self._expire_roots_locked(roots, deadline)
 
     def clear(self) -> None:

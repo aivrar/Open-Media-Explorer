@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.91. Learn to install the app, browse ten public sources,
+It covers version 0.2.92. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,16 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.91
+## New in 0.2.16 to 0.2.92
+
+- **Fast MP3 Radio, Resilient Recording, Right-Click Edit, Song Cover Art, Double-Click Back & Guided Tour (v0.2.92):**
+  MP3 radio streams align onto clean frame boundaries for faster startup, live
+  audio recordings stream without 64 KiB stalls and recover from network/HTTP
+  glitches, right-clicking a station card opens Details/Edit without starting
+  playback, Now Playing optionally displays live song cover art (with a
+  station-logo toggle), double-clicking empty space in Computer Folders moves
+  up a level, and brand-new profiles get a skippable Guided Tour (replayable
+  from Settings or About).
 
 - **Computer Recently Added Deduplication & Folder Back Focus Fixes (v0.2.91):**
   `Recently added` music albums and movies now deduplicate online/offline copies

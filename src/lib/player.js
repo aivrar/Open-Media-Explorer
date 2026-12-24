@@ -2736,9 +2736,11 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   repositionEqQuickMenu();
   // A toast, menu or detail pane behind the fullscreen top layer cannot
   // obscure it. Conversely an unrelated fullscreen stage owns the screen.
-  const blocked = !fullscreen && (mode === 'browser' || mode === 'settings' || Boolean(narrowDetail)
-    || Boolean(full && full !== document.documentElement && !full.contains?.(dock))
-    || Boolean(dock && mpvOverlayOpen(dock)));
+  const blocked = fullscreen
+    ? Boolean(document.querySelector?.('dialog.guided-tour-modal[open]'))
+    : mode === 'browser' || mode === 'settings' || Boolean(narrowDetail)
+      || Boolean(full && full !== document.documentElement && !full.contains?.(dock))
+      || Boolean(dock && mpvOverlayOpen(dock));
   dock?.toggleAttribute?.('data-mpv-blocked', blocked);
   if (blocked || !dock || !video || dock.hidden || video.hidden || (mpvOpening && !mpvOpening.ready)) {
     dock?.toggleAttribute?.('data-mpv-clipped', false);

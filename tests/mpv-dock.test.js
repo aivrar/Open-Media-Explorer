@@ -240,6 +240,16 @@ test('embedded MPV dock and native surface', async t => {
       dpr: 1, viewport_w: 1200, viewport_h: 800, controls_w: 32, controls_h: 32 };
     assert.deepEqual(player.readMpvStageBounds(), full);
     assert.deepEqual(bounds.at(-1), { action: 'bounds', ...full });
+    const query = document.querySelector;
+    document.querySelector = selector => selector === 'dialog.guided-tour-modal[open]' ? {} : query?.call(document, selector);
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+    assert.equal(player.readMpvStageBounds().visible, false);
+    assert.equal(bounds.at(-1).visible, false);
+    document.querySelector = query;
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+    assert.deepEqual(bounds.at(-1), { action: 'bounds', ...full });
     document.fullscreenElement = null;
     document.dispatchEvent(new Event('fullscreenchange'));
     await settle();

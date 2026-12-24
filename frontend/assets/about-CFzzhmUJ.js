@@ -1,5 +1,5 @@
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/about-credits-load-BdJ5cVBr.js","assets/scenes-BhjMQjh9.js","assets/preload-helper-Cwb9H5Wa.js","assets/shader-math-CCtUS5qX.js"])))=>i.map(i=>d[i]);
-import{i as u,n as p}from"./sources-BVN0osww.js";import"./processor-budget-CxltLoGI.js";import{t as m}from"./preload-helper-Cwb9H5Wa.js";var g="0.2.91",l="https://github.com/aivrar/Open-Media-Explorer";function R(t){t.innerHTML=`
+import{Wn as u}from"./index-BzydVtIs.js";import{i as p,n as g}from"./sources-BsAIsE14.js";import"./tuner-background-BVFn9568.js";import{t as m}from"./preload-helper-Cwb9H5Wa.js";var b="0.2.92",l="https://github.com/aivrar/Open-Media-Explorer";function O(t){t.innerHTML=`
     <div class="about-root">
       <div class="about-page">
 
@@ -11,6 +11,7 @@ import{i as u,n as p}from"./sources-BVN0osww.js";import"./processor-budget-CxltL
           <a class="about-project-link" href="${l}" target="_blank" rel="noopener noreferrer">
             View World Media on GitHub <span aria-hidden="true">↗</span>
           </a>
+          <button class="btn" type="button" data-act="guided-tour">Replay guided tour</button>
         </header>
 
         <section class="about-section">
@@ -41,17 +42,17 @@ import{i as u,n as p}from"./sources-BVN0osww.js";import"./processor-budget-CxltL
             Click the home link to visit the source directly.
           </p>
           <div class="about-sources">
-            ${p.map(e=>`
+            ${g.map(e=>`
               <article class="about-source" data-source="${e.id}">
                 <div class="about-source-head">
-                  <span class="about-source-dot" style="background:${u(e.id)}"></span>
-                  <h3>${o(e.displayName)}</h3>
+                  <span class="about-source-dot" style="background:${p(e.id)}"></span>
+                  <h3>${s(e.displayName)}</h3>
                 </div>
-                <div class="about-source-types">${o(e.types.join(" / "))} · ${o(e.capabilities.join(" · "))}</div>
-                <p class="about-source-blurb">${o(e.description)}</p>
+                <div class="about-source-types">${s(e.types.join(" / "))} · ${s(e.capabilities.join(" · "))}</div>
+                <p class="about-source-blurb">${s(e.description)}</p>
                 <dl class="about-source-meta">
-                  <dt>Home</dt><dd><a href="${e.homepage}" target="_blank" rel="noopener">${o(I(e.homepage))}</a></dd>
-                  <dt>Rights</dt><dd>${o(e.rightsNote)}</dd>
+                  <dt>Home</dt><dd><a href="${e.homepage}" target="_blank" rel="noopener">${s(v(e.homepage))}</a></dd>
+                  <dt>Rights</dt><dd>${s(e.rightsNote)}</dd>
                 </dl>
               </article>
             `).join("")}
@@ -63,6 +64,8 @@ import{i as u,n as p}from"./sources-BVN0osww.js";import"./processor-budget-CxltL
           <ul class="about-bullets">
             <li><strong>No accounts.</strong> Nothing to sign up for. There is no remote World Media account service.</li>
             <li><strong>No telemetry.</strong> The app does not phone home. It does not collect usage data.</li>
+            <li><strong>Song cover art.</strong> Now Playing can send the announced artist and song title to
+              Apple via the local proxy to find a cover. Turn off Song cover art under Display to stop lookups.</li>
             <li><strong>No API keys.</strong> All listed sources are accessed using public, anonymous endpoints.</li>
             <li>
               <strong>Bounded same-origin relays.</strong> Catalog metadata crosses an HTTPS-only,
@@ -167,7 +170,7 @@ import{i as u,n as p}from"./sources-BVN0osww.js";import"./processor-budget-CxltL
             can stutter, and the picture's quality may drop again by itself when the limit is reached.
             The flash and brightness safety limits of the Visualizer are the same at every level.
           </p>
-          ${f()}
+          ${y()}
           <p>
             To go back, choose <strong>Low</strong> in Settings &gt; Processor use. It takes effect
             at once.
@@ -179,7 +182,7 @@ import{i as u,n as p}from"./sources-BVN0osww.js";import"./processor-budget-CxltL
         <section class="about-section">
           <h2>Version</h2>
           <p class="about-version">
-            World Media v${g}<br>
+            World Media v${b}<br>
             Windows-native desktop build.<br>
             <a href="${l}/releases" target="_blank" rel="noopener noreferrer">Release history and downloads</a><br>
             <span class="about-build-line">Runtime: bundled Python + localhost HTTP server + WebView2 shell.</span>
@@ -193,4 +196,4 @@ import{i as u,n as p}from"./sources-BVN0osww.js";import"./processor-budget-CxltL
 
       </div>
     </div>
-  `,E(t)}var b=Object.freeze(["At Balanced and High the Visualizer can also draw a Very high picture quality on large screens such as 2560 x 1440 (the heaviest scenes stay at High). At High, three of the simulations also start at a larger size at High quality.","No level shows more effects or overlays at once. It stays at three of each, because only combinations of up to three have been checked for flashes and brightness, and each one added multiplies the ways they can brighten together."]);function f(t=!0){return t?b.map(e=>`<p data-about-processor-extras>${o(e)}</p>`).join(""):""}var y="The Visualizer credits could not be loaded. They are also in the ",T="packaged third-party notices";function E(t,{load:e=()=>m(()=>import("./about-credits-load-BdJ5cVBr.js"),__vite__mapDeps([0,1,2,3])),doc:s=typeof document>"u"?null:document}={}){const a=t.querySelector("[data-about-credits-slot]");return!a||!s?Promise.resolve():Promise.resolve().then(e).then(({visualizerCredits:n})=>{a.isConnected&&a.replaceWith(n(s))}).catch(n=>{console.error("about: visualizer credits:",n);const i=s.createElement("section");i.className="about-section",i.setAttribute("data-about-credits-failed","");const d=s.createElement("p"),c=s.createElement("span");c.textContent=y;const r=s.createElement("a");r.setAttribute("href","/THIRD_PARTY_NOTICES.txt"),r.setAttribute("target","_blank"),r.setAttribute("rel","noreferrer"),r.textContent=T;const h=s.createElement("span");h.textContent=".",d.append(c,r,h),i.append(d),a.replaceChildren(i)})}function o(t){return String(t).replace(/[&<>"']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[e])}function I(t){return String(t).replace(/^https?:\/\//,"")}export{y as CREDITS_FAILED_TEXT,T as NOTICES_LINK_TEXT,b as PROCESSOR_EXTRAS_TEXT,f as processorExtrasParagraph,R as renderAbout,E as showVisualizerCredits};
+  `,u(t),I(t)}var f=Object.freeze(["At Balanced and High the Visualizer can also draw a Very high picture quality on large screens such as 2560 x 1440 (the heaviest scenes stay at High). At High, three of the simulations also start at a larger size at High quality.","No level shows more effects or overlays at once. It stays at three of each, because only combinations of up to three have been checked for flashes and brightness, and each one added multiplies the ways they can brighten together."]);function y(t=!0){return t?f.map(e=>`<p data-about-processor-extras>${s(e)}</p>`).join(""):""}var T="The Visualizer credits could not be loaded. They are also in the ",E="packaged third-party notices";function I(t,{load:e=()=>m(()=>import("./about-credits-load-BdJ5cVBr.js"),__vite__mapDeps([0,1,2,3])),doc:o=typeof document>"u"?null:document}={}){const a=t.querySelector("[data-about-credits-slot]");return!a||!o?Promise.resolve():Promise.resolve().then(e).then(({visualizerCredits:n})=>{a.isConnected&&a.replaceWith(n(o))}).catch(n=>{console.error("about: visualizer credits:",n);const i=o.createElement("section");i.className="about-section",i.setAttribute("data-about-credits-failed","");const d=o.createElement("p"),c=o.createElement("span");c.textContent=T;const r=o.createElement("a");r.setAttribute("href","/THIRD_PARTY_NOTICES.txt"),r.setAttribute("target","_blank"),r.setAttribute("rel","noreferrer"),r.textContent=E;const h=o.createElement("span");h.textContent=".",d.append(c,r,h),i.append(d),a.replaceChildren(i)})}function s(t){return String(t).replace(/[&<>"']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[e])}function v(t){return String(t).replace(/^https?:\/\//,"")}export{T as CREDITS_FAILED_TEXT,E as NOTICES_LINK_TEXT,f as PROCESSOR_EXTRAS_TEXT,y as processorExtrasParagraph,O as renderAbout,I as showVisualizerCredits};

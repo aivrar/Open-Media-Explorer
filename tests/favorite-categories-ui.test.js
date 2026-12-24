@@ -7,7 +7,7 @@ import { validateItem } from '../src/lib/item-model.js';
 import { libraryExportSelection, syncFavoritesActions } from '../src/modes/library/personal-controls.js';
 import { closeEqQuickMenu, openEqQuickMenu } from '../src/lib/eq-quick-menu.js';
 import { loadComputerEqPins, loadEqState, removeCustomEqPreset, saveEqState, setCustomEqPreset } from '../src/lib/eq-store.js';
-import { FakeElement } from './helpers/fake-dom.js';
+import { FakeElement, closestTagOrClass } from './helpers/fake-dom.js';
 import {
   assignFavoriteToGroup, createFavoriteGroup, deleteFavoriteGroup, FAVORITE_GROUPS_EVENT, favoriteGroupOf,
   getFavoriteGroups, UNCATEGORIZED,
@@ -40,6 +40,7 @@ const KEY = 'worldmedia.favgroups.v1';
 const card = (id, title = id, type = 'radio') => ({ id, title, type, source: 'radio-browser', __contentHidden: true });
 
 class Node extends FakeElement {
+  closest = closestTagOrClass;
   constructor(id = '', tag = 'div') {
     super(id, tag);
     this.parentNode = null;
@@ -1484,6 +1485,62 @@ function dropEq(node, id, accepted = true) {
   return document.getElementById('eq-pin-status')?.textContent;
 }
 
+test('right-click opens the current card details in Favorites, All Sources and My Playlists', async t => {
+  const radio = playable('FM', 'radio');
+  await resetPlaylistCacheForTests();
+  t.after(resetPlaylistCacheForTests);
+  await loadPlaylists(async () => ({ playlists: [{ id: 'town', name: 'Town', items: [radio] }] }));
+  withLibrary([radio], ({ state }) => {
+    const tile = cardNode(radio.id);
+    const before = state.currentItem;
+    const previousList = view.playlistId;
+    const context = (card, target, handled = false) => {
+      const event = new Event('contextmenu', { cancelable: true });
+      Object.defineProperty(event, 'target', { value: target });
+      if (handled) event.preventDefault();
+      card.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    for (const target of [tile.__star, tile.__categoryButton, tile.children.find(n => n.className === 'card-eq')]) {
+      assert.equal(context(tile, target), false);
+      assert.ok(!ui.detailPanel);
+    }
+    for (const tag of ['input', 'textarea', 'a', 'select', 'button', 'span']) {
+      const control = document.createElement(tag);
+      if (tag === 'span') control.className = 'computer-eq';
+      tile.append(control);
+      assert.equal(context(tile, control), false);
+      control.remove();
+    }
+    try {
+      assert.equal(context(tile, tile, true), true);
+      assert.ok(!ui.detailPanel);
+      assert.equal(context(tile, tile.__open), true);
+      assert.equal(view.detailItemId, radio.id);
+      closeDetail();
+      const refreshed = { ...radio, stream_url: 'https://recycled.example.org/radio' };
+      view.activeSource = 'all';
+      view.items = [refreshed];
+      renderResults();
+      const currentCard = cardNode(radio.id);
+      assert.equal(currentCard, tile);
+      assert.equal(currentCard.__item, refreshed);
+      assert.equal(context(currentCard, currentCard.__open), true);
+      assert.equal(view.detailItemId, refreshed.id);
+      closeDetail();
+      selectSource('playlists');
+      const playlistCard = ui.resultsHost.children.find(node => node.__item?.title === radio.title);
+      assert.ok(playlistCard);
+      assert.equal(context(playlistCard, playlistCard.__open), true);
+      assert.equal(view.detailItemId, playlistCard.__item.id);
+      assert.equal(state.currentItem, before);
+    } finally {
+      closeDetail();
+      view.playlistId = previousList;
+    }
+  });
+});
+
 test('Library station EQ drops, card menu and reused detail follow preset edits without playback', () => {
   const tv = playable('News');
   const radio = playable('FM', 'radio');
@@ -1507,6 +1564,7 @@ test('Library station EQ drops, card menu and reused detail follow preset edits 
     const clear = new Event('contextmenu', { cancelable: true });
     badge.dispatchEvent(clear);
     assert.ok(clear.defaultPrevented);
+    assert.ok(!ui.detailPanel);
     assert.equal(document.getElementById('eq-pin-status').textContent, 'Cleared EQ pin from "News"');
     assert.ok(badge.hidden);
     assert.deepEqual(loadEqState().assignments, {});

@@ -160,6 +160,7 @@ class IcyStripper:
 
 # Content types of raw AAC in ADTS frames, as live stations send them.
 ADTS_CONTENT_TYPES = frozenset({"audio/aac", "audio/aacp", "audio/x-aac", "audio/x-aacp"})
+MP3_CONTENT_TYPES = frozenset({"audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/x-mp3", "audio/mpeg3", "audio/x-mpeg-3"})
 # How far into a stream, and for how long after its first bytes, the first
 # whole frame is looked for before giving up. The time cap keeps a slow
 # stream (32 kbps is 4 KB/s) from being held for long.
@@ -186,8 +187,30 @@ def _adts_frame(data, at: int) -> tuple[int, tuple[int, int, int]] | None:
     return length, (b1, b2 & 0xFD, b3 & 0xC0)
 
 
-class AdtsAligner:
-    """Start a live AAC stream at its first whole frame.
+_MPEG1_KBPS = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+_MPEG2_KBPS = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+
+
+def _mp3_frame(data, at: int) -> tuple[int, tuple[int, int, int]] | None:
+    """Layer III frame size and stream fields that stay fixed even with VBR."""
+    if at + 4 > len(data) or data[at] != 0xFF:
+        return None
+    b1, b2 = data[at + 1], data[at + 2]
+    version, layer = (b1 >> 3) & 3, (b1 >> 1) & 3
+    bitrate, rate, padding = b2 >> 4, (b2 >> 2) & 3, (b2 >> 1) & 1
+    if b1 & 0xE0 != 0xE0 or version == 1 or layer != 1 or not 1 <= bitrate <= 14 or rate == 3:
+        return None
+    if data[at + 3] & 3 == 2:  # Reserved emphasis.
+        return None
+    mpeg1 = version == 3
+    bps = (_MPEG1_KBPS if mpeg1 else _MPEG2_KBPS)[bitrate] * 1000
+    sample_rate = (44100, 48000, 32000)[rate] // (1 if mpeg1 else 2 if version == 2 else 4)
+    length = (144 if mpeg1 else 72) * bps // sample_rate + padding
+    return length, (version, layer, rate)
+
+
+class _FrameAligner:
+    """Start a live audio stream at its first whole frame.
 
     A station starts a new listener wherever its buffer is, often in the
     middle of a frame. The partial frame can hold bytes that look like a frame
@@ -228,27 +251,30 @@ class AdtsAligner:
         self._buffer += chunk
         if self._clock() - self._started >= self._seconds:
             return self._release(0)
-        data = self._buffer
-        at = data.find(b"\xff")
+        data = self._buffer if len(self._buffer) <= self._limit else self._buffer[:self._limit]
+        at = data.find(b"\xff", self._scan_start(data))
         while at != -1:
             if self._confirmed(data, at):
-                return self._release(at)
+                return self._release(at if self._clock() - self._started < self._seconds else 0)
             at = data.find(b"\xff", at + 1)
         if len(data) >= self._limit or self._clock() - self._started >= self._seconds:
             return self._release(0)
         return b""
 
     @staticmethod
-    def _confirmed(data, at: int) -> bool:
+    def _scan_start(data: bytearray) -> int:
+        return 0
+
+    def _confirmed(self, data, at: int) -> bool:
         """True when a header at `at` is followed by two more with the same
         fixed fields; False when not, or not yet known."""
-        frame = _adts_frame(data, at)
+        frame = self._frame(data, at)
         if frame is None:
             return False
         position, length, fields = at, frame[0], frame[1]
         for _ in range(CONFIRMING_HEADERS):
             position += length
-            following = _adts_frame(data, position)
+            following = self._frame(data, position)
             if following is None or following[1] != fields:
                 return False  # no match, or not arrived yet: try later candidates
             length = following[0]
@@ -263,6 +289,35 @@ class AdtsAligner:
         out = bytes(self._buffer[start:])
         self._buffer = bytearray()
         return out
+
+
+class AdtsAligner(_FrameAligner):
+    __slots__ = ()
+    _frame = staticmethod(_adts_frame)
+
+
+class Mp3Aligner(_FrameAligner):
+    __slots__ = ()
+    _frame = staticmethod(_mp3_frame)
+
+    @staticmethod
+    def _scan_start(data: bytearray) -> int:
+        # A leading ID3v2 tag can contain binary data with plausible sync
+        # bytes. Skip its payload when looking for the first audio frame.
+        at = 0
+        while data.startswith(b"ID3", at):
+            if len(data) - at < 10:
+                return len(data)
+            version, revision, flags = data[at + 3:at + 6]
+            size_bytes = data[at + 6:at + 10]
+            if (version not in (2, 3, 4) or revision == 255
+                    or flags & (0xFF >> version) or any(byte & 0x80 for byte in size_bytes)):
+                break
+            size = 0
+            for byte in size_bytes:
+                size = (size << 7) | byte
+            at += 10 + size + (10 if version == 4 and flags & 0x10 else 0)
+        return at
 
 
 def parse_stream_title(block: bytes) -> str | None:

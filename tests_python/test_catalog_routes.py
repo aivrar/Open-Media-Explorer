@@ -96,9 +96,22 @@ class CatalogRouteTests(unittest.TestCase):
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["error"]["code"], code)
 
+    def test_versioned_proxy_enforces_the_same_host_allowlist(self) -> None:
+        for route in ("/api/v1/proxy", "/api/proxy"):
+            response, payload = self.request("GET", route + "?url=https://itunes.apple.com.invalid/search")
+            self.assert_error(response, payload, 403, "PROXY_TARGET_REJECTED")
+        with mock.patch.object(worldmedia_server.PROXY_CONNECTOR, "open") as opened:
+            response, payload = self.request(
+                "POST", "/api/v1/proxy?url=https://itunes.apple.com/search",
+                headers=self.mutation_headers(), body=b"{}",
+            )
+        self.assert_error(response, payload, 405, "METHOD_NOT_ALLOWED")
+        self.assertEqual(response.getheader("Allow"), "GET")
+        opened.assert_not_called()
+
     def test_fixed_catalog_hosts_are_exact_and_dynamic_hosts_have_no_proxy_wildcards(self) -> None:
         expected = {
-            "api.media.ccc.de", "media.ccc.de", "streaming.media.ccc.de",
+            "itunes.apple.com", "api.media.ccc.de", "media.ccc.de", "streaming.media.ccc.de",
             "gpodder.net", "www.gpodder.net", "sepiasearch.org",
         }
         self.assertTrue(expected.issubset(worldmedia_server.ALLOWED_HOSTS))
@@ -110,9 +123,24 @@ class CatalogRouteTests(unittest.TestCase):
         self.assertEqual(worldmedia_server.ALLOWED_SUFFIXES, (".api.radio-browser.info", ".archive.org"))
         for dynamic in (
             "feeds.example.org", "video.example.org", "cdn.example.org",
-            "safe.example.org", "images.example.org",
+            "safe.example.org", "images.example.org", "is1-ssl.mzstatic.com",
         ):
             self.assertFalse(worldmedia_server.is_allowed_host(dynamic))
+
+    def test_itunes_search_javascript_mime_is_relayed_as_passive_text(self) -> None:
+        body = b'{"resultCount":0,"results":[]}'
+        upstream = mock.Mock()
+        upstream.response.status = 200
+        upstream.response.headers = {"Content-Type": "text/javascript; charset=utf-8", "Content-Length": str(len(body))}
+        upstream.response.getheader.side_effect = upstream.response.headers.get
+        upstream.response.read.side_effect = [body, b""]
+        with mock.patch.object(worldmedia_server.PROXY_CONNECTOR, "open", return_value=upstream) as opened:
+            response, payload = self.request("GET", "/api/v1/proxy?url=https://itunes.apple.com/search%3Fterm%3Dtest")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("Content-Type"), "text/plain; charset=utf-8")
+        self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(payload, body)
+        self.assertEqual(opened.call_args.args[0], "https://itunes.apple.com/search?term=test")
 
     def test_auth_method_type_and_route_body_limits_precede_catalog_outbound_work(self) -> None:
         catalog = mock.Mock()

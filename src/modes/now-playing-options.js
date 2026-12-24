@@ -216,6 +216,8 @@ export function createNowPlayingOptions(deps) {
   // Display
   const displayHeading = make('h3', 'np-opt-heading', { id: 'np-opt-display-heading' }, NOW_PLAYING_OPTIONS_TEXT.displayHeading);
   const detailsSwitch = switchRow('np-opt-details', NOW_PLAYING_OPTIONS_TEXT.details, 'Show file or stream details');
+  const songArtSwitch = switchRow('np-opt-song-art', 'Song cover art',
+    'Show current song album art for live radio (falls back to station logo)');
   const wikiChange = make('button', 'np-opt-wiki-change', {
     type: 'button', title: NOW_PLAYING_OPTIONS_TEXT.wikipediaChangeTitle,
   }, NOW_PLAYING_OPTIONS_TEXT.wikipediaChange);
@@ -224,7 +226,7 @@ export function createNowPlayingOptions(deps) {
   const wideWaveformSwitch = switchRow('np-opt-wide-waveform', NOW_PLAYING_OPTIONS_TEXT.wideWaveform,
     NOW_PLAYING_OPTIONS_TEXT.wideWaveformDesc);
   const displaySection = append(make('div', 'np-opt-section', { role: 'group', 'aria-labelledby': 'np-opt-display-heading' }),
-    displayHeading, detailsSwitch.wrap, wikiSwitch.wrap, showSurpriseSwitch.wrap, wideWaveformSwitch.wrap);
+    displayHeading, detailsSwitch.wrap, songArtSwitch.wrap, wikiSwitch.wrap, showSurpriseSwitch.wrap, wideWaveformSwitch.wrap);
 
   const reset = make('button', 'btn np-opt-reset', { type: 'button', title: NOW_PLAYING_OPTIONS_TEXT.resetTitle },
     NOW_PLAYING_OPTIONS_TEXT.reset);
@@ -296,6 +298,7 @@ export function createNowPlayingOptions(deps) {
       : reduced ? NOW_PLAYING_OPTIONS_TEXT.reducedMotionNote : NOW_PLAYING_OPTIONS_TEXT.playbackNote);
     openVisualizer.hidden = noticeSeen;
     if (detailsSwitch.input.checked !== display.details) detailsSwitch.input.checked = display.details;
+    songArtSwitch.input.checked = display.songArt;
     if (wikiSwitch.input.checked !== display.wikipedia) wikiSwitch.input.checked = display.wikipedia;
     let canChange = false;
     try { canChange = display.wikipedia && deps.canChangeWikipedia?.() === true; } catch (_) { canChange = false; }
@@ -403,6 +406,7 @@ export function createNowPlayingOptions(deps) {
   listen(artSelect, 'change', () => save({ nowPlayingArtFx: artSelect.value }));
   listen(reactive.input, 'change', () => save({ nowPlayingArtFxReactive: reactive.input.checked }));
   listen(detailsSwitch.input, 'change', () => save({ nowPlayingDetails: detailsSwitch.input.checked }));
+  listen(songArtSwitch.input, 'change', () => save({ nowPlayingSongArt: songArtSwitch.input.checked }));
   listen(wikiSwitch.input, 'change', () => save({ nowPlayingWikipedia: wikiSwitch.input.checked }));
   listen(wikiChange, 'click', () => {
     close();
@@ -461,7 +465,7 @@ export function createNowPlayingOptions(deps) {
       blurRow: blur.wrap, blurSlider: blur.input, blurReadout: blur.readout,
       vizRow: viz.wrap, vizSlider: viz.input, vizReadout: viz.readout,
       vizNote, vizNoteText, openVisualizer,
-      detailsSwitch: detailsSwitch.input, wikiSwitch: wikiSwitch.input, wikiChange,
+      detailsSwitch: detailsSwitch.input, songArtSwitch: songArtSwitch.input, wikiSwitch: wikiSwitch.input, wikiChange,
       showSurpriseSwitch: showSurpriseSwitch.input,
       wideWaveformSwitch: wideWaveformSwitch.input, reset,
     },

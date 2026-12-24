@@ -83,6 +83,8 @@ from worldmedia_jobs import (
 from worldmedia_icy import (
     ADTS_CONTENT_TYPES,
     AdtsAligner,
+    MP3_CONTENT_TYPES,
+    Mp3Aligner,
     ICY_REQUEST_HEADER,
     IcyStripper as IcyStripper,
     RefusedIcyHosts,
@@ -226,11 +228,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.91"
+APP_VERSION = "0.2.92"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.91 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.92 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -244,6 +246,7 @@ ALLOWED_HOSTS = frozenset(
         "commons.wikimedia.org",
         "upload.wikimedia.org",
         "en.wikipedia.org",
+        "itunes.apple.com",
         "librivox.org",
         "www.librivox.org",
         "api.polyhaven.com",
@@ -629,10 +632,10 @@ def note_stream_facts(registration: MediaRegistration, method: str, response, *,
 
 def relay_frame_aligner(
     registration: MediaRegistration, method: str, response, *, dash: bool, range_value: str = "",
-) -> AdtsAligner | None:
-    """An AdtsAligner for the start of a live AAC stream the player opens:
+) -> AdtsAligner | Mp3Aligner | None:
+    """An aligner for the start of a live AAC or MP3 stream the player opens:
     a GET from the start (no Range, or "bytes=0-") of a live audio playback
-    root (never a capture job's), answered 200 with an ADTS content type, no
+    root (never a capture job's), answered 200 with a supported content type, no
     length, no range and no content encoding. Anything else: None, and the
     body is relayed exactly as before."""
     if not (
@@ -649,13 +652,16 @@ def relay_frame_aligner(
     content_type = str(response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
     encoding = str(response.getheader("Content-Encoding") or "identity").strip().lower()
     if (
-        content_type not in ADTS_CONTENT_TYPES
-        or encoding != "identity"
+        encoding != "identity"
         or response.getheader("Content-Length") is not None
         or response.getheader("Content-Range") is not None
     ):
         return None
-    return AdtsAligner()
+    if content_type in ADTS_CONTENT_TYPES:
+        return AdtsAligner()
+    if content_type in MP3_CONTENT_TYPES:
+        return Mp3Aligner()
+    return None
 
 
 def validated_upstream_content_type(value: str) -> str:
@@ -666,7 +672,10 @@ def validated_upstream_content_type(value: str) -> str:
 
 def safe_upstream_content_type(value: str) -> str:
     types = {part.split(";", 1)[0].strip().lower() for part in value.split(",")}
-    if types & {"text/html", "application/xhtml+xml", "image/svg+xml"}:
+    if types & {"text/html", "application/xhtml+xml", "image/svg+xml",
+                "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript",
+                "text/x-javascript", "application/x-javascript", "text/x-ecmascript", "application/x-ecmascript",
+                "text/jscript", "text/livescript"} or any(re.fullmatch(r"text/javascript1\.[0-5]", mime) for mime in types):
         return "text/plain; charset=utf-8"
     return value
 
@@ -890,7 +899,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         except (TypeError, ValueError):
             status = 0
         high_volume = (
-            path in {"/api/health", "/api/ping", "/api/proxy"}
+            path in {"/api/health", "/api/ping", "/api/proxy", "/api/v1/proxy"}
             or path.startswith("/api/v1/assets/")
             or path.startswith("/api/v1/station-images/")
             or path.startswith("/api/v1/catalog/")
@@ -1096,6 +1105,12 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 ))
             return self.send_error(HTTPStatus.TOO_MANY_REQUESTS, "rate limit")
 
+        if parsed.path in {"/api/proxy", "/api/v1/proxy"}:
+            if parsed.path == "/api/v1/proxy" and method != "GET":
+                return self._send_api_error(ApiError(
+                    HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Metadata lookup supports GET only.",
+                ), allow=("GET",))
+            return self._handle_proxy(method, parsed.query)
         if parsed.path.startswith(MODELS3D_PACKS_PREFIX):
             # Control routes (token and Origin like the others); the pack list
             # alone takes one query parameter (refresh=1).
@@ -1121,8 +1136,6 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     "Control routes do not accept query parameters.",
                 ))
             return self._handle_control_api(method, parsed.path)
-        if parsed.path == "/api/proxy":
-            return self._handle_proxy(method, parsed.query)
         if parsed.path in ("/api/health", "/api/ping"):
             try:
                 validate_control_host(self.headers, self.server.server_port)

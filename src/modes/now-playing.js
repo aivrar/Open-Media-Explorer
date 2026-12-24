@@ -73,6 +73,7 @@ import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-cl
 import { COPIED_SONG_LABEL, COPIED_MS, COPY_FAILED, COPY_SONG_LABEL } from '../lib/copy-labels.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
 import { isTabShown } from '../lib/top-tabs.js';
+import { fetchRadioSongArtwork, parseRadioSongQuery } from '../lib/song-artwork.js';
 import { checkWikipediaTarget, fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';
 import {
   getWikipediaOverride, onWikipediaOverridesChange, removeWikipediaOverride, setWikipediaOverride,
@@ -196,6 +197,10 @@ export function kindText(item) {
 export function songApplies(item) {
   if (!item || isComputerItem(item)) return false;
   return item.type === 'radio' || (item.type === 'audio' && item.delivery === 'live');
+}
+
+function songCoverApplies(item) {
+  return songApplies(item) && item.delivery !== 'on-demand' && item.source !== 'gpodder';
 }
 
 let regionNames = null;
@@ -460,6 +465,7 @@ function defaultDeps() {
     subscribeComputerLibrary: appSubscribeComputerLibrary,
     playedStream: () => getState().currentStream,
     bestStream: (item, options) => createBestStreamStatus(item, options),
+    fetchSongArtwork: globalThis.window?.WORLDMEDIA_PROXY ? fetchRadioSongArtwork : null,
     fetchWikipedia: globalThis.window?.WORLDMEDIA_PROXY ? fetchWikipediaSummary : null,
     getWikipediaOverride,
     setWikipediaOverride,
@@ -949,9 +955,9 @@ export function mountNowPlaying(host, options = {}) {
     });
   }
 
-  function syncArtAspect() {
-    const w = Number(artImg.naturalWidth) || 0;
-    const h = Number(artImg.naturalHeight) || 0;
+  function syncArtAspect(image = artImg) {
+    const w = Number(image.naturalWidth) || 0;
+    const h = Number(image.naturalHeight) || 0;
     if (w > 0 && h > 0) {
       artImg.setAttribute('data-aspect', w >= h ? 'wide' : 'tall');
     } else {
@@ -976,13 +982,13 @@ export function mountNowPlaying(host, options = {}) {
   // resolved when needed (the same request the player bar makes). A picture
   // of the user's that will not load is marked failed by artwork.js, and the
   // station-pictures change below starts this again without it.
-  async function loadPicture(item, shown, signal) {
-    const options = { signal, priority: NOW_PLAYING_ART_PRIORITY };
+  async function loadPicture(item, shown, signal, image) {
+    const options = { signal, requireConnected: image === artImg, priority: NOW_PLAYING_ART_PRIORITY };
     const custom = deps.customSourceFor(shown);
     if (custom) {
       try {
-        await deps.loadImage(artImg, custom, options);
-        return artImg.getAttribute('src') || '';
+        await deps.loadImage(image, custom, options);
+        return image.getAttribute('src') || '';
       } catch (error) {
         if (signal.aborted || error?.name === 'AbortError') throw error;
       }
@@ -990,8 +996,8 @@ export function mountNowPlaying(host, options = {}) {
     const loadPlaylistCover = async () => {
       const cover = deps.playlistCoverSourceFor?.(shown) || '';
       if (!cover || signal.aborted) return '';
-      await deps.loadImage(artImg, cover, options);
-      return artImg.getAttribute('src') || '';
+      await deps.loadImage(image, cover, options);
+      return image.getAttribute('src') || '';
     };
     // Without this tab's signal: the player bar may wait on the same shared
     // lookup, and leaving the tab must not cancel it for the bar.
@@ -1007,7 +1013,7 @@ export function mountNowPlaying(host, options = {}) {
     const own = isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
     if (!own) return loadPlaylistCover();
     try {
-      await deps.loadImage(artImg, own, options);
+      await deps.loadImage(image, own, options);
       return own;
     } catch (error) {
       if (signal.aborted || error?.name === 'AbortError') throw error;
@@ -1017,7 +1023,7 @@ export function mountNowPlaying(host, options = {}) {
           if (signal.aborted) return '';
           const retryOwn = isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
           if (retryOwn) {
-            await deps.loadImage(artImg, retryOwn, options);
+            await deps.loadImage(image, retryOwn, options);
             return retryOwn;
           }
         } catch (retryError) {
@@ -1043,11 +1049,11 @@ export function mountNowPlaying(host, options = {}) {
         ? String(item._extra?.rawArtwork || item._extra?.artworkUrl || item.thumbnail || webItemUrl(item) || '').trim()
         : (isArtworkRelayUrl(item.thumbnail) ? String(item.thumbnail || '').trim() : ''))
       : '';
-    return `${item.id}\u0000${custom}\u0000${own}\u0000${cover}`;
+    return `${item.id}\u0000${songCoverApplies(item)}\u0000${custom}\u0000${own}\u0000${cover}`;
   }
 
-  function showPicture(url) {
-    syncArtAspect();
+  function showPicture(url, image = artImg) {
+    syncArtAspect(image);
     if (!artImg.complete || !artImg.getAttribute('data-aspect')) {
       artImg.onload = () => {
         if (!destroyed && artImg.classList.contains('loaded')) {
@@ -1118,9 +1124,57 @@ export function mountNowPlaying(host, options = {}) {
   listen(artPrev, 'click', () => stepArt(-1));
   listen(artNext, 'click', () => stepArt(1));
 
+  // Preload both images independently. Only the current station and song
+  // may update the visible pair, even if the station logo finishes last.
+  function displayRadioPicture(image) {
+    art.classList.toggle('is-logo', current?.type === 'radio' && !picture.showingSong);
+    const url = image?.getAttribute('src');
+    if (!url) return clearPicture();
+    clearArtFx();
+    artImg.classList.toggle(STATION_IMAGE_CLASS, image.classList.contains(STATION_IMAGE_CLASS));
+    artImg.setAttribute('src', url);
+    showPicture(url, image);
+  }
+
+  async function loadSongPicture(query, signal) {
+    const thumbnail = await deps.fetchSongArtwork(query, { signal });
+    if (!thumbnail || signal.aborted) return;
+    // An independent scope keeps the station (shared with the player bar)
+    // out of this lookup and its cancellation.
+    const song = { source: 'song-art', id: JSON.stringify(query), thumbnail };
+    const options = { signal, priority: NOW_PLAYING_ART_PRIORITY };
+    await deps.resolveArtwork(song, options);
+    if (signal.aborted || !isArtworkRelayUrl(song.thumbnail)) return;
+    const image = make('img');
+    await deps.loadImage(image, song.thumbnail, { ...options, requireConnected: false });
+    if (signal.aborted || destroyed) return;
+    picture.showingSong = true;
+    displayRadioPicture(image);
+  }
+
+  function syncSongPicture(item, shown) {
+    const title = deps.fetchSongArtwork && songCoverApplies(item) && deps.isPlaying()
+      && nowPlayingDisplay(deps.getSettings()).songArt ? songView(item, deps.getNowPlaying()).title : '';
+    const query = title && announceable(title, shown) ? parseRadioSongQuery(title, shown.title) : null;
+    const key = query ? JSON.stringify(query) : '';
+    if (key === (picture.songKey || '')) return;
+    picture.songAbort?.abort();
+    picture.songKey = key;
+    if (picture.showingSong) {
+      picture.showingSong = false;
+      displayRadioPicture(picture.logo);
+    }
+    if (!query) return;
+    picture.songAbort = new AbortController();
+    loadSongPicture(query, picture.songAbort.signal).catch(() => {
+      // Network errors and missing covers leave the station picture in place.
+    });
+  }
+
   function syncPicture(item, force = false) {
     if (isComputerItem(item)) {
       if (!picture.local) {
+        picture.songAbort?.abort();
         picture.abort?.abort();
         clearPicture();
         picture = { local: true };
@@ -1138,7 +1192,8 @@ export function mountNowPlaying(host, options = {}) {
     }
     const shown = item ? shownItem(item, favorite(item), deps.favoriteNames()) : null;
     const key = pictureKey(item, shown);
-    if (!force && key === picture.key) return;
+    if (!force && key === picture.key) return syncSongPicture(item, shown);
+    picture.songAbort?.abort();
     picture.abort?.abort();
     clearPicture();
     const mine = { key, abort: null };
@@ -1146,17 +1201,21 @@ export function mountNowPlaying(host, options = {}) {
     if (!item) return;
     const controller = new AbortController();
     mine.abort = controller;
-    loadPicture(item, shown, controller.signal).then((url) => {
+    const image = songCoverApplies(item) ? make('img') : artImg;
+    loadPicture(item, shown, controller.signal, image).then((url) => {
       if (destroyed || picture !== mine || controller.signal.aborted) return;
       mine.abort = null;
       // The lookup may have filled in the artwork meanwhile: key what was
       // really loaded, so the next render does not load it a second time.
       mine.key = pictureKey(item, shown);
       if (!url) return;
-      showPicture(url);
+      if (image === artImg) return showPicture(url);
+      mine.logo = image;
+      if (!mine.showingSong) displayRadioPicture(image);
     }, () => {
       if (picture === mine) mine.abort = null;
     });
+    syncSongPicture(item, shown);
   }
 
   /* -- The parts -- */
@@ -2345,7 +2404,6 @@ export function mountNowPlaying(host, options = {}) {
     artInitials.hidden = !v.initials;
     art.style?.setProperty?.('--ph-hue', String(v.hue));
     root.style?.setProperty?.('--np-tint-hue', String(v.hue));
-    art.classList.toggle('is-logo', v.logo);
     art.classList.toggle('is-book-cover', Boolean(v.bookCover));
     art.classList.toggle('is-video-poster', Boolean(v.videoPoster));
     root.classList.toggle('is-mpv-video', Boolean(v.videoPoster) && isMpvPlaybackActive());
@@ -2353,6 +2411,7 @@ export function mountNowPlaying(host, options = {}) {
     setText(detailsHeading, isComputerItem(item) ? 'File details' : isWebBookmarkItem(item) ? 'Web details' : NOW_PLAYING_TEXT.detailsHeading);
     renderFacts(v.rows);
     syncPicture(item);
+    art.classList.toggle('is-logo', v.logo && !picture.showingSong);
     syncBackdropLayers();
     syncBest(item);
     syncWiki(item);
@@ -2532,6 +2591,7 @@ export function mountNowPlaying(host, options = {}) {
   }
   on(BROWSER_BAR_CHANGE, () => render());
   on('settings-change', () => {
+    syncPicture(activeItem());
     syncArtLocate();
     syncBackdrop();
     void syncArtFx();
@@ -2661,6 +2721,7 @@ export function mountNowPlaying(host, options = {}) {
     clearTick();
     if (copyTimer !== null) deps.clearTimer(copyTimer);
     copyTimer = null;
+    picture.songAbort?.abort();
     picture.abort?.abort();
     computerPicture.show('', '');
     picture = { key: '', abort: null };

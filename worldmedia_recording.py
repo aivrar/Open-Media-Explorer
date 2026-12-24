@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import collections
+import http.client
 import json
 import math
 import os
@@ -189,15 +190,21 @@ def build_probe_args(tool: RecordingTool, relay_url: str) -> list[str]:
 
 def build_record_args(
     tool: RecordingTool, relay_url: str, output: Path, *, kind: str, profile: str,
-    require_audio: bool = False, eq: object | None = None,
+    require_audio: bool = False, eq: object | None = None, delivery: str = "on-demand", media_type: str = "audio",
+    endless: bool = False,
 ) -> list[str]:
     selected = PROFILES[normalize_profile(profile)]
     if kind not in {"audio", "video"}:
         raise RecordingError("Recording media kind is invalid.", code="INVALID_RECORDING_KIND")
+    # HLS/DASH demuxers read manifests and segments with their own normal EOF.
+    reconnect_eof = endless and kind == "audio" and media_type == "audio" and delivery in {"live", "unknown"}
     args = [
         str(tool.ffmpeg), "-hide_banner", "-loglevel", "warning", "-y",
-        "-rw_timeout", "15000000", "-reconnect", "1",
-        "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+        "-rw_timeout", "30000000", "-reconnect", "1",
+        "-reconnect_streamed", "1", "-reconnect_delay_max", "10",
+        "-reconnect_on_network_error", "1",
+        "-reconnect_on_http_error", "408,429,500,502,503,504",
+        *(["-reconnect_at_eof", "1"] if reconnect_eof else []),
         "-probesize", str(INPUT_PROBE_BYTES),
         "-analyzeduration", str(INPUT_ANALYZE_MICROSECONDS),
         "-seekable", "0", "-i", validate_local_relay(relay_url),
@@ -229,6 +236,25 @@ def build_record_args(
             "-f", "mp4", str(output),
         ]
     return args
+
+
+def _is_endless_audio_relay(relay_url: str) -> bool:
+    """A short HEAD can qualify raw radio for EOF reconnect without reading audio."""
+    match = LOCAL_RELAY.fullmatch(validate_local_relay(relay_url))
+    port, token = match.groups()
+    connection = http.client.HTTPConnection("127.0.0.1", int(port), timeout=1)
+    try:
+        connection.request("HEAD", f"/api/v1/media/{token}", headers={"Connection": "close"})
+        response = connection.getresponse()
+        content_type = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+        return (response.status == 200 and content_type.startswith("audio/")
+                and content_type not in {"audio/mpegurl", "audio/x-mpegurl"}
+                and response.getheader("Content-Length") is None and response.getheader("Content-Range") is None)
+    except (OSError, http.client.HTTPException):
+        # Many stations refuse HEAD. Normal reconnect still covers interrupted reads.
+        return False
+    finally:
+        connection.close()
 
 
 def build_remux_args(tool: RecordingTool, working: Path, output: Path) -> list[str]:
@@ -416,9 +442,6 @@ class RecordingService:
             raise RecordingError("Recording delivery changed.", code="RECORDING_DELIVERY_CHANGED")
         if registration.delivery == "on-demand":
             raise RecordingError("Finite on-demand originals should be downloaded, not recorded.", code="RECORDING_NOT_LIVE")
-        # FFmpeg reads this root through the relay; it must get the stream
-        # exactly as before, without asking the station for icy metadata.
-        self.registry.mark_capture(media_id)
         status = self.ffmpeg.status()
         if status.state != "ready" or not status.ffmpeg_path or not status.ffprobe_path:
             raise RecordingError(
@@ -446,6 +469,8 @@ class RecordingService:
                 item_id=registration.item_id, source=registration.source, source_url=registration.url,
                 profile=selected_profile,
             )
+            # FFmpeg gets the unmodified stream without requesting ICY metadata.
+            self.registry.mark_capture(media_id)
             self._recording_roots[registration.root_token] = job.id
         controller = RecordingController()
         try:
@@ -757,10 +782,17 @@ class RecordingService:
         except (OSError, ValueError):
             pass
 
-    def _wait_escalating(self, process, controller: RecordingController) -> int:
+    def _wait_escalating(self, process, controller: RecordingController, registration: MediaRegistration | None = None) -> int:
+        next_renewal = time.monotonic()
         while process.poll() is None and not (
             controller.stop_requested.is_set() or controller.cancel_requested.is_set()
         ):
+            now = time.monotonic()
+            if registration is not None and now >= next_renewal:
+                # A continuous HTTP connection may run for hours before its
+                # next relay request. Keep the token usable for that reconnect.
+                self.registry.get(registration.token)
+                next_renewal = now + 15
             time.sleep(0.1)
         if process.poll() is not None:
             return int(process.returncode)
@@ -834,9 +866,14 @@ class RecordingService:
             if controller.cancel_requested.is_set():
                 return
             paths = self._reserve_paths(job_id, title, kind)
+            endless = (kind == "audio" and registration.media_type == "audio"
+                       and _is_endless_audio_relay(relay_url))
+            if controller.cancel_requested.is_set():
+                return
             args = build_record_args(
                 tool, relay_url, paths.working, kind=kind, profile=profile,
-                require_audio=require_audio, eq=eq,
+                require_audio=require_audio, eq=eq, delivery=registration.delivery, media_type=registration.media_type,
+                endless=endless,
             )
             process = self.popen(
                 args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -880,7 +917,7 @@ class RecordingService:
                 return
             if media_started.is_set() or process.poll() == 0:
                 self.jobs.transition(job_id, "running")
-            return_code = self._wait_escalating(process, controller)
+            return_code = self._wait_escalating(process, controller, registration)
             if progress_thread:
                 progress_thread.join(2)
             if stderr_thread:

@@ -512,6 +512,7 @@ export function renderComputer(host, {
   const retryStars = button('Retry', () => loadComputerStars());
   retryStars.hidden = true;
   const results = element('div', 'computer-results');
+  results.tabIndex = -1;
   const resultsLayout = element('div', 'computer-results-layout');
   resultsLayout.append(results);
   // "Also in": other Music views with matches for the same search.
@@ -1316,16 +1317,17 @@ export function renderComputer(host, {
     screen?.focus?.();
   }
 
-  function goBack(depth) {
+  function goBack(depth, skipRowFocus = false) {
     const [{ origin, query }] = trail.splice(depth);
     setSearch(query);
-    render(false, origin);
+    if (skipRowFocus) results.focus({ preventScroll: true });
+    render(false, skipRowFocus ? { ...origin, key: undefined, anchorKey: undefined } : origin);
   }
 
-  function back() {
+  function back(event) {
     if (overlayOpen(doc.activeElement)) return;
     if (musicPanel.hasDetails()) musicPanel.close();
-    else if (trail.length) goBack(trail.length - 1);
+    else if (trail.length) goBack(trail.length - 1, event?.type === 'dblclick');
     else screen?.close?.();
   }
 

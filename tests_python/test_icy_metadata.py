@@ -804,6 +804,43 @@ class IcyRelayTests(RelayTestBase):
                 self.assertEqual(headers["accept-ranges"], "bytes")
                 self.assertEqual(self.station.asked("/file"), expected)
 
+    def test_endless_audio_omits_accept_ranges_and_capture_flushes_small_reads(self) -> None:
+        self.station.routes["/endless"] = lambda method, headers: [
+            reply(b"HTTP/1.0 200 OK", {"Content-Type": "audio/mpeg", "Accept-Ranges": "bytes"}, b"hello"),
+            1.5, b"world",
+        ]
+        for delivery in ("live", "unknown"):
+            media = self.register(f"{self.station.base_url}/endless", delivery=delivery)
+            self.registry.mark_capture(media["media_id"])
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            self.addCleanup(connection.close)
+            with self.subTest(delivery=delivery):
+                connection.request("GET", media["relay_url"])
+                response = connection.getresponse()
+                self.assertIsNone(response.getheader("Accept-Ranges"))
+                start = time.monotonic()
+                self.assertEqual(response.read(5), b"hello")
+                self.assertLess(time.monotonic() - start, 1.0)
+                self.assertEqual(response.read(), b"world")
+
+    def test_chunked_relay_ignores_conflicting_length_and_rejects_invalid_finite_length(self) -> None:
+        for name, headers, wire, expected_status in (
+            ("chunked", {"Transfer-Encoding": "chunked", "Content-Length": "1"}, b"5\r\nhello\r\n0\r\n\r\n", 200),
+            ("invalid", {"Content-Length": "+5"}, b"hello", 502),
+        ):
+            with self.subTest(name=name):
+                self.station.routes["/" + name] = lambda method, _headers: reply(
+                    b"HTTP/1.1 200 OK", {"Content-Type": "audio/mpeg", "Accept-Ranges": "bytes", **headers},
+                    wire, method,
+                )
+                media = self.register(f"{self.station.base_url}/{name}", delivery="on-demand")
+                status, body, returned = self.request("GET", media["relay_url"])
+                self.assertEqual(status, expected_status)
+                if status == 200:
+                    self.assertEqual(body, b"hello")
+                    self.assertNotIn("content-length", returned)
+                    self.assertNotIn("accept-ranges", returned)
+
     def test_on_demand_head_capture_and_children_never_ask(self) -> None:
         self.station.routes["/live"] = icy_station
         self.station.routes["/index.m3u8"] = lambda method, headers: reply(b"HTTP/1.0 200 OK", {
@@ -829,7 +866,7 @@ class IcyRelayTests(RelayTestBase):
         self.assertEqual(self.station.asked("/index.m3u8"), [False])
         self.assertEqual(self.station.asked("/seg1.aac"), [False])
 
-    def test_recording_start_marks_its_root_as_capture(self) -> None:
+    def test_unavailable_recorder_does_not_claim_the_media_root(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
@@ -843,8 +880,8 @@ class IcyRelayTests(RelayTestBase):
         media = self.register(f"{self.station.base_url}/live")
         with self.assertRaises(RecordingError):
             service.start(media["media_id"], "compact", "http://127.0.0.1:9124")
-        self.assertTrue(self.registry._entries[media["media_id"]].capture)
-        self.assertFalse(worldmedia_server.wants_icy_metadata(
+        self.assertFalse(self.registry.get(media["media_id"]).capture)
+        self.assertTrue(worldmedia_server.wants_icy_metadata(
             self.registry.get(media["media_id"]), "GET", dash=False,
         ))
 
@@ -1015,6 +1052,18 @@ class NowPlayingRegistryTests(unittest.TestCase):
             self.assertNotIn(expired.token, self.registry._entries)
             with self.assertRaises(worldmedia_media.MediaError):
                 self.registry.get(expired.token)
+
+    def test_playback_expiration_spares_recording_and_reconnect_renews_lease(self) -> None:
+        playing, capture = self.register(), self.register()
+        self.registry.mark_capture(capture.token)
+        self.registry.expire_item(playing.item_id, grace_seconds=0)
+        self.assertTrue(playing.released)
+        prior = capture.expires_at
+        with mock.patch("worldmedia_media.time.time", return_value=prior - 10):
+            self.assertFalse(self.registry.get(capture.token).released)
+            self.assertGreater(capture.expires_at, prior)
+            self.assertTrue(self.registry.release_root(capture.token))
+            self.assertTrue(capture.released)
 
     def test_expire_item_and_removal_drop_titles(self) -> None:
         root = self.register()

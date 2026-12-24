@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.92 (2026-12-23)
+
+**Fast MP3 Radio Startup, Resilient Recording, Right-Click Station Edit, Live Song Cover Art, Double-Click Folder Back & Guided Tour (Discussion #9):**
+Added `Mp3Aligner` (MPEG-1/2/2.5 + VBR frame boundary confirmation) and stripped `Accept-Ranges` on endless streams without `Content-Length` so MP3 radio starts promptly like AAC. Hardened live radio recording with immediate relay chunk flushing (`iter_available`, eliminating 64 KiB buffering stalls on 32-64 kbps stations), 30s FFmpeg read timeouts, network/HTTP/live-EOF reconnects, and protected capture tokens. Added right-click on Library/Favorites/My Playlists station cards to open the right-side Details/Edit panel without interrupting playback, optional live radio song album art in Now Playing (keyless iTunes Search via allowlisted proxy with a **Song cover art** toggle in Now Playing Options and seamless station-logo fallback), double-click empty space to navigate up a folder level in Computer Folders, and an accessible skippable 7-step Guided Tour shown once on fresh profiles and replayable anytime from Settings or About.
+[Release notes](../RELEASE_NOTES_0.2.92.md)
+
 ## v0.2.91 (2026-12-23)
 
 **Computer Recently Added Deduplication & Folder Back Focus Fixes (Issue #10):**

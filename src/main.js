@@ -1,6 +1,7 @@
 import {
   emit, initState, getState, isFavorite, normalizeLibraryCardSize, saveSettings, setMode as setStateMode, subscribe,
 } from './lib/state.js';
+import { hasSavedProfile, maybeStartGuidedTour } from './lib/guided-tour.js';
 import { catalogScheduler } from './lib/catalog-scheduler.js';
 import { computerLibrary } from './lib/computer-library.js';
 import { setArtworkPlaybackPriority } from './lib/artwork.js';
@@ -285,8 +286,11 @@ function bindTopBar() {
 async function boot() {
   initPersistenceNotice();
   initFavoriteUndoToast();
+  const hadSavedProfile = hasSavedProfile();
   await initState();
   void syncBrowserFullscreenMode(getState().settings.browserVideoFullscreen);
+  // A port change can restore an existing profile during initState().
+  const restoredProfile = !hadSavedProfile && hasSavedProfile();
   subscribe('settings-change', (settings, changed) => {
     if (!changed || changed.includes('browserVideoFullscreen')) {
       void syncBrowserFullscreenMode(settings.browserVideoFullscreen);
@@ -366,6 +370,7 @@ async function boot() {
     onLocate: locatePlaying,
   });
   setMode(startMode);
+  maybeStartGuidedTour(hadSavedProfile || restoredProfile, state.settings);
   prefetchTabs();
 }
 

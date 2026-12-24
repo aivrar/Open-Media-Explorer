@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import tests_python.test_icy_metadata as icy_tests
 import worldmedia_server
-from worldmedia_icy import MAX_ALIGN_BYTES, MAX_ALIGN_SECONDS, AdtsAligner
+from worldmedia_icy import MAX_ALIGN_BYTES, MAX_ALIGN_SECONDS, AdtsAligner, Mp3Aligner, MP3_CONTENT_TYPES
 from worldmedia_media import MediaRegistration
 
 
@@ -153,6 +153,56 @@ def response(status: int = 200, **headers) -> SimpleNamespace:
     return SimpleNamespace(status=status, getheader=lambda name, default=None: named.get(name, default))
 
 
+class Mp3AlignerTests(unittest.TestCase):
+    def test_leading_id3_skips_false_frame_chains_and_handles_split_tag_and_footer(self) -> None:
+        fake = (b"\xff\xfb\x90\x00" + bytes(413)) * 3
+        sound = (b"\xff\xf3\x44\x00" + bytes(92)) * 3
+        size = bytes((0, 0, len(fake) >> 7, len(fake) & 127))
+        header = b"\x04\x00\x10" + size
+        tagged = b"ID3" + header + fake + b"3DI" + header + b"noise" + sound
+        for size in (1, 191, len(tagged)):
+            self.assertEqual(run(Mp3Aligner(), tagged, size), sound)
+        self.assertEqual(run(Mp3Aligner(limit=100), tagged, 57), tagged)
+
+    def test_mid_frame_start_vbr_padding_and_split_headers(self) -> None:
+        # MPEG-1 at 44.1 kHz, MPEG-2 at 24 kHz and MPEG-2.5 at 8 kHz.
+        for version, frames in (
+            (0xfb, [(0x90, 417), (0xa2, 523), (0x70, 313)]),
+            (0xf3, [(0x44, 96), (0x86, 193), (0x54, 120)]),
+            (0xe3, [(0x48, 288), (0x5a, 361), (0x68, 432)]),
+        ):
+            parts = [bytes([255, version, bits, 0]) + bytes(size - 4) for bits, size in frames]
+            sound = b"".join(parts)
+            stream = parts[-1][30:] + b"\xff\xfb\xee\x00junk" + sound
+            for size in (1, 129, len(stream)):
+                with self.subTest(version=version, size=size):
+                    self.assertEqual(run(Mp3Aligner(), stream, size), sound)
+
+    def test_rejects_invalid_or_inconsistent_headers_and_requires_all_three(self) -> None:
+        frame = b"\xff\xfb\x90\x00" + bytes(413)
+        for header in (b"\xfb\x94", b"\xf3\x90", b"\xeb\x90", b"\xff\x90", b"\xfb\x00",
+                       b"\xfb\xf0", b"\xfb\x9c", b"\xdb\x90"):
+            aligner = Mp3Aligner()
+            data = b"junk" + frame * 2 + b"\xff" + header + b"\x00"
+            self.assertEqual(aligner.feed(data), b"")
+            self.assertEqual(aligner.finish(), data)
+            self.assertEqual(aligner.finish(), b"")
+        data = b"junk" + frame * 2 + b"\xff\xfb\x90\x02"
+        self.assertEqual(run(Mp3Aligner(), data, 9), data)
+
+    def test_limits_and_deadline_pass_every_byte(self) -> None:
+        now = [0.0]
+        aligner = Mp3Aligner(clock=lambda: now[0])
+        self.assertIsNone(aligner.time_left())
+        self.assertEqual(aligner.feed(b"no"), b"")
+        self.assertEqual(aligner.time_left(), MAX_ALIGN_SECONDS)
+        now[0] += MAX_ALIGN_SECONDS
+        self.assertEqual(aligner.feed(b"sync"), b"nosync")
+        self.assertEqual(aligner.feed(b"more"), b"more")
+        self.assertIsNone(aligner.time_left())
+        self.assertEqual(Mp3Aligner(limit=3).feed(b"noise"), b"noise")
+
+
 class WhenToAlignTests(unittest.TestCase):
     def aligner(self, reg=None, method="GET", resp=None, **options):
         return worldmedia_server.relay_frame_aligner(reg or registration(), method, resp or response(), **options)
@@ -162,11 +212,13 @@ class WhenToAlignTests(unittest.TestCase):
         self.assertIsInstance(self.aligner(dash=False, range_value="bytes=0-"), AdtsAligner)
         for content_type in ("audio/aac", "audio/x-aac", "AUDIO/AACP; charset=x"):
             self.assertIsInstance(self.aligner(dash=False, resp=response(Content_Type=content_type)), AdtsAligner)
+        for content_type in MP3_CONTENT_TYPES | {"Audio/MPEG; charset=x"}:
+            self.assertIsInstance(self.aligner(dash=False, resp=response(Content_Type=content_type)), Mp3Aligner)
         refused = {
             "HEAD": dict(method="HEAD", dash=False),
             "a later range": dict(dash=False, range_value="bytes=100-"),
             "a DASH template": dict(dash=True),
-            "MP3": dict(dash=False, resp=response(Content_Type="audio/mpeg")),
+            "Ogg": dict(dash=False, resp=response(Content_Type="audio/ogg")),
             "a file with a length": dict(dash=False, resp=response(Content_Length="1000")),
             "a range reply": dict(dash=False, resp=response(206, Content_Range="bytes 0-9/10")),
             "gzip": dict(dash=False, resp=response(Content_Encoding="gzip")),
@@ -197,7 +249,7 @@ class AlignedRelayTests(icy_tests.RelayTestBase):
         status, relayed, _headers = self.request("GET", media["relay_url"], headers={"Range": "bytes=100-"})
         self.assertEqual((status, relayed), (200, STREAM))
 
-    def test_a_plain_live_aac_reply_is_aligned_too_and_mp3_is_untouched(self) -> None:
+    def test_a_plain_live_aac_reply_is_aligned_and_mislabeled_audio_is_preserved(self) -> None:
         self.station.routes["/plain-aac"] = lambda method, headers: icy_tests.reply(
             b"HTTP/1.0 200 OK", {"Content-Type": "audio/aac"}, STREAM, method)
         self.station.routes["/mp3"] = lambda method, headers: icy_tests.reply(
@@ -234,7 +286,7 @@ class PlainRelayTimingTests(icy_tests.RelayTestBase):
         return waited, piece
 
     def test_a_slow_endless_audio_reply_passes_its_first_bytes_at_once(self) -> None:
-        audio = random.Random(8).randbytes(4000)
+        audio = (b"\xff\xfb\x90\x00" + bytes(413)) * 10
         waited, piece = self.first_bytes_after("/slow-mp3", {"Content-Type": "audio/mpeg"}, audio[:1000], audio[1000:])
         self.assertLess(waited, self.PAUSE / 2)
         self.assertEqual(piece, audio[:len(piece)])
@@ -271,24 +323,29 @@ class PlainRelayTimingTests(icy_tests.RelayTestBase):
                                                         media_type, delivery=delivery)
                 self.assertGreaterEqual(waited, self.PAUSE - 0.2)
 
-    def test_aac_startup_timeout_flushes_the_held_bytes_while_upstream_stalls(self) -> None:
+    def test_startup_timeout_flushes_held_aac_or_mp3_while_upstream_stalls(self) -> None:
         first = b"held before the next frame"
         pause = MAX_ALIGN_SECONDS + 0.65
-        for icy in (False, True):
-            with self.subTest(icy=icy):
-                headers = {"Content-Type": "audio/aac"}
-                wire_first, wire_rest = first, SOUND
+        mp3 = (b"\xff\xfb\x90\x00" + bytes(413)) * 3
+        for case, content_type, rest, icy in (
+            ("aac", "audio/aac", SOUND, False),
+            ("icy-aac", "audio/aac", SOUND, True),
+            ("mp3", "audio/mpeg", mp3, False),
+        ):
+            with self.subTest(case=case):
+                headers = {"Content-Type": content_type}
+                wire_first, wire_rest = first, rest
                 if icy:
                     headers["icy-metaint"] = str(len(first))
-                    wire = icy_tests.icy_encode(first + SOUND, len(first), [])
+                    wire = icy_tests.icy_encode(first + rest, len(first), [])
                     headers["Transfer-Encoding"] = "chunked"
                     headers["Connection"] = "close"
                     # Stall in the middle of an HTTP chunk carrying ICY audio.
                     wire_first = f"{len(wire):x}\r\n".encode() + wire[:len(first) + 1]
                     wire_rest = wire[len(first) + 1:] + b"\r\n0\r\n\r\n"
                 waited, piece = self.first_bytes_after(
-                    "/stalled-icy-aac" if icy else "/stalled-aac", headers, wire_first, wire_rest,
-                    relayed=first + SOUND, pause=pause,
+                    "/stalled-" + case, headers, wire_first, wire_rest,
+                    relayed=first + rest, pause=pause,
                 )
                 self.assertEqual(piece, first)
                 self.assertGreaterEqual(waited, MAX_ALIGN_SECONDS - 0.1)
