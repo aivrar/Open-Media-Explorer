@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.95 - 2026-12-24
+
+Now Playing layout polish anchoring **`Beside info`** song cover art in the station header row beside the station title and Categories controls so it stays aligned on wide monitors without pushing the Song line or LED meter down (Discussion #9).
+
+### Now Playing `Beside info` Song Art Alignment (Discussion #9)
+- **Header-anchored secondary song art (`src/modes/now-playing.js`, `src/styles/now-playing.css`, `tests/now-playing-tab.test.js`):** Wrapped the station kind/title/category header with `.np-song-art` inside `.np-info-head` (`max-width` aligned with `.np-meter`, `flex: 0 1 auto` header main column, reserved header-matched height `clamp(56px, 6.8cqmin, 108px)` in `side` mode) so discovered song cover art sits snugly beside the station header without floating into far-right empty space or vertically shifting the Song row, LED meter, Stream details, or Wikipedia panel.
+
 ## 0.2.94 - 2026-12-24
 
 Christmas feature release adding drag-and-drop and keyboard position sorting for Browser pins, an optional PBKDF2-SHA256 PIN/password lock for Computer media, and Windows monitor wake-lock plus Sleep timer monitor-off controls (Issue #11).

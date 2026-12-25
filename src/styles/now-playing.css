@@ -609,6 +609,23 @@
 .np-root.has-viz-bg .np-info {
   background: color-mix(in srgb, var(--bg) 84%, transparent);
 }
+.np-info-head {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2.4cqmin, 36px);
+  min-width: 0;
+  max-width: clamp(300px, 52cqw, 1200px);
+}
+.np-info-head.has-song-art-slot {
+  min-height: clamp(56px, 6.8cqmin, 108px);
+}
+.np-info-head-main {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.9cqmin, 14px);
+}
 .np-kind-row {
   display: flex;
   align-items: center;
@@ -661,7 +678,7 @@
   overflow-wrap: anywhere;
 }
 .np-category {
-  margin: -0.4em 0 0;
+  margin: 0;
   color: var(--np-dim);
 }
 
@@ -703,22 +720,12 @@
 .np-fav.is-fav svg,
 .np-song-star.is-starred svg { fill: currentColor; }
 
-.np-song-body {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: clamp(12px, 2.2cqmin, 28px);
-}
-.np-song-main {
-  flex: 1 1 auto;
-  min-width: 0;
-}
 .np-song-art {
   flex: 0 0 auto;
-  width: clamp(68px, 11cqmin, 168px);
+  width: clamp(56px, 6.8cqmin, 108px);
   aspect-ratio: 1;
   overflow: hidden;
-  border-radius: clamp(8px, 1.2cqmin, 18px);
+  border-radius: clamp(8px, 1.1cqmin, 16px);
   border: 1px solid color-mix(in srgb, var(--border-strong) 70%, transparent);
   background: var(--bg-elev-2);
   box-shadow: var(--shadow-2);

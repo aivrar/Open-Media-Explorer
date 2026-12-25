@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.94 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.94/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.94/WorldMediaWindows-0.2.94-portable.zip)
-&middot; [What's new in v0.2.94](docs/RELEASE_NOTES_0.2.94.md)
+[**Download v0.2.95 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.95/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.95/WorldMediaWindows-0.2.95-portable.zip)
+&middot; [What's new in v0.2.95](docs/RELEASE_NOTES_0.2.95.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.94:** **Reorderable Browser Pins, Optional Computer Media PIN/Password Lock, and Monitor Sleep Controls (Issue #11)**
-> (Drag or `Alt+Left`/`Alt+Right` to sort Browser pinned shortcuts on both the top bar and Home Dashboard, optionally lock the Computer tab and local media behind a salted PBKDF2-SHA256 PIN or password in Settings, and toggle **Keep monitor awake during playback** plus **Turn off monitor when Sleep timer ends** for bedtime TV viewing).
-> See the [v0.2.94 Release Notes](docs/RELEASE_NOTES_0.2.94.md)
+> **New in v0.2.95:** **Anchored `Beside info` Song Art in Now Playing (Discussion #9)**
+> (`Beside info` live radio song cover art now sits neatly beside the station title and Categories header block at header height, keeping it anchored on wide screens with zero vertical shift to the Song line or LED meter).
+> See the [v0.2.95 Release Notes](docs/RELEASE_NOTES_0.2.95.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.95 (2026-12-24)
+
+**Anchored `Beside info` Song Art in Now Playing (Discussion #9):**
+Moved the **`Beside info`** secondary song cover art into a dedicated station-header row (`.np-info-head`) right beside the station title, favorite star, and Categories button, sized to match the header height (`clamp(56px, 6.8cqmin, 108px)`) and capped to the LED meter's width so discovered album art stays tightly anchored on wide screens without pushing the Song line or LED meter down.
+[Release notes](../RELEASE_NOTES_0.2.95.md)
+
 ## v0.2.94 (2026-12-24)
 
 **Reorderable Browser Pins, Optional Computer Media PIN/Password Lock & Monitor Sleep Controls (Issue #11):**

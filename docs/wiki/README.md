@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.94. Learn to install the app, browse ten public sources,
+It covers version 0.2.95. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.94
+## New in 0.2.16 to 0.2.95
+
+- **Anchored `Beside info` Song Art in Now Playing (v0.2.95):**
+  Secondary live radio song cover art in `Beside info` mode now sits cleanly in
+  the station header row right beside the station title and Categories button,
+  matched to the header height so it never drifts across wide screens or pushes
+  the Song line and LED sound meter down.
 
 - **Reorderable Browser Pins, Computer Media PIN/Password Lock & Monitor Sleep Controls (v0.2.94):**
   Browser pinned shortcuts can now be sorted by drag-and-drop or

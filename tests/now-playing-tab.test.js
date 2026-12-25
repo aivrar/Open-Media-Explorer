@@ -1393,11 +1393,13 @@ test('song art Beside info mode retains station art in the main cover and cross-
     },
   });
   t.after(() => h.view.destroy());
-  const { artImg, artFade, backdropImg, songArtBox, songArtImg, options } = h.view.parts;
+  const { infoHead, artImg, artFade, backdropImg, songArtBox, songArtImg, options } = h.view.parts;
   await settle();
-  // Main cover and backdrop retain the station image while Song Art appears beside info.
+  // Main cover and backdrop retain the station image while Song Art anchors in the station header row.
   assert.equal(artImg.getAttribute('src'), logo);
   assert.equal(backdropImg.getAttribute('src'), logo);
+  assert.equal(infoHead.children.includes(songArtBox), true);
+  assert.equal(infoHead.classList.contains('has-song-art-slot'), true);
   assert.equal(songArtBox.hidden, false);
   assert.equal(songArtImg.getAttribute('src'), cover);
   assert.equal(options.songArtPlacementGroup.hidden, false);
@@ -1406,6 +1408,7 @@ test('song art Beside info mode retains station art in the main cover and cross-
   const mainChip = options.songArtPlacementChips.find(([id]) => id === 'main')[1];
   mainChip.click();
   assert.equal(h.state.settings.nowPlayingSongArtPlacement, 'main');
+  assert.equal(infoHead.classList.contains('has-song-art-slot'), false);
   assert.equal(songArtBox.hidden, true);
   assert.equal(artImg.getAttribute('src'), cover);
   assert.equal(backdropImg.getAttribute('src'), cover);

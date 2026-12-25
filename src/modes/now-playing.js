@@ -629,11 +629,8 @@ export function mountNowPlaying(host, options = {}) {
   const announcer = make('span', 'sr-only np-announce', { 'aria-live': 'polite', 'aria-atomic': 'true' });
   append(song,
     make('h3', 'np-label', { id: 'np-song-heading' }, NOW_PLAYING_TEXT.songHeading),
-    append(make('div', 'np-song-body'),
-      append(make('div', 'np-song-main'),
-        append(make('div', 'np-song-row'), songText,
-          append(make('div', 'np-song-actions'), songStarBtn, copyBtn, copyStatus))),
-      songArtBox),
+    append(make('div', 'np-song-row'), songText,
+      append(make('div', 'np-song-actions'), songStarBtn, copyBtn, copyStatus)),
     announcer);
 
   const bookmarkSection = make('section', 'np-bookmarks', { 'aria-labelledby': 'np-bookmarks-heading' });
@@ -779,11 +776,14 @@ export function mountNowPlaying(host, options = {}) {
   const wikiCredit = make('p', 'np-wiki-credit', null, NOW_PLAYING_WIKI_TEXT.credit);
   append(wiki, wikiHeader, wikiEditor, wikiBody, wikiCredit);
 
-  append(info,
+  const infoHeadMain = append(make('div', 'np-info-head-main'),
     append(make('div', 'np-kind-row'), kind, shuffleBadge),
     append(make('div', 'np-heading-row'), title, fav, listBtn),
     category,
-    part,
+    part);
+  const infoHead = append(make('div', 'np-info-head'), infoHeadMain, songArtBox);
+  append(info,
+    infoHead,
     song,
     bookmarkSection,
     meterBox,
@@ -991,7 +991,7 @@ export function mountNowPlaying(host, options = {}) {
     songArtBox.classList.remove('is-entering');
     songArtBox.hidden = true;
     songArtImg.removeAttribute('src');
-    song.classList.remove('has-song-art');
+    infoHead.classList.remove('has-song-art');
   }
 
   function showSideSongArt(url) {
@@ -999,7 +999,7 @@ export function mountNowPlaying(host, options = {}) {
     const changed = songArtImg.getAttribute('src') !== url || songArtBox.hidden;
     songArtImg.setAttribute('src', url);
     songArtBox.hidden = false;
-    song.classList.add('has-song-art');
+    infoHead.classList.add('has-song-art');
     if (changed && !reducedMotion()) {
       songArtBox.classList.remove('is-entering');
       void songArtBox.offsetWidth;
@@ -1260,6 +1260,7 @@ export function mountNowPlaying(host, options = {}) {
 
   function syncSongPicture(item, shown) {
     const mode = songArtPlacement();
+    infoHead.classList.toggle('has-song-art-slot', Boolean(songCoverApplies(item) && mode === 'side'));
     const title = deps.fetchSongArtwork && songCoverApplies(item) && deps.isPlaying()
       && mode !== 'off' ? songView(item, deps.getNowPlaying()).title : '';
     const query = title && announceable(title, shown) ? parseRadioSongQuery(title, shown.title) : null;
@@ -1285,6 +1286,7 @@ export function mountNowPlaying(host, options = {}) {
 
   function syncPicture(item, force = false) {
     if (isComputerItem(item)) {
+      infoHead.classList.remove('has-song-art-slot');
       if (!picture.local) {
         picture.songAbort?.abort();
         picture.abort?.abort();
@@ -2855,7 +2857,7 @@ export function mountNowPlaying(host, options = {}) {
     destroy,
     meter,
     parts: {
-      empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
+      empty, layout, surpriseToggle, surpriseArea, infoHead, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
       songArtBox, songArtImg,
       announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit,
       wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artLocate, artImg, artFade, artInitials, artPrev, artNext, artCounter, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
