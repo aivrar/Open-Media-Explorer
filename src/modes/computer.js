@@ -578,10 +578,11 @@ export function renderComputer(host, deps = {}) {
   scanText.append(phase, progress);
   const rescan = button('Rescan all', () => currentRescanTarget().run());
   rescan.title = 'Rescan all saved folders';
-  const lockButton = button('Lock', () => {
+  const lockButton = button('Lock tab', () => {
     if (appState().currentItem?.source === 'computer') stopPlayback();
     lockComputerMediaNow();
   }, 'btn computer-lock-btn');
+  lockButton.setAttribute('aria-label', 'Lock Computer media');
   lockButton.title = 'Lock Computer media';
   lockButton.hidden = !hasComputerMediaLock(appState().settings);
   const cancel = button('Cancel', () => library.cancel());
