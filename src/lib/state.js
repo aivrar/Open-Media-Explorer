@@ -1,4 +1,5 @@
 import { normalizeComputerTableColumns } from './computer-table-settings.js';
+import { normalizeComputerMediaLock } from './computer-lock.js';
 import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js';
 /**
  * Central app state. The only place mutable globals live.
@@ -214,6 +215,9 @@ const DEFAULT_SETTINGS = {
   theme: 'system',
   defaultMode: 'library',
   browserVideoFullscreen: 'in-app',
+  keepMonitorAwake: true,
+  sleepTimerTurnOffMonitor: false,
+  computerMediaLock: null,
   recordingEnabled: true,
   recordingQuality: DEFAULT_RECORDING_QUALITY,
   showExplicitContent: false,
@@ -327,6 +331,9 @@ export function normalizeSettings(value) {
       ? source.defaultMode
       : DEFAULT_SETTINGS.defaultMode,
     browserVideoFullscreen: source.browserVideoFullscreen === 'whole-screen' ? 'whole-screen' : 'in-app',
+    keepMonitorAwake: source.keepMonitorAwake !== false,
+    sleepTimerTurnOffMonitor: source.sleepTimerTurnOffMonitor === true,
+    computerMediaLock: normalizeComputerMediaLock(source.computerMediaLock),
     tabsShown: normalizeTabsShown(source.tabsShown),
     recordingEnabled: source.recordingEnabled !== false,
     recordingQuality: normalizeRecordingQuality(source.recordingQuality),

@@ -52,6 +52,7 @@ _CONTROL_FIELDS = {
     "speed": frozenset({"speed"}),
     "audio_track": frozenset({"id"}),
     "sub_track": frozenset({"id"}),
+    "keep_awake": frozenset({"enabled"}),
     "bounds": frozenset({"left", "top", "width", "height", "dpr", "visible", "viewport_w", "viewport_h",
                          "controls_w", "controls_h", "corner_radius"}),
 }
@@ -344,6 +345,7 @@ class MpvVideoHost:
         volume: object = None,
         muted: object = None,
         picture: object = None,
+        keep_awake: object = None,
         bounds: object = None,
     ) -> dict:
         parsed_bounds = None
@@ -356,6 +358,8 @@ class MpvVideoHost:
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Pause flag is invalid.")
         volume_value = None if volume is None else self._volume_value(volume)
         muted_value = None if muted is None else self._mute_value(muted)
+        if keep_awake is not None and not isinstance(keep_awake, bool):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Keep-awake flag is invalid.")
         self._validate_picture(picture)
         entry_id, media, subtitles = self._resolve_video(computer_folders, item_id)
         self._require_executable()
@@ -379,6 +383,7 @@ class MpvVideoHost:
             volume=volume_value,
             muted=muted_value,
             picture=picture,
+            keep_awake=keep_awake,
             external_subtitles=subtitles,
         ))
         with self._lock:
@@ -454,6 +459,11 @@ class MpvVideoHost:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Track id is invalid.")
             track_id = _require_track(params["id"], allow_off=True)
             self._call_player(lambda: self._player.set_subtitle_track(track_id))
+        elif name == "keep_awake":
+            if "enabled" not in params or not isinstance(params["enabled"], bool):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Keep-awake flag is invalid.")
+            enabled = params["enabled"]
+            self._call_player(lambda: self._player.set_keep_awake(enabled))
         else:
             return self._control_bounds(params)
         return self.status()

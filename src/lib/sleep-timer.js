@@ -3,6 +3,7 @@
  */
 
 import { getState, emit } from './state.js';
+import { syncKeepMonitorAwake, turnOffMonitorNow } from './power-client.js';
 
 const PRESETS = [
   { label: 'Off',     ms: 0 },
@@ -129,6 +130,10 @@ function scheduleFire(ms) {
       }
       cancel();
       emit('sleep-fired');
+      void syncKeepMonitorAwake(false);
+      if (getState().settings?.sleepTimerTurnOffMonitor === true) {
+        setTimeout(() => { void turnOffMonitorNow(); }, 250);
+      }
     }, fadeMs);
   }, beforeFade);
 }

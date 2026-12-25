@@ -579,6 +579,40 @@ export async function removeBrowserBookmark(id, requestImpl = controlRequest) {
   return Array.isArray(data?.bookmarks) ? data.bookmarks : [];
 }
 
+export async function reorderBrowserBookmarks(ids, requestImpl = controlRequest) {
+  const data = await requestImpl('/api/v1/browser/bookmarks/reorder', { method: 'POST', body: { ids } });
+  return Array.isArray(data?.bookmarks) ? data.bookmarks : [];
+}
+
+/** Return a reordered copy of `list` moving `fromId` before/after `targetId`, or null if unchanged. */
+export function reorderBookmarkList(list, fromId, targetId, { after = false } = {}) {
+  if (!Array.isArray(list) || !fromId || !targetId || fromId === targetId) return null;
+  const fromIdx = list.findIndex((item) => item?.id === fromId);
+  const targetIdx = list.findIndex((item) => item?.id === targetId);
+  if (fromIdx < 0 || targetIdx < 0) return null;
+  const next = list.slice();
+  const [moved] = next.splice(fromIdx, 1);
+  let insertAt = next.findIndex((item) => item?.id === targetId);
+  if (insertAt < 0) return null;
+  if (after) insertAt += 1;
+  if (insertAt === fromIdx) return null;
+  next.splice(insertAt, 0, moved);
+  return next;
+}
+
+/** Move bookmark `id` by `delta` (-1 left / +1 right), or null if at boundary. */
+export function moveBookmarkByStep(list, id, delta) {
+  if (!Array.isArray(list) || !id || !delta) return null;
+  const fromIdx = list.findIndex((item) => item?.id === id);
+  if (fromIdx < 0) return null;
+  const toIdx = fromIdx + (delta > 0 ? 1 : -1);
+  if (toIdx < 0 || toIdx >= list.length) return null;
+  const next = list.slice();
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return { list: next, index: toIdx };
+}
+
 export async function restoreDefaultBrowserBookmarks(requestImpl = controlRequest) {
   const data = await requestImpl('/api/v1/browser/bookmarks/restore-defaults', { method: 'POST', body: {} });
   return Array.isArray(data?.bookmarks) ? data.bookmarks : [];

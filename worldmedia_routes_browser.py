@@ -45,7 +45,7 @@ def handle_get(handler, server, path: str, query: str):
             # The visualizer stopped polling mid-packet; nothing to answer.
             handler._abort_relay_response()
         return None
-    if path in {"/api/v1/browser/action", "/api/v1/browser/bookmarks/save", "/api/v1/browser/bookmarks/remove", "/api/v1/browser/bookmarks/restore-defaults", "/api/v1/browser/preview-artwork"}:
+    if path in {"/api/v1/browser/action", "/api/v1/browser/bookmarks/save", "/api/v1/browser/bookmarks/remove", "/api/v1/browser/bookmarks/reorder", "/api/v1/browser/bookmarks/restore-defaults", "/api/v1/browser/preview-artwork"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     return server.ROUTE_NOT_HANDLED
 
@@ -64,6 +64,13 @@ def handle_post(handler, server, path: str, body: dict):
             if set(body) != {"id"}:
                 raise ValueError("Bookmark removal requires only its ID.")
             return handler._send_api_success({"bookmarks": server.BROWSER_BOOKMARKS.remove(body["id"])})
+        except ValueError as error:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOKMARK", str(error)) from error
+    if path == "/api/v1/browser/bookmarks/reorder":
+        try:
+            if set(body) != {"ids"}:
+                raise ValueError("Bookmark reordering requires only an ids list.")
+            return handler._send_api_success({"bookmarks": server.BROWSER_BOOKMARKS.reorder(body["ids"])})
         except ValueError as error:
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOKMARK", str(error)) from error
     if path == "/api/v1/browser/bookmarks/restore-defaults":

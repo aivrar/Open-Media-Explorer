@@ -24,7 +24,7 @@ _GET_ONLY = {
     "/api/v1/mpv/player/status",
 }
 _DESTINATIONS = {"portable", "user"}
-_LOAD_FIELDS = {"item_id", "start", "paused", "volume", "muted", "bounds", "picture"}
+_LOAD_FIELDS = {"item_id", "start", "paused", "volume", "muted", "bounds", "picture", "keep_awake"}
 
 
 def handle_get(handler, server, path: str, query: str):
@@ -110,6 +110,7 @@ def _load(server, body: dict) -> dict:
         volume=body["volume"] if "volume" in body else None,
         muted=body["muted"] if "muted" in body else None,
         picture=body.get("picture"),
+        keep_awake=body["keep_awake"] if "keep_awake" in body else None,
         bounds=body["bounds"] if "bounds" in body else None,
     )
 

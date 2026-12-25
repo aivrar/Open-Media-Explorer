@@ -69,6 +69,7 @@ import {
   createHlsRecoveryController, hlsPlaybackConfig, selectHlsPlaybackEngine, waitForHlsStartupBuffer,
 } from './hls-recovery.js';
 import { isContentAllowed } from './content-rating.js';
+import { COMPUTER_LOCK_EVENT, isComputerMediaLocked } from './computer-lock.js';
 import { expectsPicture, hasPicture } from './video-picture.js';
 import { bindPicturePanel } from './picture-panel.js';
 import { createNowPlayingPoller } from './now-playing.js';
@@ -2704,6 +2705,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
 }
 
 function playbackAllowed(item) {
+  if (isComputerItem(item) && isComputerMediaLocked(getState().settings)) return false;
   return item.__contentHidden !== true && isContentAllowed(item, getState().settings);
 }
 
@@ -3295,6 +3297,11 @@ async function startPlayback(item, options = {}) {
   }
   if (!playbackAllowed(item)) {
     releaseComputerAnswer(options.computerOpen?.media ?? options.prepared?.media);
+    if (isComputerItem(item) && isComputerMediaLocked(getState().settings)) {
+      const error = new Error('Computer media is locked. Unlock it in the Computer tab.');
+      error.code = 'COMPUTER_MEDIA_LOCKED';
+      throw error;
+    }
     const error = new Error('This item is hidden by the explicit-content setting.');
     error.code = 'CONTENT_RATING_BLOCKED';
     throw error;
@@ -4699,6 +4706,9 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   // The sleep timer pauses the media itself; it must also stop reconnecting.
   subscribe('part-resume-cleared', () => { if (pendingPartResume) stop(); });
   subscribe('mpv-removed', () => { if (mpvLoadIsLive()) stop(); });
+  subscribe(COMPUTER_LOCK_EVENT, ({ locked } = {}) => {
+    if (locked && isComputerItem(currentItem)) stop();
+  });
   subscribe('sleep-fired', () => {
     if (isMpvPlaybackActive()) void controlMpvPlayback({ action: 'pause' });
     clearPendingComputerStart();

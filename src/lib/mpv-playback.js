@@ -6,6 +6,7 @@
 
 import { emit, subscribe } from './state.js';
 import { isVideoSeekKey, seekKeyTarget } from './seek-keys.js';
+import { getState } from './state.js';
 import {
   controlMpv, getMpvPlayerStatus, loadMpvVideo, normalizeMpvBounds, seekMpv, setMpvBounds, setMpvPicture, stopMpv,
 } from './mpv-client.js';
@@ -406,7 +407,12 @@ export async function beginMpvPlayback(spec) {
   notify();
   try {
     const picture = spec.picture?.();
-    const data = await loadMpvVideo(picture ? { ...spec.payload, picture: pictureValues(picture) } : spec.payload);
+    const payload = {
+      ...spec.payload,
+      keep_awake: getState().settings?.keepMonitorAwake !== false,
+      ...(picture ? { picture: pictureValues(picture) } : {}),
+    };
+    const data = await loadMpvVideo(payload);
     if (token !== generation) return 'superseded';
     if (spec.still && !spec.still()) {
       sessionActive = false;

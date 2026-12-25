@@ -449,6 +449,37 @@ class BrowserBookmarkStore:
             self._write_locked(kept)
             return [dict(item) for item in kept]
 
+    def reorder(self, ordered_ids: object) -> list[dict[str, str]]:
+        if not isinstance(ordered_ids, list) or len(ordered_ids) > MAX_BOOKMARKS:
+            raise ValueError("Provide a valid list of bookmark IDs.")
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in ordered_ids:
+            if not isinstance(raw, str):
+                raise ValueError("Bookmark IDs must be strings.")
+            bid = clean_text(raw, 64)
+            if not bid or bid in seen:
+                continue
+            seen.add(bid)
+            cleaned.append(bid)
+        if not cleaned:
+            raise ValueError("Provide at least one bookmark ID to reorder.")
+        with self._lock:
+            entries = self._read_locked()
+            by_id = {item["id"]: item for item in entries}
+            reordered: list[dict[str, str]] = []
+            placed: set[str] = set()
+            for bid in cleaned:
+                item = by_id.get(bid)
+                if item is not None and bid not in placed:
+                    reordered.append(item)
+                    placed.add(bid)
+            for item in entries:
+                if item["id"] not in placed:
+                    reordered.append(item)
+            self._write_locked(reordered)
+            return [dict(item) for item in reordered]
+
     def restore_defaults(self) -> list[dict[str, str]]:
         with self._lock:
             entries = self._read_locked()

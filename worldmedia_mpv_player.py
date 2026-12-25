@@ -1030,6 +1030,7 @@ class MpvPlayer:
         volume: float | None = None,
         muted: bool | None = None,
         picture: dict | None = None,
+        keep_awake: bool | None = None,
         external_subtitles: list[str] | None = None,
     ) -> None:
         if not isinstance(paused, bool):
@@ -1053,6 +1054,8 @@ class MpvPlayer:
                 self.set_volume(volume)
             if muted is not None:
                 self.set_mute(muted)
+            if keep_awake is not None:
+                self.set_keep_awake(keep_awake)
             options: dict[str, str] = {}
             if start is not None:
                 options["start"] = start
@@ -1145,6 +1148,11 @@ class MpvPlayer:
         if not isinstance(muted, bool):
             raise MpvPlayerError("Mute flag is invalid.", code="INVALID_ARGUMENT")
         self.send_command(["set_property", "mute", muted])
+
+    def set_keep_awake(self, enabled: bool) -> None:
+        if not isinstance(enabled, bool):
+            raise MpvPlayerError("Keep-awake flag is invalid.", code="INVALID_ARGUMENT")
+        self.send_command(["set_property", "stop-screensaver", "yes" if enabled else "no"])
 
     def set_speed(self, speed: float) -> None:
         value = _require_finite(speed, "Speed is invalid.")

@@ -24,6 +24,8 @@ import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.j
 import { renameFavorite } from '../lib/favorite-rename.js';
 import {
   isWebBookmarkItem,
+  moveBookmarkByStep,
+  reorderBookmarkList,
   safeBrowserArtworkUrl,
   webItemUrl,
   webUrlComparisonKey,
@@ -81,6 +83,7 @@ export function createBrowserDashboard(container, {
   onOpenAddUrl,
   onPinUrl,
   onUnpinBookmark,
+  onReorderBookmarks,
   onRestoreDefaults,
   onOpenLibraryFavorites,
   getBookmarks,
@@ -327,8 +330,8 @@ export function createBrowserDashboard(container, {
       return;
     }
     el.pinned.innerHTML = bookmarks.map((bm) => `
-      <div class="browser-pinned-tile" data-bm-id="${esc(bm.id)}">
-        <button class="browser-pinned-open" type="button" data-bm-url="${esc(bm.url)}" title="${esc(bm.url)}">
+      <div class="browser-pinned-tile" data-bm-id="${esc(bm.id)}" draggable="true">
+        <button class="browser-pinned-open" type="button" data-bm-url="${esc(bm.url)}" title="${esc(bm.url)} (drag or Alt+Left/Right to reorder)">
           <span class="browser-pinned-badge" style="--ph-hue:${initialsHue(bm.title || bm.url)}"><span class="browser-pinned-initials">${esc(artworkInitials(bm.title || shortHost(bm.url)))}</span></span>
           <span class="browser-pinned-meta">
             <span class="browser-pinned-title">${esc(bm.title)}</span>
@@ -775,6 +778,72 @@ export function createBrowserDashboard(container, {
         break;
       }
     }
+  });
+
+  let draggedTileId = '';
+  const clearTileDropMarks = () => {
+    for (const node of el.pinned.querySelectorAll('.browser-pinned-tile.is-dragging, .browser-pinned-tile.is-drop-before, .browser-pinned-tile.is-drop-after')) {
+      node.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after');
+    }
+  };
+  el.pinned.addEventListener('dragstart', (event) => {
+    const tile = event.target.closest('.browser-pinned-tile[data-bm-id]');
+    if (!tile || event.target.closest('[data-bm-remove]')) {
+      event.preventDefault();
+      return;
+    }
+    draggedTileId = tile.dataset.bmId || '';
+    tile.classList.add('is-dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', draggedTileId);
+    }
+  });
+  el.pinned.addEventListener('dragover', (event) => {
+    if (!draggedTileId) return;
+    const tile = event.target.closest('.browser-pinned-tile[data-bm-id]');
+    if (!tile || tile.dataset.bmId === draggedTileId) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = tile.getBoundingClientRect();
+    const after = (event.clientX - rect.left) > (rect.width / 2);
+    for (const node of el.pinned.querySelectorAll('.browser-pinned-tile.is-drop-before, .browser-pinned-tile.is-drop-after')) {
+      if (node !== tile) node.classList.remove('is-drop-before', 'is-drop-after');
+    }
+    tile.classList.toggle('is-drop-before', !after);
+    tile.classList.toggle('is-drop-after', after);
+  });
+  el.pinned.addEventListener('drop', (event) => {
+    if (!draggedTileId) return;
+    const tile = event.target.closest('.browser-pinned-tile[data-bm-id]');
+    const sourceId = draggedTileId;
+    draggedTileId = '';
+    const after = Boolean(tile?.classList.contains('is-drop-after'));
+    clearTileDropMarks();
+    if (!tile || tile.dataset.bmId === sourceId) return;
+    event.preventDefault();
+    const next = reorderBookmarkList(getBookmarks() || [], sourceId, tile.dataset.bmId, { after });
+    if (next) void onReorderBookmarks?.(next);
+  });
+  el.pinned.addEventListener('dragend', () => {
+    draggedTileId = '';
+    clearTileDropMarks();
+  });
+  el.pinned.addEventListener('keydown', (event) => {
+    if (!event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    const tile = event.target.closest('.browser-pinned-tile[data-bm-id]');
+    if (!tile) return;
+    const id = tile.dataset.bmId;
+    const delta = event.key === 'ArrowRight' ? 1 : -1;
+    const moved = moveBookmarkByStep(getBookmarks() || [], id, delta);
+    if (!moved) return;
+    event.preventDefault();
+    const item = moved.list[moved.index];
+    setFeedback(`Moved "${item.title}" to position ${moved.index + 1} of ${moved.list.length}.`);
+    void Promise.resolve(onReorderBookmarks?.(moved.list)).finally(() => {
+      const target = el.pinned.querySelector(`.browser-pinned-tile[data-bm-id="${CSS?.escape ? CSS.escape(id) : id}"] .browser-pinned-open`);
+      target?.focus?.({ preventScroll: true });
+    });
   });
 
   return {

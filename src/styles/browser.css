@@ -138,6 +138,7 @@
 }
 
 .browser-bm-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
@@ -148,6 +149,27 @@
 
 .browser-bm-chip:hover {
   border-color: var(--border-strong);
+}
+
+.browser-bm-chip[draggable="true"],
+.browser-pinned-tile[draggable="true"] {
+  cursor: grab;
+}
+
+.browser-bm-chip.is-dragging,
+.browser-pinned-tile.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.browser-bm-chip.is-drop-before,
+.browser-pinned-tile.is-drop-before {
+  box-shadow: -3px 0 0 0 var(--accent);
+}
+
+.browser-bm-chip.is-drop-after,
+.browser-pinned-tile.is-drop-after {
+  box-shadow: 3px 0 0 0 var(--accent);
 }
 
 .browser-bm-open {

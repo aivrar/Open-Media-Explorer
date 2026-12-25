@@ -27,6 +27,8 @@ import {
 import { renderVisualizer } from './modes/visualizer.js';
 import { holdVisualizerHandoff } from './lib/visualizer-slot.js';
 import { setOpenBrowserHandler, subscribeBrowserState, syncBrowserFullscreenMode } from './lib/browser-client.js';
+import { syncKeepMonitorAwake } from './lib/power-client.js';
+import { controlMpvPlayback, isMpvPlaybackActive } from './lib/mpv-playback.js';
 import { playClock } from './lib/play-clock.js';
 import { clearPersistenceFailure, initPersistenceNotice, reportPersistenceFailure } from './lib/persistence-notice.js';
 import { initFavoriteUndoToast } from './lib/favorite-undo.js';
@@ -295,7 +297,19 @@ async function boot() {
     if (!changed || changed.includes('browserVideoFullscreen')) {
       void syncBrowserFullscreenMode(settings.browserVideoFullscreen);
     }
+    if ((!changed || changed.includes('keepMonitorAwake')) && isMpvPlaybackActive()) {
+      void controlMpvPlayback({ action: 'keep_awake', enabled: settings.keepMonitorAwake !== false });
+    }
+    syncPowerWake();
   });
+  let browserAudibleForWake = false;
+  function syncPowerWake() {
+    const cur = getState();
+    const allow = cur.settings?.keepMonitorAwake !== false;
+    const active = cur.isPlaying === true || browserAudibleForWake;
+    void syncKeepMonitorAwake(allow && active);
+  }
+  subscribe('playing-change', syncPowerWake);
   // Surprise me starts off on each launch so opening Now Playing never looks active before the user turns it on.
   if (getState().settings.nowPlayingSurprise) saveSettings({ nowPlayingSurprise: false });
   initializeStationImages().catch(() => {});
@@ -346,7 +360,13 @@ async function boot() {
   setOpenBrowserHandler((url) => setMode('browser', { url }));
   subscribeBrowserState((browserState) => {
     browserBtn?.classList.toggle('has-browser-audio', browserState.playing_audio === true && browserState.muted !== true);
+    const nextBrowserWake = browserState.playing_audio === true;
+    if (nextBrowserWake !== browserAudibleForWake) {
+      browserAudibleForWake = nextBrowserWake;
+      syncPowerWake();
+    }
   });
+  syncPowerWake();
   const startMode = syncTopTabs(state.settings, modeButtons, state.settings.defaultMode);
   if (!unbindCatalogSettings) {
     unbindCatalogSettings = subscribe('settings-change', syncCatalogSourceSettings);

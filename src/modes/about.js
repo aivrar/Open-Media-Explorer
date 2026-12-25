@@ -10,7 +10,7 @@ import { bindTourReplay } from '../lib/guided-tour.js';
 import { SOURCES, getSourceColor } from '../lib/sources.js';
 import { PROCESSOR_EXTRAS_RELEASED } from '../lib/processor-budget.js';
 
-const VERSION = '0.2.93';
+const VERSION = '0.2.94';
 const PROJECT_URL = 'https://github.com/aivrar/Open-Media-Explorer';
 
 export function renderAbout(host) {

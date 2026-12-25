@@ -72,6 +72,7 @@ from worldmedia_ffmpeg import FfmpegError, FfmpegService
 from worldmedia_mpv import MpvError, MpvManager
 from worldmedia_mpv_host import MpvVideoHost
 from worldmedia_mpv_player import MpvPlayerError
+from worldmedia_power import PowerController
 from worldmedia_jobs import (
     DuplicateJobError,
     JobError,
@@ -228,11 +229,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.93"
+APP_VERSION = "0.2.94"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.93 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.94 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -331,6 +332,7 @@ CLIPS_PACKS = ClipPackManager(lambda: CLIPS_PACKS_DIR, user_agent=USER_AGENT)
 ICY_REFUSED_HOSTS = RefusedIcyHosts()
 # Isolated Browser tab bookmarks and native WebView2 / WASAPI loopback host.
 BROWSER_BOOKMARKS = BrowserBookmarkStore(RUNTIME_PATHS.state_root / "state" / "browser-bookmarks.json")
+POWER_CONTROLLER = PowerController()
 PROXY_CATALOG_CACHE = ProxyCatalogCache(RUNTIME_PATHS.state_root / "cache")
 WEB_PREVIEW_CACHE = WebPreviewCache(RUNTIME_PATHS.state_root / "cache")
 SELF_UPDATER = SelfUpdater(current_version=APP_VERSION, user_agent=USER_AGENT)
@@ -412,6 +414,7 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/browser/action": 16 * 1024,
     "/api/v1/browser/bookmarks/save": 16 * 1024,
     "/api/v1/browser/bookmarks/remove": 2 * 1024,
+    "/api/v1/browser/bookmarks/reorder": 8 * 1024,
     "/api/v1/browser/bookmarks/restore-defaults": 1024,
     "/api/v1/browser/preview-artwork": 4 * 1024,
     "/api/v1/mpv/install": 2 * 1024,
@@ -419,6 +422,7 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/mpv/uninstall": 2 * 1024,
     "/api/v1/mpv/player/load": 4 * 1024,
     "/api/v1/mpv/player/control": 4 * 1024,
+    "/api/v1/system/power": 1024,
     "/api/v1/cache/policy": 2 * 1024,
     "/api/v1/cache/purge": 1024,
     "/api/v1/streams/probe": 8 * 1024,
@@ -810,6 +814,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     downloads_stopped = DOWNLOAD_SERVICE.shutdown(timeout=remaining())
     ffmpeg_stopped = FFMPEG_SERVICE.shutdown(timeout=remaining())
     mpv_manager_stopped = MPV_MANAGER.shutdown(timeout=remaining())
+    POWER_CONTROLLER.shutdown(timeout=min(2.0, remaining()))
     updates_stopped = SELF_UPDATER.close(timeout=remaining())
     models3d_packs_stopped = MODELS3D_PACKS.close(timeout=remaining())
     MEDIA_REGISTRY.clear()
@@ -1237,7 +1242,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     return self._send_api_success(
                         runtime_status(RUNTIME_PATHS, active_port=self.server.server_port)
                     )
-                if path == "/api/v1/runtime/server-port":
+                if path in {"/api/v1/runtime/server-port", "/api/v1/system/power"}:
                     raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
                 if path == "/api/v1/system/processor-use":
                     # Read on request only (processor-budget.js asks while the
@@ -1273,6 +1278,25 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     result = routes.handle_post(self, _server_module(), path, body)
                     if result is not ROUTE_NOT_HANDLED:
                         return result
+                if path == "/api/v1/system/power":
+                    action = body.get("action")
+                    if action == "keep_awake":
+                        if set(body) != {"action", "active"} or not isinstance(body.get("active"), bool):
+                            raise ApiError(
+                                HTTPStatus.BAD_REQUEST,
+                                "INVALID_POWER_ACTION",
+                                "keep_awake requires a boolean active flag.",
+                            )
+                        return self._send_api_success(POWER_CONTROLLER.set_keep_awake(body["active"]))
+                    if action == "monitor_off":
+                        if set(body) != {"action"}:
+                            raise ApiError(
+                                HTTPStatus.BAD_REQUEST,
+                                "INVALID_POWER_ACTION",
+                                "monitor_off does not accept extra fields.",
+                            )
+                        return self._send_api_success(POWER_CONTROLLER.turn_off_monitor())
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_POWER_ACTION", "Unknown power action.")
                 if path == "/api/v1/runtime/server-port":
                     if set(body) != {"port"}:
                         raise ApiError(

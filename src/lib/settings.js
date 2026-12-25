@@ -7,6 +7,10 @@ import {
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
 } from './state.js';
 import { bindTourReplay } from './guided-tour.js';
+import {
+  COMPUTER_LOCK_EVENT, createComputerMediaLock, hasComputerMediaLock, isComputerMediaLocked,
+  lockComputerMediaNow, markComputerMediaUnlocked, validateComputerLockSecret, verifyComputerMediaLock,
+} from './computer-lock.js';
 import { loudnessStatus, manualLoudness } from './loudness-schedule.js';
 import { SOURCES } from './sources.js';
 import { openDownloadsFolder } from './download-client.js';
@@ -57,7 +61,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.93';
+const VERSION = '0.2.94';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -400,6 +404,20 @@ function buildModal() {
           </div>
           <div class="row">
             <div>
+              <label for="settings-keep-awake">Keep monitor awake during playback</label>
+              <span class="description" id="settings-keep-awake-hint">Keep your screen from sleeping while media or the Visualizer plays. Turn off to follow Windows display sleep (pair with the Sleep timer in the top bar for bedtime TV).</span>
+            </div>
+            <input id="settings-keep-awake" type="checkbox" class="switch" data-field="keepMonitorAwake" aria-describedby="settings-keep-awake-hint" />
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-sleep-monitor-off">Turn off monitor when Sleep timer ends</label>
+              <span class="description" id="settings-sleep-monitor-off-hint">After the Sleep timer fades out and pauses playback, immediately put the monitor to sleep.</span>
+            </div>
+            <input id="settings-sleep-monitor-off" type="checkbox" class="switch" data-field="sleepTimerTurnOffMonitor" aria-describedby="settings-sleep-monitor-off-hint" />
+          </div>
+          <div class="row">
+            <div>
               <label for="settings-volume-levelling">Volume levelling</label>
               <span class="description" id="settings-volume-levelling-hint">Evens out loudness between songs from your computer. Album keeps the loudness differences inside an album.</span>
             </div>
@@ -435,6 +453,32 @@ function buildModal() {
             </div>
             <input id="settings-show-explicit" type="checkbox" class="switch" data-field="showExplicitContent" />
           </div>
+          <div class="row" data-computer-lock-row>
+            <div>
+              <label>Computer media lock (PIN / password)</label>
+              <span class="description" data-computer-lock-status>Off. Require a PIN or password to open or play files in the Computer tab.</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+              <button class="btn" type="button" data-act="computer-lock-set">Set PIN / password</button>
+              <button class="btn" type="button" data-act="computer-lock-now" hidden>Lock now</button>
+              <button class="btn" type="button" data-act="computer-lock-change" hidden>Change</button>
+              <button class="btn" type="button" data-act="computer-lock-remove" hidden>Remove</button>
+            </div>
+          </div>
+          <form class="row" data-computer-lock-form hidden novalidate style="flex-direction:column; align-items:stretch; gap:8px;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="password" data-role="lock-current" autocomplete="off" placeholder="Current PIN or password" aria-label="Current PIN or password" hidden />
+              <input type="password" data-role="lock-next" autocomplete="off" placeholder="New PIN or password (4+ chars)" aria-label="New PIN or password" />
+              <input type="password" data-role="lock-confirm" autocomplete="off" placeholder="Confirm PIN or password" aria-label="Confirm PIN or password" />
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span class="description" data-role="lock-feedback" role="status" aria-live="polite"></span>
+              <div style="display:flex; gap:6px;">
+                <button class="btn" type="button" data-act="computer-lock-cancel">Cancel</button>
+                <button class="btn btn-primary" type="submit" data-role="lock-save">Save lock</button>
+              </div>
+            </div>
+          </form>
           <div class="row">
             <div>
               <label for="settings-best-stream">Pick the best stream</label>
@@ -863,6 +907,10 @@ function buildModal() {
 
   const browserFullscreen = root.querySelector('[data-field="browserVideoFullscreen"]');
   browserFullscreen?.addEventListener('change', () => saveSettings({ browserVideoFullscreen: browserFullscreen.value }));
+  const keepAwakeToggle = root.querySelector('input[data-field="keepMonitorAwake"]');
+  keepAwakeToggle?.addEventListener('change', () => saveSettings({ keepMonitorAwake: keepAwakeToggle.checked }));
+  const sleepMonitorOffToggle = root.querySelector('input[data-field="sleepTimerTurnOffMonitor"]');
+  sleepMonitorOffToggle?.addEventListener('change', () => saveSettings({ sleepTimerTurnOffMonitor: sleepMonitorOffToggle.checked }));
   const levellingSel = root.querySelector('[data-field="volumeLevelling"]');
   const preampSel = root.querySelector('[data-field="levellingPreamp"]');
   const preampRow = root.querySelector('[data-levelling-preamp]');
@@ -880,6 +928,8 @@ function buildModal() {
   const unsubscribeNight = subscribe('loudness-change', (enabled) => { nightMode.checked = enabled; });
   function syncPlaybackControls(settings) {
     if (browserFullscreen) browserFullscreen.value = settings.browserVideoFullscreen;
+    if (keepAwakeToggle) keepAwakeToggle.checked = settings.keepMonitorAwake !== false;
+    if (sleepMonitorOffToggle) sleepMonitorOffToggle.checked = settings.sleepTimerTurnOffMonitor === true;
     nightMode.checked = loudnessStatus(settings).enabled;
     nightSchedule.checked = settings.loudnessScheduleEnabled;
     nightStart.value = settings.loudnessScheduleStart;
@@ -903,6 +953,130 @@ function buildModal() {
   const explicitToggle = root.querySelector('input[data-field="showExplicitContent"]');
   explicitToggle.checked = state.settings.showExplicitContent === true;
   explicitToggle.addEventListener('change', () => setShowExplicitContent(explicitToggle.checked));
+
+  const lockStatusEl = root.querySelector('[data-computer-lock-status]');
+  const lockSetBtn = root.querySelector('[data-act="computer-lock-set"]');
+  const lockNowBtn = root.querySelector('[data-act="computer-lock-now"]');
+  const lockChangeBtn = root.querySelector('[data-act="computer-lock-change"]');
+  const lockRemoveBtn = root.querySelector('[data-act="computer-lock-remove"]');
+  const lockForm = root.querySelector('[data-computer-lock-form]');
+  const lockCurrentInput = lockForm?.querySelector('[data-role="lock-current"]');
+  const lockNextInput = lockForm?.querySelector('[data-role="lock-next"]');
+  const lockConfirmInput = lockForm?.querySelector('[data-role="lock-confirm"]');
+  const lockFeedbackEl = lockForm?.querySelector('[data-role="lock-feedback"]');
+  const lockSaveBtn = lockForm?.querySelector('[data-role="lock-save"]');
+  const lockCancelBtn = lockForm?.querySelector('[data-act="computer-lock-cancel"]');
+  let lockFormMode = ''; // '' | 'set' | 'change' | 'remove'
+
+  function closeLockForm() {
+    lockFormMode = '';
+    if (!lockForm) return;
+    lockForm.hidden = true;
+    if (lockCurrentInput) lockCurrentInput.value = '';
+    if (lockNextInput) lockNextInput.value = '';
+    if (lockConfirmInput) lockConfirmInput.value = '';
+    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
+  }
+
+  function openLockForm(mode) {
+    if (!lockForm) return;
+    lockFormMode = mode;
+    lockForm.hidden = false;
+    if (lockCurrentInput) {
+      lockCurrentInput.value = '';
+      lockCurrentInput.hidden = mode === 'set';
+    }
+    const needNew = mode === 'set' || mode === 'change';
+    if (lockNextInput) {
+      lockNextInput.value = '';
+      lockNextInput.hidden = !needNew;
+    }
+    if (lockConfirmInput) {
+      lockConfirmInput.value = '';
+      lockConfirmInput.hidden = !needNew;
+    }
+    if (lockSaveBtn) {
+      lockSaveBtn.textContent = mode === 'remove' ? 'Remove lock' : mode === 'change' ? 'Update lock' : 'Save lock';
+    }
+    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
+    (mode === 'set' ? lockNextInput : lockCurrentInput)?.focus?.();
+  }
+
+  function syncLockControls(settings = getState().settings) {
+    if (!lockStatusEl) return;
+    const enabled = hasComputerMediaLock(settings);
+    const locked = isComputerMediaLocked(settings);
+    lockStatusEl.textContent = enabled
+      ? (locked ? 'Enabled (Locked). Enter your PIN or password in the Computer tab to unlock.' : 'Enabled (Unlocked for this session).')
+      : 'Off. Require a PIN or password to open or play files in the Computer tab.';
+    if (lockSetBtn) lockSetBtn.hidden = enabled;
+    if (lockNowBtn) lockNowBtn.hidden = !enabled || locked;
+    if (lockChangeBtn) lockChangeBtn.hidden = !enabled;
+    if (lockRemoveBtn) lockRemoveBtn.hidden = !enabled;
+  }
+
+  lockSetBtn?.addEventListener('click', () => openLockForm('set'));
+  lockChangeBtn?.addEventListener('click', () => openLockForm('change'));
+  lockRemoveBtn?.addEventListener('click', () => openLockForm('remove'));
+  lockCancelBtn?.addEventListener('click', closeLockForm);
+  lockNowBtn?.addEventListener('click', () => {
+    closeLockForm();
+    lockComputerMediaNow();
+    syncLockControls();
+  });
+  lockForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!lockFormMode || !lockSaveBtn || lockSaveBtn.disabled) return;
+    const curSettings = getState().settings;
+    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
+    if (lockFormMode === 'change' || lockFormMode === 'remove') {
+      const currentOk = await verifyComputerMediaLock(lockCurrentInput?.value || '', curSettings.computerMediaLock);
+      if (!currentOk) {
+        if (lockFeedbackEl) lockFeedbackEl.textContent = 'Current PIN or password is incorrect.';
+        lockCurrentInput?.focus?.();
+        return;
+      }
+    }
+    if (lockFormMode === 'remove') {
+      lockSaveBtn.disabled = true;
+      try {
+        saveSettings({ computerMediaLock: null });
+        markComputerMediaUnlocked(null);
+        closeLockForm();
+        syncLockControls();
+      } finally {
+        lockSaveBtn.disabled = false;
+      }
+      return;
+    }
+    const nextSecret = lockNextInput?.value || '';
+    const err = validateComputerLockSecret(nextSecret);
+    if (err) {
+      if (lockFeedbackEl) lockFeedbackEl.textContent = err;
+      lockNextInput?.focus?.();
+      return;
+    }
+    if (nextSecret !== (lockConfirmInput?.value || '')) {
+      if (lockFeedbackEl) lockFeedbackEl.textContent = 'Entries do not match.';
+      lockConfirmInput?.focus?.();
+      return;
+    }
+    lockSaveBtn.disabled = true;
+    try {
+      const lock = await createComputerMediaLock(nextSecret);
+      saveSettings({ computerMediaLock: lock });
+      markComputerMediaUnlocked(lock);
+      closeLockForm();
+      syncLockControls();
+    } catch (error) {
+      if (lockFeedbackEl) lockFeedbackEl.textContent = error?.message || 'Could not save PIN or password.';
+    } finally {
+      lockSaveBtn.disabled = false;
+    }
+  });
+  syncLockControls(state.settings);
+  const unsubscribeLock = subscribe(COMPUTER_LOCK_EVENT, () => syncLockControls());
+  const unsubscribeLockSettings = subscribe('settings-change', (next) => syncLockControls(next));
 
   const recorderToggle = root.querySelector('input[data-field="recordingEnabled"]');
   recorderToggle.checked = state.settings.recordingEnabled !== false;
@@ -1344,6 +1518,8 @@ function buildModal() {
     unsubscribeTabControls();
     unsubscribePlayback();
     unsubscribeNight();
+    unsubscribeLock();
+    unsubscribeLockSettings();
     const app = document.getElementById('app');
     if (app) app.inert = false;
     root.remove();

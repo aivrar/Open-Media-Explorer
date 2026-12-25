@@ -35,6 +35,7 @@ import { subscribe, getState, saveSettings, isFavorite } from '../lib/state.js';
 import { isComputerFavoriteId } from '../lib/profile-storage.js';
 import { isTabShown } from '../lib/top-tabs.js';
 import { getComputerLibrary, subscribeComputerLibrary } from '../lib/computer-library.js';
+import { COMPUTER_LOCK_EVENT, isComputerMediaLocked } from '../lib/computer-lock.js';
 import { computerQueueState, moveComputerQueue, playComputerEntries, setComputerShuffle } from '../lib/computer-play.js';
 import { createShuffleBag } from '../lib/auto-advance.js';
 import { computerItemId } from '../lib/computer-catalog.js';
@@ -2087,8 +2088,12 @@ function setBand(b, { reload = false } = {}) {
   ui.layout?.sync();
 }
 
+function unlockedComputerItems(settings = getState().settings) {
+  return isComputerMediaLocked(settings) ? [] : getComputerLibrary().items;
+}
+
 function visibleBandIds() {
-  return visibleBands(getComputerLibrary().items, getState().settings, {
+  return visibleBands(unlockedComputerItems(), getState().settings, {
     hasWeb: hasWebStops(),
     hasFavorites: hasFavoritesBand(),
   });
@@ -2774,6 +2779,10 @@ export function renderTuner(host) {
     if (status !== 'Loading\u2026' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
     renderStationList();
   }), subscribe(NOW_PLAYING_EVENT, syncPlaybackLine), subscribe('computer-track-message', syncPlaybackLine));
+  subs.push(subscribe(COMPUTER_LOCK_EVENT, () => {
+    syncBandButtons();
+    refreshList();
+  }));
   subs.push(subscribeComputerLibrary(next => {
     const itemsChanged = snapshot.items !== next.items;
     const artChanged = snapshot.artGeneration !== next.artGeneration;

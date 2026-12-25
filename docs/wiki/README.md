@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.93. Learn to install the app, browse ten public sources,
+It covers version 0.2.94. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,15 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.93
+## New in 0.2.16 to 0.2.94
+
+- **Reorderable Browser Pins, Computer Media PIN/Password Lock & Monitor Sleep Controls (v0.2.94):**
+  Browser pinned shortcuts can now be sorted by drag-and-drop or
+  `Alt+ArrowLeft`/`Alt+ArrowRight` on both the top shortcuts bar and Home
+  Dashboard, Computer media can optionally be locked behind a locally hashed
+  PIN or password in Settings (with a quick Lock button in the Computer tab),
+  and Settings -> Playback adds **Keep monitor awake during playback** plus
+  **Turn off monitor when Sleep timer ends**.
 
 - **Instant Live MP3 Radio, Smarter Song Art + Deezer Fallback, Beside-Info Song Art & MPV Fixes (v0.2.93):**
   Live MP3 radio stations now play via MSE (`audio/mpeg`) to start in ~0.4-1.1s

@@ -31,7 +31,10 @@ import {
   bindComputerSelection, blockComputerDragOnField, clearComputerDragPayload, createComputerSelection,
   isInternalComputerDrag, peekComputerDragPayload, readComputerDragPayload,
 } from '../lib/computer-selection.js';
-import { getCurrentPlaybackPosition, seekToPosition } from '../lib/player.js';
+import { getCurrentPlaybackPosition, seekToPosition, stop as stopPlayback } from '../lib/player.js';
+import {
+  COMPUTER_LOCK_EVENT, hasComputerMediaLock, isComputerMediaLocked, lockComputerMediaNow, unlockComputerMedia,
+} from '../lib/computer-lock.js';
 import {
   addFavorites, getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe, withComputerStars,
 } from '../lib/state.js';
@@ -117,14 +120,98 @@ function saveSessionPlaylists({ appState, onError }, locked) {
   state.settings.computerSessionPlaylists = locked;
 }
 
-export function renderComputer(host, {
-  doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
-  appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry, droppedPlaylist, skipped = 0,
-  exportPlaylist = exportComputerPlaylist,
-  playbackPosition = getCurrentPlaybackPosition, seekTo = seekToPosition, locate = false,
-  ...folderDeps
-} = {}) {
+export function renderComputer(host, deps = {}) {
+  const {
+    doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
+    appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry, droppedPlaylist, skipped = 0,
+    exportPlaylist = exportComputerPlaylist,
+    playbackPosition = getCurrentPlaybackPosition, seekTo = seekToPosition, locate = false,
+    ...folderDeps
+  } = deps;
   unmount?.();
+  if (isComputerMediaLocked(appState().settings)) {
+    const gate = doc.createElement('section');
+    gate.className = 'computer-lock-gate';
+    gate.setAttribute('aria-labelledby', 'computer-lock-title');
+    gate.innerHTML = `
+      <div class="computer-lock-card">
+        <div class="computer-lock-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="11" width="16" height="10" rx="2"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+        </div>
+        <h2 id="computer-lock-title" class="computer-lock-title">Computer media is locked</h2>
+        <p class="computer-lock-desc">Enter your PIN or password to browse and play your local files.</p>
+        <form class="computer-lock-form" data-role="lock-form" novalidate>
+          <input class="computer-lock-input" type="password" data-role="lock-input" autocomplete="off"
+            placeholder="PIN or password" aria-label="Computer media PIN or password" />
+          <button class="btn btn-primary" type="submit" data-role="lock-submit">Unlock</button>
+        </form>
+        <p class="computer-lock-error" data-role="lock-error" role="alert" hidden></p>
+      </div>
+    `;
+    host.replaceChildren(gate);
+    const form = gate.querySelector('[data-role="lock-form"]');
+    const input = gate.querySelector('[data-role="lock-input"]');
+    const submit = gate.querySelector('[data-role="lock-submit"]');
+    const errEl = gate.querySelector('[data-role="lock-error"]');
+    let gateAlive = true;
+    const reopenIfUnlocked = () => {
+      if (!gateAlive || isComputerMediaLocked(appState().settings)) return;
+      destroyGate();
+      renderComputer(host, deps);
+    };
+    const unsubLock = onState(COMPUTER_LOCK_EVENT, reopenIfUnlocked);
+    const unsubSettings = onState('settings-change', reopenIfUnlocked);
+    const unsubMode = onState('mode-change', (mode) => {
+      if (mode !== 'computer') destroyGate();
+    });
+    const onSubmit = async (event) => {
+      event.preventDefault();
+      if (!gateAlive || submit.disabled) return;
+      const secret = input.value;
+      if (!secret) {
+        errEl.textContent = 'Enter your PIN or password.';
+        errEl.hidden = false;
+        input.focus?.();
+        return;
+      }
+      submit.disabled = true;
+      errEl.hidden = true;
+      try {
+        const ok = await unlockComputerMedia(secret, appState().settings);
+        if (!gateAlive) return;
+        if (ok) {
+          reopenIfUnlocked();
+          return;
+        }
+        errEl.textContent = 'Incorrect PIN or password.';
+        errEl.hidden = false;
+        input.value = '';
+        input.focus?.();
+      } catch (_) {
+        if (!gateAlive) return;
+        errEl.textContent = 'Could not verify PIN or password.';
+        errEl.hidden = false;
+      } finally {
+        if (gateAlive) submit.disabled = false;
+      }
+    };
+    form.addEventListener('submit', onSubmit);
+    function destroyGate() {
+      if (!gateAlive) return;
+      gateAlive = false;
+      if (unmount === destroyGate) unmount = null;
+      form.removeEventListener('submit', onSubmit);
+      unsubLock?.();
+      unsubSettings?.();
+      unsubMode?.();
+    }
+    unmount = destroyGate;
+    input.focus?.();
+    return destroyGate;
+  }
   const controller = new AbortController();
   const options = { signal: controller.signal };
   const geometry = { doc, win, appState, ...windowOptions };
@@ -491,9 +578,15 @@ export function renderComputer(host, {
   scanText.append(phase, progress);
   const rescan = button('Rescan all', () => currentRescanTarget().run());
   rescan.title = 'Rescan all saved folders';
+  const lockButton = button('Lock', () => {
+    if (appState().currentItem?.source === 'computer') stopPlayback();
+    lockComputerMediaNow();
+  }, 'btn computer-lock-btn');
+  lockButton.title = 'Lock Computer media';
+  lockButton.hidden = !hasComputerMediaLock(appState().settings);
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
-  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, expandLockButton, selectionBar, folderButton, scan);
+  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, expandLockButton, selectionBar, folderButton, lockButton, scan);
 
   const notes = element('div', 'computer-notes');
   const ffmpeg = element('div', 'computer-quiet', 'Install FFmpeg in Settings to read tags, covers and lengths.');
@@ -2390,9 +2483,23 @@ export function renderComputer(host, {
     }
     const titles = videoTitleSource(appState().settings);
     if (titles !== preferences.videoTitles) setVideoTitles(titles);
+    lockButton.hidden = !hasComputerMediaLock(appState().settings);
+    if (isComputerMediaLocked(appState().settings)) {
+      destroy();
+      renderComputer(host, deps);
+      return;
+    }
     if (technicalDetails === technical()) return;
     technicalDetails = technical();
     if (preferences.kind === 'videos') render();
+  });
+  const unsubscribeLock = onState(COMPUTER_LOCK_EVENT, () => {
+    if (controller.signal.aborted) return;
+    lockButton.hidden = !hasComputerMediaLock(appState().settings);
+    if (isComputerMediaLocked(appState().settings)) {
+      destroy();
+      renderComputer(host, deps);
+    }
   });
   const unsubscribeFolderNames = onComputerFolderNamesChange(() => {
     delete catalog.musicFolders;
@@ -2452,6 +2559,7 @@ export function renderComputer(host, {
     unsubscribeLocate();
     unsubscribeFolderNames();
     unsubscribeSettings();
+    unsubscribeLock();
     unsubscribeShuffle();
     unsubscribePlayingState();
     unsubscribePlaying();

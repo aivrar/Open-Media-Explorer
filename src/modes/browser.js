@@ -28,7 +28,10 @@ import {
   getBrowserState,
   isWebBookmarkItem,
   makeBrowserFavoriteItem,
+  moveBookmarkByStep,
   removeBrowserBookmark,
+  reorderBookmarkList,
+  reorderBrowserBookmarks,
   restoreDefaultBrowserBookmarks,
   safeBrowserArtworkUrl,
   saveBrowserBookmark,
@@ -275,8 +278,8 @@ export function renderBrowser(host, options = {}) {
 
   function renderBookmarks() {
     const chipsHtml = bookmarks.map((bm) => `
-      <span class="browser-bm-chip" data-bm-id="${esc(bm.id)}">
-        <button class="browser-bm-open" type="button" data-bm-url="${esc(bm.url)}" title="${esc(bm.url)}">${esc(bm.title)}</button>
+      <span class="browser-bm-chip" data-bm-id="${esc(bm.id)}" draggable="true">
+        <button class="browser-bm-open" type="button" data-bm-url="${esc(bm.url)}" title="${esc(bm.url)} (drag or Alt+Left/Right to reorder)">${esc(bm.title)}</button>
         <button class="browser-bm-del" type="button" data-bm-remove="${esc(bm.id)}" aria-label="Unpin ${esc(bm.title)}" title="Unpin shortcut">\u00d7</button>
       </span>
     `).join('');
@@ -285,6 +288,36 @@ export function renderBrowser(host, options = {}) {
       : 'Pin the current page to the top shortcuts bar';
     el.bookmarksBar.innerHTML = `${chipsHtml}<button class="browser-bm-add" type="button" data-act="pin-current" title="${esc(pinTitle)}" aria-label="${esc(pinTitle)}">+ Pin</button>`;
     dashboard.render();
+  }
+
+  let reorderSeq = 0;
+  async function commitBookmarkOrder(nextList, { focusSelector = '', movedId = '' } = {}) {
+    if (!Array.isArray(nextList) || !nextList.length) return;
+    const prev = bookmarks;
+    const seq = ++reorderSeq;
+    bookmarks = nextList;
+    renderBookmarks();
+    if (focusSelector && movedId) {
+      const target = el.bookmarksBar.querySelector(`[data-bm-id="${CSS?.escape ? CSS.escape(movedId) : movedId}"] ${focusSelector}`);
+      target?.focus?.({ preventScroll: true });
+    }
+    try {
+      const saved = await reorderBrowserBookmarks(nextList.map((item) => item.id));
+      if (!disposed && seq === reorderSeq && Array.isArray(saved) && saved.length) {
+        bookmarks = saved;
+        renderBookmarks();
+        if (focusSelector && movedId) {
+          const target = el.bookmarksBar.querySelector(`[data-bm-id="${CSS?.escape ? CSS.escape(movedId) : movedId}"] ${focusSelector}`);
+          target?.focus?.({ preventScroll: true });
+        }
+      }
+    } catch (err) {
+      if (!disposed && seq === reorderSeq) {
+        bookmarks = prev;
+        renderBookmarks();
+        setStatus(err?.message || 'Could not save pin order.', true);
+      }
+    }
   }
 
   function syncFavoriteButton(st = getBrowserState()) {
@@ -998,6 +1031,9 @@ export function renderBrowser(host, options = {}) {
         renderBookmarks();
       }
     },
+    onReorderBookmarks: async (nextList) => {
+      await commitBookmarkOrder(nextList);
+    },
     onRestoreDefaults: async () => {
       const list = await restoreDefaultBrowserBookmarks();
       if (!disposed) {
@@ -1102,6 +1138,74 @@ export function renderBrowser(host, options = {}) {
   };
   el.bookmarksBar.addEventListener('click', onBookmarksBarClick);
 
+  let draggedPinId = '';
+  const clearPinDropMarks = () => {
+    for (const node of el.bookmarksBar.querySelectorAll('.browser-bm-chip.is-dragging, .browser-bm-chip.is-drop-before, .browser-bm-chip.is-drop-after')) {
+      node.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after');
+    }
+  };
+  const onPinDragStart = (event) => {
+    const chip = event.target.closest('.browser-bm-chip[data-bm-id]');
+    if (!chip || event.target.closest('[data-bm-remove]')) {
+      event.preventDefault();
+      return;
+    }
+    draggedPinId = chip.dataset.bmId || '';
+    chip.classList.add('is-dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', draggedPinId);
+    }
+  };
+  const onPinDragOver = (event) => {
+    if (!draggedPinId) return;
+    const chip = event.target.closest('.browser-bm-chip[data-bm-id]');
+    if (!chip || chip.dataset.bmId === draggedPinId) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = chip.getBoundingClientRect();
+    const after = (event.clientX - rect.left) > (rect.width / 2);
+    for (const node of el.bookmarksBar.querySelectorAll('.browser-bm-chip.is-drop-before, .browser-bm-chip.is-drop-after')) {
+      if (node !== chip) node.classList.remove('is-drop-before', 'is-drop-after');
+    }
+    chip.classList.toggle('is-drop-before', !after);
+    chip.classList.toggle('is-drop-after', after);
+  };
+  const onPinDrop = (event) => {
+    if (!draggedPinId) return;
+    const chip = event.target.closest('.browser-bm-chip[data-bm-id]');
+    const sourceId = draggedPinId;
+    draggedPinId = '';
+    const after = Boolean(chip?.classList.contains('is-drop-after'));
+    clearPinDropMarks();
+    if (!chip || chip.dataset.bmId === sourceId) return;
+    event.preventDefault();
+    const next = reorderBookmarkList(bookmarks, sourceId, chip.dataset.bmId, { after });
+    if (next) void commitBookmarkOrder(next);
+  };
+  const onPinDragEnd = () => {
+    draggedPinId = '';
+    clearPinDropMarks();
+  };
+  const onPinKeyDown = (event) => {
+    if (!event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    const chip = event.target.closest('.browser-bm-chip[data-bm-id]');
+    if (!chip) return;
+    const id = chip.dataset.bmId;
+    const delta = event.key === 'ArrowRight' ? 1 : -1;
+    const moved = moveBookmarkByStep(bookmarks, id, delta);
+    if (!moved) return;
+    event.preventDefault();
+    const item = moved.list[moved.index];
+    setStatus(`Moved "${item.title}" to position ${moved.index + 1} of ${moved.list.length}.`);
+    void commitBookmarkOrder(moved.list, { focusSelector: '.browser-bm-open', movedId: id });
+  };
+  el.bookmarksBar.addEventListener('dragstart', onPinDragStart);
+  el.bookmarksBar.addEventListener('dragover', onPinDragOver);
+  el.bookmarksBar.addEventListener('drop', onPinDrop);
+  el.bookmarksBar.addEventListener('dragend', onPinDragEnd);
+  el.bookmarksBar.addEventListener('keydown', onPinKeyDown);
+
   const onKeyDown = (event) => {
     if (disposed || !activePanel) return;
     if (event.key === 'Escape') {
@@ -1182,6 +1286,11 @@ export function renderBrowser(host, options = {}) {
     unsubscribeGroups();
     unsubscribeMode();
     el.bookmarksBar.removeEventListener('click', onBookmarksBarClick);
+    el.bookmarksBar.removeEventListener('dragstart', onPinDragStart);
+    el.bookmarksBar.removeEventListener('dragover', onPinDragOver);
+    el.bookmarksBar.removeEventListener('drop', onPinDrop);
+    el.bookmarksBar.removeEventListener('dragend', onPinDragEnd);
+    el.bookmarksBar.removeEventListener('keydown', onPinKeyDown);
     document.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);
     document.removeEventListener('toggle', onToggle, true);

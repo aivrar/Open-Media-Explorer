@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.94 (2026-12-24)
+
+**Reorderable Browser Pins, Optional Computer Media PIN/Password Lock & Monitor Sleep Controls (Issue #11):**
+Added drag-and-drop and `Alt+ArrowLeft`/`Alt+ArrowRight` position sorting for Browser pinned shortcuts across both the top shortcuts bar and the Home Dashboard Pinned Shortcuts strip (persisted via `POST /api/v1/browser/bookmarks/reorder`). Added an optional salted PBKDF2-SHA256 PIN/password lock for Computer media in **Settings -> Content** (gating the Computer tab behind an unlock prompt, blocking locked Computer playback, hiding Computer bands on the Tuner while locked, and offering a one-click **Lock** button in the Computer toolbar). Added **Keep monitor awake during playback** (persistent-thread Windows `SetThreadExecutionState` + live MPV `stop-screensaver`) and **Turn off monitor when Sleep timer ends** (`SC_MONITORPOWER` display sleep after the Sleep timer fades out and pauses playback) in **Settings -> Playback**.
+[Release notes](../RELEASE_NOTES_0.2.94.md)
+
 ## v0.2.93 (2026-12-24)
 
 **Instant Live MP3 Radio via MSE, Smarter Song Art + Deezer Fallback, Secondary Song Art & Smooth Transitions, and MPV Locale/PowerShell Fixes (Issue #10 & Discussion #9):**

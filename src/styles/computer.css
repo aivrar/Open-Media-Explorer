@@ -2309,3 +2309,77 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   .computer-table th button.computer-columns-button::before { border-inline: 5px double ButtonText; }
   :is(.computer-columns-picker, .computer-smart-playlist) :focus-visible { outline-color: Highlight; }
 }
+
+.computer-lock-gate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 24px;
+}
+.computer-lock-card {
+  width: min(380px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 24px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev-1);
+  box-shadow: var(--shadow-2);
+  text-align: center;
+}
+.computer-lock-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev-2));
+  color: var(--accent);
+}
+.computer-lock-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+}
+.computer-lock-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+.computer-lock-form {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  margin-top: 6px;
+}
+.computer-lock-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.computer-lock-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.computer-lock-error {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--danger);
+}
+.computer-lock-btn[hidden] { display: none; }
+@media (forced-colors: active) {
+  .computer-lock-card { border-color: CanvasText; box-shadow: none; }
+}

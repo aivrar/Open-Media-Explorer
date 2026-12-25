@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.94 - 2026-12-24
+
+Christmas feature release adding drag-and-drop and keyboard position sorting for Browser pins, an optional PBKDF2-SHA256 PIN/password lock for Computer media, and Windows monitor wake-lock plus Sleep timer monitor-off controls (Issue #11).
+
+### Browser Pin Sorting, Computer Media Lock & Monitor Sleep Controls (Issue #11)
+- **Position sorting for Browser pins (`worldmedia_browser_store.py`, `worldmedia_routes_browser.py`, `worldmedia_server.py`, `src/lib/browser-client.js`, `src/modes/browser.js`, `src/modes/browser-dashboard.js`, `src/styles/browser.css`, `tests_python/test_power_and_pins.py`, `tests/v0294-christmas-features.test.js`):** Added `BrowserBookmarkStore.reorder()` and authenticated `POST /api/v1/browser/bookmarks/reorder` plus drag-and-drop and `Alt+ArrowLeft`/`Alt+ArrowRight` keyboard reordering with crisp insertion markers on both the top Browser shortcuts bar and the Home Dashboard Pinned Shortcuts tiles.
+- **Optional Password / PIN lock for Computer media (`src/lib/computer-lock.js`, `src/modes/computer.js`, `src/lib/settings.js`, `src/lib/player.js`, `src/modes/tuner.js`, `src/lib/state.js`, `src/styles/computer.css`, `tests/v0294-christmas-features.test.js`):** Added opt-in PIN/password protection (salted PBKDF2-SHA256 digest stored locally, never plaintext; session-scoped unlock) with Set / Change / Remove / Lock now controls in Settings -> Content, a full unlock gate and quick Lock button in the Computer tab, playback blocking in `player.js`, and locked Computer band hiding in `tuner.js`.
+- **Keep monitor awake & Sleep timer monitor-off controls (`worldmedia_power.py`, `worldmedia_server.py`, `worldmedia_mpv_player.py`, `worldmedia_mpv_host.py`, `worldmedia_routes_mpv.py`, `src/lib/power-client.js`, `src/lib/sleep-timer.js`, `src/lib/mpv-playback.js`, `src/main.js`, `src/lib/settings.js`, `tests_python/test_power_and_pins.py`, `tests/v0294-christmas-features.test.js`):** Added persistent-thread Windows `SetThreadExecutionState` and non-blocking `SC_MONITORPOWER` monitor-off support behind authenticated `POST /api/v1/system/power`, live MPV `stop-screensaver` synchronization, and **Keep monitor awake during playback** plus **Turn off monitor when Sleep timer ends** switches in Settings -> Playback.
+
 ## 0.2.93 - 2026-12-24
 
 Live radio reliability, cover art, and MPV fixes adding low-latency MSE live MP3 playback (cutting MP3 station startup from 15s timeouts to ~0.4-1.1s), smarter iTunes song-art matching with keyless Deezer fallback, a `Main cover` / `Beside info` song-art placement option with smooth cross-fade and reveal transitions in Now Playing, localized Windows `tar.exe` archive auditing, and PowerShell/WinGet/Scoop/Registry `PATH` MPV detection (Issue #10 & Discussion #9).

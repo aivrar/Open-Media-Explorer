@@ -384,7 +384,7 @@ def query_release_asset(
         try:
             upstream = selected.open(
                 GITHUB_RELEASE_API,
-                headers={"User-Agent": "WorldMediaWindows/0.2.93"},
+                headers={"User-Agent": "WorldMediaWindows/0.2.94"},
                 cancel=cancellation,
             )
             try:
@@ -698,7 +698,7 @@ def download_asset(
         try:
             upstream = selected.open(
                 asset.download_url,
-                headers={"User-Agent": "WorldMediaWindows/0.2.93"},
+                headers={"User-Agent": "WorldMediaWindows/0.2.94"},
                 cancel=cancellation,
             )
             if on_upstream:
