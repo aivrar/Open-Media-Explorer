@@ -554,6 +554,8 @@ export function mountNowPlaying(host, options = {}) {
   const art = make('div', 'np-art', { id: 'np-art' });
   const artInitials = make('span', 'np-art-initials', { 'aria-hidden': 'true' });
   const artImg = make('img', 'np-art-img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
+  const artFade = make('img', 'np-art-fade', { alt: '', 'aria-hidden': 'true', decoding: 'async', referrerpolicy: 'no-referrer' });
+  artFade.hidden = true;
   // Shown only for a file with more than one embedded picture: quiet arrows and a counter
   // that appear on hover or keyboard focus.
   const artPrev = make('button', 'np-art-nav np-art-prev', {
@@ -569,7 +571,7 @@ export function mountNowPlaying(host, options = {}) {
   artNext.hidden = true;
   artCounter.hidden = true;
   const artLocate = make('button', 'np-art-locate', { type: 'button' });
-  append(art, artInitials, artImg, artLocate, artPrev, artNext, artCounter);
+  append(art, artInitials, artImg, artFade, artLocate, artPrev, artNext, artCounter);
 
   function syncArtLocate() {
     const item = deps.getCurrentItem();
@@ -618,13 +620,20 @@ export function mountNowPlaying(host, options = {}) {
   const copyBtn = make('button', 'btn np-copy', { type: 'button' }, COPY_SONG_LABEL);
   copyBtn.title = 'Copy playing song title to clipboard';
   const copyStatus = make('span', 'np-copy-status', { role: 'status' });
+  const songArtBox = make('div', 'np-song-art');
+  songArtBox.hidden = true;
+  const songArtImg = make('img', 'np-song-art-img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
+  append(songArtBox, songArtImg);
   // Says a new song once, politely; the visible line is not a live region,
   // so the tab opening or a title going away is never read out.
   const announcer = make('span', 'sr-only np-announce', { 'aria-live': 'polite', 'aria-atomic': 'true' });
   append(song,
     make('h3', 'np-label', { id: 'np-song-heading' }, NOW_PLAYING_TEXT.songHeading),
-    append(make('div', 'np-song-row'), songText,
-      append(make('div', 'np-song-actions'), songStarBtn, copyBtn, copyStatus)),
+    append(make('div', 'np-song-body'),
+      append(make('div', 'np-song-main'),
+        append(make('div', 'np-song-row'), songText,
+          append(make('div', 'np-song-actions'), songStarBtn, copyBtn, copyStatus))),
+      songArtBox),
     announcer);
 
   const bookmarkSection = make('section', 'np-bookmarks', { 'aria-labelledby': 'np-bookmarks-heading' });
@@ -965,8 +974,58 @@ export function mountNowPlaying(host, options = {}) {
     }
   }
 
+  let artFadeTimer = null;
+  function clearArtFade() {
+    if (artFadeTimer !== null) {
+      deps.clearTimer(artFadeTimer);
+      artFadeTimer = null;
+    }
+    artFade.classList.remove('is-fading', STATION_IMAGE_CLASS);
+    artFade.removeAttribute('src');
+    artFade.removeAttribute('data-aspect');
+    artFade.hidden = true;
+  }
+  listen(artFade, 'animationend', clearArtFade);
+
+  function clearSideSongArt() {
+    songArtBox.classList.remove('is-entering');
+    songArtBox.hidden = true;
+    songArtImg.removeAttribute('src');
+    song.classList.remove('has-song-art');
+  }
+
+  function showSideSongArt(url) {
+    if (!url) return clearSideSongArt();
+    const changed = songArtImg.getAttribute('src') !== url || songArtBox.hidden;
+    songArtImg.setAttribute('src', url);
+    songArtBox.hidden = false;
+    song.classList.add('has-song-art');
+    if (changed && !reducedMotion()) {
+      songArtBox.classList.remove('is-entering');
+      void songArtBox.offsetWidth;
+      songArtBox.classList.add('is-entering');
+    } else if (reducedMotion()) {
+      songArtBox.classList.remove('is-entering');
+    }
+  }
+
+  function crossfadeArtFrom(prevUrl, wasStationImage, prevAspect, nextUrl) {
+    clearArtFade();
+    if (!prevUrl || prevUrl === nextUrl || reducedMotion()) return;
+    artFade.setAttribute('src', prevUrl);
+    artFade.classList.toggle(STATION_IMAGE_CLASS, wasStationImage);
+    if (prevAspect) artFade.setAttribute('data-aspect', prevAspect);
+    else artFade.removeAttribute('data-aspect');
+    artFade.hidden = false;
+    void artFade.offsetWidth;
+    artFade.classList.add('is-fading');
+    artFadeTimer = deps.setTimer(clearArtFade, 360);
+  }
+
   function clearPicture() {
     clearArtFx();
+    clearArtFade();
+    clearSideSongArt();
     artImg.onload = null;
     artImg.onerror = null;
     artImg.removeAttribute('src');
@@ -1126,14 +1185,61 @@ export function mountNowPlaying(host, options = {}) {
 
   // Preload both images independently. Only the current station and song
   // may update the visible pair, even if the station logo finishes last.
-  function displayRadioPicture(image) {
+  function displayRadioPicture(image, { smooth = false } = {}) {
+    const prevUrl = artImg.classList.contains('loaded') ? artImg.getAttribute('src') : '';
+    const wasStationImage = artImg.classList.contains(STATION_IMAGE_CLASS);
+    const prevAspect = artImg.getAttribute('data-aspect') || '';
     art.classList.toggle('is-logo', current?.type === 'radio' && !picture.showingSong);
     const url = image?.getAttribute('src');
-    if (!url) return clearPicture();
+    if (!url) {
+      clearArtFx();
+      clearArtFade();
+      artImg.onload = null;
+      artImg.onerror = null;
+      artImg.removeAttribute('src');
+      artImg.removeAttribute('data-aspect');
+      artImg.classList.remove('loaded', STATION_IMAGE_CLASS);
+      backdropImg.removeAttribute('src');
+      backdrop.hidden = true;
+      root.classList.remove('has-picture');
+      syncBackdropLayers();
+      return;
+    }
+    if (smooth) crossfadeArtFrom(prevUrl, wasStationImage, prevAspect, url);
+    else clearArtFade();
     clearArtFx();
     artImg.classList.toggle(STATION_IMAGE_CLASS, image.classList.contains(STATION_IMAGE_CLASS));
     artImg.setAttribute('src', url);
     showPicture(url, image);
+  }
+
+  function songArtPlacement() {
+    const display = nowPlayingDisplay(deps.getSettings());
+    return display.songArt ? display.songArtPlacement : 'off';
+  }
+
+  function applySongPicture({ smooth = false } = {}) {
+    const mode = songArtPlacement();
+    const songImage = picture.songImage || null;
+    if (mode === 'side' && songImage) {
+      if (picture.showingSong) {
+        picture.showingSong = false;
+        displayRadioPicture(picture.logo, { smooth });
+      }
+      showSideSongArt(songImage.getAttribute('src'));
+      return;
+    }
+    clearSideSongArt();
+    if (mode === 'main' && songImage) {
+      const changed = !picture.showingSong || artImg.getAttribute('src') !== songImage.getAttribute('src');
+      picture.showingSong = true;
+      if (changed) displayRadioPicture(songImage, { smooth });
+      return;
+    }
+    if (picture.showingSong) {
+      picture.showingSong = false;
+      displayRadioPicture(picture.logo, { smooth });
+    }
   }
 
   async function loadSongPicture(query, signal) {
@@ -1148,21 +1254,27 @@ export function mountNowPlaying(host, options = {}) {
     const image = make('img');
     await deps.loadImage(image, song.thumbnail, { ...options, requireConnected: false });
     if (signal.aborted || destroyed) return;
-    picture.showingSong = true;
-    displayRadioPicture(image);
+    picture.songImage = image;
+    applySongPicture({ smooth: true });
   }
 
   function syncSongPicture(item, shown) {
+    const mode = songArtPlacement();
     const title = deps.fetchSongArtwork && songCoverApplies(item) && deps.isPlaying()
-      && nowPlayingDisplay(deps.getSettings()).songArt ? songView(item, deps.getNowPlaying()).title : '';
+      && mode !== 'off' ? songView(item, deps.getNowPlaying()).title : '';
     const query = title && announceable(title, shown) ? parseRadioSongQuery(title, shown.title) : null;
     const key = query ? JSON.stringify(query) : '';
-    if (key === (picture.songKey || '')) return;
+    if (key === (picture.songKey || '')) {
+      applySongPicture({ smooth: false });
+      return;
+    }
     picture.songAbort?.abort();
     picture.songKey = key;
+    picture.songImage = null;
+    clearSideSongArt();
     if (picture.showingSong) {
       picture.showingSong = false;
-      displayRadioPicture(picture.logo);
+      displayRadioPicture(picture.logo, { smooth: true });
     }
     if (!query) return;
     picture.songAbort = new AbortController();
@@ -2719,6 +2831,7 @@ export function mountNowPlaying(host, options = {}) {
     destroyed = true;
     closeCategoryMenu({ restoreFocus: false });
     clearTick();
+    clearArtFade();
     if (copyTimer !== null) deps.clearTimer(copyTimer);
     copyTimer = null;
     picture.songAbort?.abort();
@@ -2743,8 +2856,9 @@ export function mountNowPlaying(host, options = {}) {
     meter,
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
+      songArtBox, songArtImg,
       announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit,
-      wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artLocate, artImg, artInitials, artPrev, artNext, artCounter, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
+      wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artLocate, artImg, artFade, artInitials, artPrev, artNext, artCounter, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
       tint, scrim, scroller, surpriseBar, details,
       wideWaveformBar, wfCurrent, wfWrap, wfCanvas, wfSeek, wfHoverCard, wfDuration,

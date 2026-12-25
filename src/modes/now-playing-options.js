@@ -12,8 +12,8 @@
 
 import { nowPlayingBlurPercent } from '../lib/state.js';
 import {
-  NOW_PLAYING_BACKGROUND_LABELS, NOW_PLAYING_BACKGROUND_MODES, NOW_PLAYING_DISPLAY_DEFAULTS, lastBackgroundMode,
-  nowPlayingDisplay,
+  NOW_PLAYING_BACKGROUND_LABELS, NOW_PLAYING_BACKGROUND_MODES, NOW_PLAYING_DISPLAY_DEFAULTS,
+  NOW_PLAYING_SONG_ART_PLACEMENT_LABELS, NOW_PLAYING_SONG_ART_PLACEMENTS, lastBackgroundMode, nowPlayingDisplay,
 } from '../lib/now-playing-background.js';
 import { ART_DEFAULTS, ART_EFFECTS, artFxMeta, normalizeArtSettings } from '../lib/now-playing-art.js';
 
@@ -104,8 +104,9 @@ export function createNowPlayingOptions(deps) {
   panel.hidden = true;
   panel.inert = true;
 
-  function chips(labelId, entries) {
-    const group = make('div', 'np-opt-chips', { role: 'group', 'aria-labelledby': labelId });
+  function chips(labelId, entries, { className = 'np-opt-chips', ariaLabel = '' } = {}) {
+    const attrs = ariaLabel ? { role: 'group', 'aria-label': ariaLabel } : { role: 'group', 'aria-labelledby': labelId };
+    const group = make('div', className, attrs);
     const list = entries.map(([value, label]) => {
       const chip = make('button', 'np-opt-chip', { type: 'button', 'aria-pressed': 'false' }, label);
       append(group, chip);
@@ -218,6 +219,10 @@ export function createNowPlayingOptions(deps) {
   const detailsSwitch = switchRow('np-opt-details', NOW_PLAYING_OPTIONS_TEXT.details, 'Show file or stream details');
   const songArtSwitch = switchRow('np-opt-song-art', 'Song cover art',
     'Show current song album art for live radio (falls back to station logo)');
+  const songArtPlacement = chips('', NOW_PLAYING_SONG_ART_PLACEMENTS.map(id => [id, NOW_PLAYING_SONG_ART_PLACEMENT_LABELS[id]]), {
+    className: 'np-opt-chips np-opt-chips-two',
+    ariaLabel: 'Song cover art placement',
+  });
   const wikiChange = make('button', 'np-opt-wiki-change', {
     type: 'button', title: NOW_PLAYING_OPTIONS_TEXT.wikipediaChangeTitle,
   }, NOW_PLAYING_OPTIONS_TEXT.wikipediaChange);
@@ -226,7 +231,7 @@ export function createNowPlayingOptions(deps) {
   const wideWaveformSwitch = switchRow('np-opt-wide-waveform', NOW_PLAYING_OPTIONS_TEXT.wideWaveform,
     NOW_PLAYING_OPTIONS_TEXT.wideWaveformDesc);
   const displaySection = append(make('div', 'np-opt-section', { role: 'group', 'aria-labelledby': 'np-opt-display-heading' }),
-    displayHeading, detailsSwitch.wrap, songArtSwitch.wrap, wikiSwitch.wrap, showSurpriseSwitch.wrap, wideWaveformSwitch.wrap);
+    displayHeading, detailsSwitch.wrap, songArtSwitch.wrap, songArtPlacement.group, wikiSwitch.wrap, showSurpriseSwitch.wrap, wideWaveformSwitch.wrap);
 
   const reset = make('button', 'btn np-opt-reset', { type: 'button', title: NOW_PLAYING_OPTIONS_TEXT.resetTitle },
     NOW_PLAYING_OPTIONS_TEXT.reset);
@@ -299,6 +304,9 @@ export function createNowPlayingOptions(deps) {
     openVisualizer.hidden = noticeSeen;
     if (detailsSwitch.input.checked !== display.details) detailsSwitch.input.checked = display.details;
     songArtSwitch.input.checked = display.songArt;
+    if (!display.songArt && contains(songArtPlacement.group, doc.activeElement)) songArtSwitch.input.focus?.();
+    songArtPlacement.group.hidden = !display.songArt;
+    for (const [id, chip] of songArtPlacement.chips) setPressed(chip, id === display.songArtPlacement);
     if (wikiSwitch.input.checked !== display.wikipedia) wikiSwitch.input.checked = display.wikipedia;
     let canChange = false;
     try { canChange = display.wikipedia && deps.canChangeWikipedia?.() === true; } catch (_) { canChange = false; }
@@ -407,6 +415,9 @@ export function createNowPlayingOptions(deps) {
   listen(reactive.input, 'change', () => save({ nowPlayingArtFxReactive: reactive.input.checked }));
   listen(detailsSwitch.input, 'change', () => save({ nowPlayingDetails: detailsSwitch.input.checked }));
   listen(songArtSwitch.input, 'change', () => save({ nowPlayingSongArt: songArtSwitch.input.checked }));
+  for (const [id, chip] of songArtPlacement.chips) {
+    listen(chip, 'click', () => save({ nowPlayingSongArtPlacement: id }));
+  }
   listen(wikiSwitch.input, 'change', () => save({ nowPlayingWikipedia: wikiSwitch.input.checked }));
   listen(wikiChange, 'click', () => {
     close();
@@ -465,7 +476,9 @@ export function createNowPlayingOptions(deps) {
       blurRow: blur.wrap, blurSlider: blur.input, blurReadout: blur.readout,
       vizRow: viz.wrap, vizSlider: viz.input, vizReadout: viz.readout,
       vizNote, vizNoteText, openVisualizer,
-      detailsSwitch: detailsSwitch.input, songArtSwitch: songArtSwitch.input, wikiSwitch: wikiSwitch.input, wikiChange,
+      detailsSwitch: detailsSwitch.input, songArtSwitch: songArtSwitch.input,
+      songArtPlacementGroup: songArtPlacement.group, songArtPlacementChips: songArtPlacement.chips,
+      wikiSwitch: wikiSwitch.input, wikiChange,
       showSurpriseSwitch: showSurpriseSwitch.input,
       wideWaveformSwitch: wideWaveformSwitch.input, reset,
     },

@@ -400,6 +400,8 @@ class TempRuntimeTest(unittest.TestCase):
             mock.patch("worldmedia_mpv.legacy_state_root", return_value=self.user_root),
             mock.patch.dict(os.environ, {"WORLDMEDIA_MPV_PATH": ""}),
             mock.patch("worldmedia_mpv.shutil.which", return_value=None),
+            mock.patch("worldmedia_mpv._registry_path_entries", return_value=[]),
+            mock.patch("worldmedia_mpv._standard_windows_mpv_dirs", return_value=[]),
         ]
         for item in self._patches:
             item.start()
@@ -687,6 +689,22 @@ class ArchiveSafetyTests(unittest.TestCase):
         ])
         members = audit_tar_listing(safe)
         self.assertEqual(sum(1 for member in members if member.is_regular_file), 2)
+        for localized_when in (
+            "dic. 11 15:03",
+            "11 dic 15:03",
+            "11 dic.  2026",
+            "d\u00e9c. 11 15:03",
+            "11. Dez 15:03",
+            "12\u6708 11 15:03",
+            "12\uc6d4 11  2026",
+            "2026-12-11 15:03",
+            "2026-12-11 15:03:45",
+            "12/11/2026 03:03 PM",
+        ):
+            with self.subTest(localized_when=localized_when):
+                parsed = audit_tar_listing(listing_line("-rw-rw-r--", 10, "pkg/mpv.exe", localized_when))
+                self.assertEqual(len(parsed), 1)
+                self.assertEqual(parsed[0].name, "pkg/mpv.exe")
         audit_tar_listing(listing_line("-rw-rw-r--", MAX_ARCHIVE_EXPANDED_BYTES, "mpv.exe"))
         half = MAX_ARCHIVE_EXPANDED_BYTES // 2
         audit_tar_listing("\n".join([
@@ -1510,6 +1528,46 @@ class DiscoveryTests(TempRuntimeTest):
         with mock.patch("worldmedia_mpv._is_reparse", return_value=True):
             self.assertFalse(probe_mpv(console, runner).ready)
         runner.assert_not_called()
+
+    def test_symlinked_system_mpv_falls_back_to_resolved_console_sibling(self) -> None:
+        real_dir = self.base / "winget-pkg"
+        real_exe = self.write_exe(real_dir / "mpv.exe")
+        real_com = self.write_exe(real_dir / "mpv.com")
+        link_exe = self.write_exe(self.base / "links" / "mpv.exe")
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append(Path(command[0]))
+            if Path(command[0]).suffix.casefold() == ".exe":
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return capable_runner(command, **kwargs)
+
+        orig_resolve = Path.resolve
+
+        def fake_resolve(path, strict=False):
+            if path == link_exe:
+                return real_exe
+            return orig_resolve(path, strict=strict)
+
+        with mock.patch("worldmedia_mpv._is_reparse", side_effect=lambda p: p == link_exe), \
+                mock.patch.object(Path, "resolve", fake_resolve):
+            probe = probe_mpv(link_exe, runner, managed=False)
+            self.assertTrue(probe.ready)
+            self.assertEqual(probe.version, "v0.40.0-test")
+            self.assertEqual(calls, [link_exe, real_com])
+            self.assertFalse(probe_mpv(link_exe, runner, managed=True).ready)
+
+    def test_system_mpv_candidates_finds_registry_path_and_standard_windows_dirs(self) -> None:
+        from worldmedia_mpv import _system_mpv_candidates
+        reg_dir = self.base / "ps-mpv"
+        reg_exe = self.write_exe(reg_dir / "mpv.exe")
+        winget_dir = self.base / "winget-links"
+        winget_exe = self.write_exe(winget_dir / "mpv.exe")
+        with mock.patch("worldmedia_mpv._registry_path_entries", return_value=[str(reg_dir)]), \
+                mock.patch("worldmedia_mpv._standard_windows_mpv_dirs", return_value=[winget_dir]):
+            found = _system_mpv_candidates()
+        self.assertEqual([c.mpv_path for c in found], [reg_exe, winget_exe])
+        self.assertTrue(all(c.source == "PATH" and not c.managed for c in found))
 
     def test_discovery_order_and_fallthrough(self) -> None:
         override = self.write_exe(self.base / "override" / "mpv.exe")

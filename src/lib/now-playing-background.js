@@ -22,6 +22,12 @@ export const DEFAULT_NOW_PLAYING_BACKGROUND = 'cover';
 export const DEFAULT_NOW_PLAYING_COVER_LEVEL = 60;
 export const DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL = 35;
 export const DEFAULT_NOW_PLAYING_DETAILS = true;
+export const NOW_PLAYING_SONG_ART_PLACEMENTS = Object.freeze(['main', 'side']);
+export const NOW_PLAYING_SONG_ART_PLACEMENT_LABELS = Object.freeze({
+  main: 'Main cover',
+  side: 'Beside info',
+});
+export const DEFAULT_NOW_PLAYING_SONG_ART_PLACEMENT = 'main';
 export const NOW_PLAYING_LEVEL_MIN = 1;
 export const NOW_PLAYING_LEVEL_MAX = 100;
 
@@ -35,7 +41,12 @@ export const NOW_PLAYING_DISPLAY_DEFAULTS = Object.freeze({
   nowPlayingDetails: DEFAULT_NOW_PLAYING_DETAILS,
   nowPlayingWikipedia: true,
   nowPlayingSongArt: true,
+  nowPlayingSongArtPlacement: DEFAULT_NOW_PLAYING_SONG_ART_PLACEMENT,
 });
+
+export function normalizeNowPlayingSongArtPlacement(value) {
+  return value === 'side' ? 'side' : DEFAULT_NOW_PLAYING_SONG_ART_PLACEMENT;
+}
 
 export function normalizeNowPlayingBackground(value) {
   return typeof value === 'string' && NOW_PLAYING_BACKGROUND_MODES.includes(value)
@@ -103,6 +114,7 @@ export function nowPlayingDisplay(settings = {}) {
     details: s.nowPlayingDetails !== false,
     wikipedia: s.nowPlayingWikipedia !== false,
     songArt: s.nowPlayingSongArt !== false,
+    songArtPlacement: normalizeNowPlayingSongArtPlacement(s.nowPlayingSongArtPlacement),
     artFxBleed: normalizeArtSettings(s).nowPlayingArtFxBleed,
   };
 }

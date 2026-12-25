@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.92 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.92/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.92/WorldMediaWindows-0.2.92-portable.zip)
-&middot; [What's new in v0.2.92](docs/RELEASE_NOTES_0.2.92.md)
+[**Download v0.2.93 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.93/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.93/WorldMediaWindows-0.2.93-portable.zip)
+&middot; [What's new in v0.2.93](docs/RELEASE_NOTES_0.2.93.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.92:** **Faster MP3 Radio Startup, Resilient Recording, Right-Click Station Edit, Live Song Cover Art, Double-Click Folder Back & Guided Tour (Discussion #9)**
-> (MP3 radio now locks onto frame boundaries like AAC for fast startup, radio recording flushes immediately and reconnects cleanly across transient drops, right-clicking any station card opens its edit/details panel without interrupting playback, Now Playing optionally shows live song album art with a station-logo toggle, double-clicking empty space in Computer Folders moves up a level, and new users get a skippable Guided Tour replayable from Settings or About).
-> See the [v0.2.92 Release Notes](docs/RELEASE_NOTES_0.2.92.md)
+> **New in v0.2.93:** **Instant Live MP3 Radio via MSE, Smarter Song Art + Deezer Fallback, Secondary Song Art & Smooth Transitions, and MPV Locale/PowerShell Fixes (Issue #10 & Discussion #9)**
+> (Live MP3 radio stations now stream over MSE `audio/mpeg` to start in ~0.4-1.1s instead of stalling/timing out at 15s, live radio song art handles edition/remaster/collab/swapped titles and falls back to Deezer when iTunes misses, Now Playing Options lets you keep custom station art in the main cover with song art **Beside info** plus smooth cross-fades, and MPV now detects PowerShell/WinGet/Scoop/Registry `PATH` installs and audits non-English Windows `tar.exe` archive listings cleanly).
+> See the [v0.2.93 Release Notes](docs/RELEASE_NOTES_0.2.93.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

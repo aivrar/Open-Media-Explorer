@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.93 (2026-12-24)
+
+**Instant Live MP3 Radio via MSE, Smarter Song Art + Deezer Fallback, Secondary Song Art & Smooth Transitions, and MPV Locale/PowerShell Fixes (Issue #10 & Discussion #9):**
+Added an MSE live `audio/mpeg` streaming path (`src/lib/live-mp3-mse.js`) with rolling buffer eviction, quota recovery, paused backpressure, and automatic native `<audio>` fallback for non-MP3/finite streams - cutting live MP3 station startup from 15s Chromium demuxer timeouts down to ~0.4-1.1s while preserving Web Audio EQ, visualizer taps, ICY Now Playing titles, and recording. Upgraded live radio song cover art matching to tolerate edition/remaster/radio-edit/collab/leading-`"The "`/swapped `"Song - Artist"` variations and added automatic keyless Deezer fallback (`api.deezer.com`) when iTunes misses. Added **Main cover / Beside info** placement chips under **Song cover art** in Now Playing Options (keeping custom Web Radio station artwork in the main hero cover + backdrop while displaying discovered song art beside the Song info panel) along with reduced-motion-safe cross-fade and reveal transitions. Generalized Windows `tar.exe -tvf` listing date parsing for non-English locales (fixing `MPV ARCHIVE LISTING COULD NOT BE AUDITED.`) and added fresh Windows Registry `Path`, PowerShell/WinGet/Scoop directory scanning, and resolved-target `mpv.com` sibling probing for symlinked MPV installs.
+[Release notes](../RELEASE_NOTES_0.2.93.md)
+
 ## v0.2.92 (2026-12-23)
 
 **Fast MP3 Radio Startup, Resilient Recording, Right-Click Station Edit, Live Song Cover Art, Double-Click Folder Back & Guided Tour (Discussion #9):**

@@ -25,6 +25,7 @@ test('the defaults: Cover at 60, the Visualizer at 35 when chosen, the details s
   assert.deepEqual(NOW_PLAYING_DISPLAY_DEFAULTS, {
     nowPlayingBackground: 'cover', nowPlayingBackgroundLast: 'cover', nowPlayingCoverLevel: 60, nowPlayingVisualizerLevel: 35,
     nowPlayingBackgroundBlur: 'medium', nowPlayingDetails: true, nowPlayingWikipedia: true, nowPlayingSongArt: true,
+    nowPlayingSongArtPlacement: 'main',
   });
 });
 
@@ -52,8 +53,10 @@ test('the normalizers: known modes only, levels a whole 1 to 100, anything else 
   assert.equal(backgroundHasVisualizer('cover'), false);
   assert.equal(backgroundHasVisualizer(undefined), false, 'the default is the cover');
   assert.deepEqual(nowPlayingDisplay({}), {
-    background: 'cover', cover: true, visualizer: false, coverLevel: 60, visualizerLevel: 35, details: true, wikipedia: true, songArt: true, artFxBleed: false,
+    background: 'cover', cover: true, visualizer: false, coverLevel: 60, visualizerLevel: 35, details: true, wikipedia: true, songArt: true, songArtPlacement: 'main', artFxBleed: false,
   });
+  assert.equal(nowPlayingDisplay({ nowPlayingSongArtPlacement: 'side' }).songArtPlacement, 'side');
+  assert.equal(nowPlayingDisplay({ nowPlayingSongArtPlacement: 'other' }).songArtPlacement, 'main');
   assert.equal(nowPlayingDisplay({ nowPlayingDetails: false }).details, false);
   assert.equal(nowPlayingDisplay({ nowPlayingArtFxBleed: true }).artFxBleed, true);
   assert.equal(nowPlayingDisplay(null).background, 'cover');
@@ -68,6 +71,9 @@ test('settings: the new fields are normalized, the old blur values kept, its off
   assert.equal(fresh.nowPlayingBackgroundBlur, 'medium');
   assert.equal(fresh.nowPlayingWikipedia, true);
   assert.equal(fresh.nowPlayingSongArt, true);
+  assert.equal(fresh.nowPlayingSongArtPlacement, 'main');
+  assert.equal(normalizeSettings({ nowPlayingSongArtPlacement: 'side' }).nowPlayingSongArtPlacement, 'side');
+  assert.equal(normalizeSettings({ nowPlayingSongArtPlacement: 'nope' }).nowPlayingSongArtPlacement, 'main');
   assert.equal(nowPlayingDisplay(normalizeSettings({ nowPlayingSongArt: false })).songArt, false);
   assert.equal(normalizeSettings({ nowPlayingSongArt: 'false' }).nowPlayingSongArt, true);
   const saved = normalizeSettings({

@@ -111,7 +111,7 @@ class CatalogRouteTests(unittest.TestCase):
 
     def test_fixed_catalog_hosts_are_exact_and_dynamic_hosts_have_no_proxy_wildcards(self) -> None:
         expected = {
-            "itunes.apple.com", "api.media.ccc.de", "media.ccc.de", "streaming.media.ccc.de",
+            "itunes.apple.com", "api.deezer.com", "api.media.ccc.de", "media.ccc.de", "streaming.media.ccc.de",
             "gpodder.net", "www.gpodder.net", "sepiasearch.org",
         }
         self.assertTrue(expected.issubset(worldmedia_server.ALLOWED_HOSTS))

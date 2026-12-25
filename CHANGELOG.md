@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.93 - 2026-12-24
+
+Live radio reliability, cover art, and MPV fixes adding low-latency MSE live MP3 playback (cutting MP3 station startup from 15s timeouts to ~0.4-1.1s), smarter iTunes song-art matching with keyless Deezer fallback, a `Main cover` / `Beside info` song-art placement option with smooth cross-fade and reveal transitions in Now Playing, localized Windows `tar.exe` archive auditing, and PowerShell/WinGet/Scoop/Registry `PATH` MPV detection (Issue #10 & Discussion #9).
+
+### Live MP3 Radio Fast-Start via MSE (Issue #10 & Discussion #9)
+- **MSE live MP3 audio pipeline (`src/lib/live-mp3-mse.js`, `src/lib/player.js`, `tests/live-mp3-mse.test.js`):** Added `createLiveMp3Mse` and `shouldTryLiveMp3Mse` to feed same-origin live `audio/mpeg` relay responses directly into `MediaSource` + `SourceBuffer('audio/mpeg')` with rolling 30s buffer eviction, `QuotaExceededError` recovery, paused backpressure, clean teardown on stop/switch, and automatic fallback to native `<audio src>` for non-MP3 codecs (`AAC`, `OGG`, `Opus`, `FLAC`) or finite `Content-Length` streams - resolving Chromium/WebView2's 15+ second live MP3 demuxer stall while preserving Web Audio EQ, visualizer taps, ICY Now Playing metadata, and live recording.
+
+### Song Album Art Matching, Deezer Fallback & Placement/Transitions (Discussion #9)
+- **Relevance-scored iTunes lookup + Deezer fallback (`src/lib/song-artwork.js`, `worldmedia_server.py`, `tests/song-artwork.test.js`, `tests_python/test_catalog_routes.py`):** Broadened edition/version cleanup (`Radio Edit`, `Single Version`, `Album Version`, `2011 Remaster`, `Acoustic`, `Deluxe`, `Extended`, `Explicit/Clean`, `From ...`), normalized apostrophes/`&`/leading `"The "`, added primary-artist collaboration matching and exact swapped `"Song - Artist"` fallback (still rejecting rearranged titles and unsafe URLs), raised query limit to 10, allowlisted `api.deezer.com`, and added automatic keyless Deezer fallback with strict `dzcdn.net`/`deezer.com` HTTPS validation.
+- **Song art placement (`Main cover` / `Beside info`) & smooth transitions (`src/modes/now-playing.js`, `src/modes/now-playing-options.js`, `src/lib/now-playing-background.js`, `src/lib/state.js`, `src/styles/now-playing.css`, `src/styles/now-playing-options.css`, `tests/now-playing-tab.test.js`, `tests/now-playing-background.test.js`):** Added `nowPlayingSongArtPlacement` (`'main'` | `'side'`) chips under **Song cover art** in Now Playing Options. **`Main cover`** cross-fades cleanly (`320ms`) between station artwork and discovered song art; **`Beside info`** retains custom Web Radio station artwork in the main hero frame and backdrop while showing discovered song art as a framed secondary tile beside the Song info panel (`280ms` reveal, all motion disabled under `prefers-reduced-motion: reduce`).
+
+### MPV Localized Archive Audit & PowerShell Detection (Discussion #9)
+- **Localized `tar.exe` listing audit & PowerShell MPV discovery (`worldmedia_mpv.py`, `tests_python/test_mpv.py`):** Generalized `_TAR_LISTING_RE` to parse localized Windows `tar.exe -tvf` dates (Spanish, French, German, Japanese, Korean, day-first, ISO, numeric) while preserving strict member path/link/device/size/count auditing; allowed resolved-target `mpv.com` console fallback for symlinked system installs (`WinGet`, `Scoop`) in `probe_mpv`; and scanned fresh Windows Registry `Path` (`HKCU`/`HKLM`) plus standard PowerShell/package-manager MPV directories in `discovery_candidates()`.
+
 ## 0.2.92 - 2026-12-23
 
 Live radio reliability and usability release adding fast MP3 frame alignment, resilient radio recording reconnects and immediate relay flushing, right-click station Details/Edit without playback, optional live-radio song album art in Now Playing, double-click empty space to navigate up in Computer Folders, and a skippable first-run Guided Tour (Discussion #9).

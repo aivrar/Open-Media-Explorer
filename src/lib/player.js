@@ -61,6 +61,7 @@ import { bindVolumeStepper, clampVolume, elementVolumeChange } from './volume-st
 import { currentComputerPin, effectiveItemEq } from './eq-computer-pins.js';
 import { getEffectiveEq, isEqCurveActive, loadEqState } from './eq-store.js';
 import { createDashPlayback } from './dash-player.js';
+import { createLiveMp3Mse, shouldTryLiveMp3Mse } from './live-mp3-mse.js';
 import {
   createHlsVideoQuality, createVideoQuality, observePictureSize, videoQualityLevel,
 } from './video-quality.js';
@@ -107,6 +108,7 @@ let hlsVideoQuality = null;
 let videoQuality = null;
 let stopObservingPictureSize = null;
 let dashSession = null;
+let mp3MseSession = null;
 let currentItem = null;
 let partPlayback = null;
 let computerPlayback = null;
@@ -1015,6 +1017,12 @@ function destroyDash() {
   dashSession = null;
 }
 
+function destroyMp3Mse() {
+  if (!mp3MseSession) return;
+  try { mp3MseSession.destroy(); } catch (_) {}
+  mp3MseSession = null;
+}
+
 /** True for media with a finite length (a file, a podcast episode), which the
  *  seek bar can move along; false for a live stream. */
 export function hasSeekableLength(duration) {
@@ -1643,6 +1651,7 @@ function abandonStreamAttempt() {
   invalidatePlaybackOwnership();
   destroyHls();
   destroyDash();
+  destroyMp3Mse();
   if (!elements) return;
   clearMedia(elements.audio);
   clearMedia(elements.video);
@@ -2225,6 +2234,7 @@ function invalidatePlaybackOwnership() {
 }
 
 function clearMedia(el) {
+  if (el === elements?.audio) destroyMp3Mse();
   try {
     el.pause();
     audioEngine.setLevellingGain(el, 1);
@@ -2310,6 +2320,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
     destroyHls();
     destroyDash();
   }
+  destroyMp3Mse();
   hideBrokenState();
   const target = videoKind ? elements.video : elements.audio;
   const inactive = videoKind ? elements.audio : elements.video;
@@ -2621,7 +2632,37 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
       }
     }
   } else {
-    elements.audio.src = item.stream_url;
+    let attachedLiveMp3 = false;
+    const tryLiveMp3 = shouldTryLiveMp3Mse({
+      url: item.stream_url,
+      kind,
+      delivery: item.delivery,
+      relayAvailable,
+      computerPlayback,
+      partPlayback,
+      codec: playSession.candidate?.codec || item._extra?.codec || '',
+    });
+    if (tryLiveMp3) {
+      const mse = createLiveMp3Mse(elements.audio, item.stream_url, {
+        onError: () => {
+          if (stale() || !playback.owns(target, generation) || mp3MseSession !== mse) return;
+          if (!startWatch.failed(token)) failPlayback('Playback error');
+        },
+      });
+      mp3MseSession = mse;
+      attachedLiveMp3 = await mse.start();
+      if (stale() || !playback.owns(target, generation)) {
+        if (mp3MseSession === mse) destroyMp3Mse();
+        else mse.destroy();
+        return;
+      }
+      if (!attachedLiveMp3 && mp3MseSession === mse) {
+        destroyMp3Mse();
+      }
+    }
+    if (!attachedLiveMp3) {
+      elements.audio.src = item.stream_url;
+    }
     setComputerSourceAttached(true);
     if (stale() || !playback.owns(target, generation)) return;
     if ((partPlayback || computerPlayback) && playSession.userPaused) {
@@ -3628,8 +3669,8 @@ async function playActive() {
   const el = getActiveEl();
   if (!el) return false;
   const generation = playback.generation;
-  // HLS streams attach via MediaSource so el.src may be empty even when active.
-  const hasSource = !!el.src || !!hlsInstance || !!dashSession;
+  // HLS/MSE streams attach via MediaSource so el.src may be empty even when active.
+  const hasSource = !!el.src || !!hlsInstance || !!dashSession || !!mp3MseSession;
   if (!hasSource) return false;
   setMediaPriority(true);
   if (activePlaybackRelayed && !audioEngine.isAttached(el)) {
@@ -3749,7 +3790,7 @@ async function playFromUser() {
   }
   if (currentItem && (!active || active.ended || active.error
       || (computerPlayback?.finished && (computerPlayback.hls || currentItem._extra?.computer?.cueStart != null))
-      || (!active.src && !hlsInstance && !dashSession))) {
+      || (!active.src && !hlsInstance && !dashSession && !mp3MseSession))) {
     const freshItem = currentItem;
     const direct = playSession.directStreamUrl;
     await playItem(freshItem, local ? {

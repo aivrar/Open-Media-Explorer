@@ -59,7 +59,7 @@ PROBE_TIMEOUT = 15
 PROBE_OUTPUT_LIMIT = 64 * 1024
 LISTING_TIMEOUT = 30
 EXTRACT_TIMEOUT = 120
-USER_AGENT = "WorldMediaWindows/0.2.92"
+USER_AGENT = "WorldMediaWindows/0.2.93"
 ALLOWED_CONTENT_TYPES = frozenset({
     "application/x-7z-compressed",
     "application/octet-stream",
@@ -69,14 +69,25 @@ WINDOWS_DEVICE_NAMES = frozenset({
     *(f"COM{number}" for number in range(1, 10)),
     *(f"LPT{number}" for number in range(1, 10)),
 })
+_TAR_DATE_RE = (
+    r"(?:"
+    r"[^\s/\\:]{1,12}\s+\d{1,2}\.?\s+(?:\d{1,2}:\d{2}(?::\d{2})?|\d{4}[^\s/\\:]{0,2})"
+    r"|"
+    r"\d{1,2}\.?\s+[^\s/\\:]{1,12}\s+(?:\d{1,2}:\d{2}(?::\d{2})?|\d{4}[^\s/\\:]{0,2})"
+    r"|"
+    r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?"
+    r"|"
+    r"\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?"
+    r")"
+)
 _TAR_LISTING_RE = re.compile(
     r"^(?P<mode>[a-zA-Z-]{10})"
     r"\s+\d+"
     r"\s+\S+"
     r"\s+\S+"
     r"\s+(?P<size>[0-9]{1,20})"
-    r"\s+[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4})"
-    r" (?P<name>.+)$"
+    r"\s+" + _TAR_DATE_RE
+    + r" (?P<name>.+)$"
 )
 _VERSION_BANNER_RE = re.compile(
     r"^[ \t]*(?:\ufeff[ \t]*)?(?:\[[A-Za-z0-9_./-]{1,64}\][ \t]+)?mpv[ \t]+"
@@ -424,7 +435,18 @@ def probe_mpv(
             return ProbeResult(True, version)
         # The GUI executable may only expose console output through mpv.com.
         sibling = None
-        if not linked and path.name.casefold() == "mpv.exe" and not _is_reparse(path):
+        if not managed and path.name.casefold() == "mpv.exe":
+            if not linked and not _is_reparse(path):
+                sibling = _mpv_sibling(path, ".com")
+            elif linked:
+                try:
+                    resolved = path.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    resolved = None
+                if (resolved is not None and resolved.name.casefold() == "mpv.exe"
+                        and not _is_reparse(resolved)):
+                    sibling = _mpv_sibling(resolved, ".com")
+        elif not linked and path.name.casefold() == "mpv.exe" and not _is_reparse(path):
             sibling = _mpv_sibling(path, ".com")
         if sibling is not None:
             path = sibling
@@ -467,6 +489,95 @@ def _managed_file_candidate(root: Path, source: str) -> MpvCandidate | None:
     return MpvCandidate(source, executable, _owns_install(root))
 
 
+def _registry_path_entries() -> list[str]:
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    entries: list[str] = []
+    locations = (
+        (winreg.HKEY_CURRENT_USER, r"Environment"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+    )
+    for hive, subkey in locations:
+        try:
+            with winreg.OpenKey(hive, subkey) as key:
+                value, _kind = winreg.QueryValueEx(key, "Path")
+        except OSError:
+            continue
+        if not isinstance(value, str):
+            continue
+        for raw in value.split(os.pathsep):
+            cleaned = os.path.expandvars(raw.strip().strip('"'))
+            if cleaned:
+                entries.append(cleaned)
+    return entries
+
+
+def _standard_windows_mpv_dirs() -> list[Path]:
+    if os.name != "nt":
+        return []
+    dirs: list[Path] = []
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    user_profile = os.environ.get("USERPROFILE", "")
+    program_data = os.environ.get("ProgramData", "")
+    program_files = os.environ.get("ProgramFiles", "")
+    program_files_x86 = os.environ.get("ProgramFiles(x86)", "")
+    if local_app_data:
+        dirs.extend([
+            Path(local_app_data) / "Microsoft" / "WinGet" / "Links",
+            Path(local_app_data) / "Programs" / "mpv",
+            Path(local_app_data) / "mpv",
+        ])
+    if user_profile:
+        dirs.extend([
+            Path(user_profile) / "scoop" / "shims",
+            Path(user_profile) / "scoop" / "apps" / "mpv" / "current",
+            Path(user_profile) / "mpv",
+        ])
+    if program_data:
+        dirs.append(Path(program_data) / "chocolatey" / "bin")
+    if program_files:
+        dirs.extend([
+            Path(program_files) / "mpv",
+            Path(program_files) / "mpv.net",
+        ])
+    if program_files_x86:
+        dirs.append(Path(program_files_x86) / "mpv")
+    dirs.append(Path(r"C:\mpv"))
+    return dirs
+
+
+def _system_mpv_candidates() -> list[MpvCandidate]:
+    found: list[MpvCandidate] = []
+    for raw_dir in _registry_path_entries():
+        directory = Path(raw_dir)
+        for name in ("mpv.exe", "mpv.com"):
+            candidate = directory / name
+            try:
+                if candidate.is_file():
+                    if candidate.name.casefold() == "mpv.com":
+                        candidate = _mpv_sibling(candidate, ".exe") or candidate
+                    found.append(MpvCandidate("PATH", candidate, False))
+                    break
+            except OSError:
+                continue
+    for directory in _standard_windows_mpv_dirs():
+        for name in ("mpv.exe", "mpv.com"):
+            candidate = directory / name
+            try:
+                if candidate.is_file():
+                    if candidate.name.casefold() == "mpv.com":
+                        candidate = _mpv_sibling(candidate, ".exe") or candidate
+                    found.append(MpvCandidate("PATH", candidate, False))
+                    break
+            except OSError:
+                continue
+    return found
+
+
 def discovery_candidates(paths: RuntimePaths | None = None) -> list[MpvCandidate]:
     selected = paths or get_runtime_paths()
     candidates: list[MpvCandidate] = []
@@ -492,9 +603,14 @@ def discovery_candidates(paths: RuntimePaths | None = None) -> list[MpvCandidate
     system = shutil.which("mpv") or shutil.which("mpv.exe")
     if system:
         executable = Path(system)
+        if executable.suffix.casefold() not in {".exe", ".com"}:
+            direct_exe = shutil.which("mpv.exe")
+            if direct_exe:
+                executable = Path(direct_exe)
         if executable.name.casefold() == "mpv.com":
             executable = _mpv_sibling(executable, ".exe") or executable
         candidates.append(MpvCandidate("PATH", executable, False))
+    candidates.extend(_system_mpv_candidates())
     unique: list[MpvCandidate] = []
     seen: set[str] = set()
     for candidate in candidates:

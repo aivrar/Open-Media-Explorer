@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.92. Learn to install the app, browse ten public sources,
+It covers version 0.2.93. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,16 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.92
+## New in 0.2.16 to 0.2.93
+
+- **Instant Live MP3 Radio, Smarter Song Art + Deezer Fallback, Beside-Info Song Art & MPV Fixes (v0.2.93):**
+  Live MP3 radio stations now play via MSE (`audio/mpeg`) to start in ~0.4-1.1s
+  instead of timing out on Chromium's native MP3 demuxer, live song cover art
+  handles edition/remaster/collaboration/swapped titles and falls back to
+  Deezer when iTunes misses, Now Playing Options adds `Main cover` / `Beside
+  info` song-art placement (keeping custom station artwork in the main hero
+  slot) with smooth cross-fades, and MPV fixes non-English `tar.exe` archive
+  audits plus PowerShell/WinGet/Scoop/Registry `PATH` detection.
 
 - **Fast MP3 Radio, Resilient Recording, Right-Click Edit, Song Cover Art, Double-Click Back & Guided Tour (v0.2.92):**
   MP3 radio streams align onto clean frame boundaries for faster startup, live

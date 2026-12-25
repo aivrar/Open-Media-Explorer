@@ -112,6 +112,9 @@
   background: var(--bg-elev-3);
   border-radius: 8px;
 }
+.np-opt-chips-two {
+  grid-template-columns: minmax(max-content, 1fr) minmax(max-content, 1fr);
+}
 .np-opt-chip {
   min-height: 26px;
   padding: 2px 4px;

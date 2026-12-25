@@ -1377,6 +1377,59 @@ test('a late logo waits behind the song cover and a failed replacement leaves it
   assert.equal(backdropImg.getAttribute('src'), logo);
 });
 
+test('song art Beside info mode retains station art in the main cover and cross-fades cleanly in Main cover mode', async t => {
+  const logo = '/api/v1/assets/station_logo_000123';
+  const cover = '/api/v1/assets/album_cover_000123';
+  const cover2 = '/api/v1/assets/album_cover_000456';
+  let resolvedCover = cover;
+  const h = harness({
+    item: radio({ thumbnail: logo }),
+    playing: true,
+    title: 'Miles Davis - So What',
+    settings: { nowPlayingSongArt: true, nowPlayingSongArtPlacement: 'side' },
+    extra: {
+      fetchSongArtwork: async () => 'https://a.mzstatic.com/song',
+      resolveArtwork: async target => { target.thumbnail = resolvedCover; },
+    },
+  });
+  t.after(() => h.view.destroy());
+  const { artImg, artFade, backdropImg, songArtBox, songArtImg, options } = h.view.parts;
+  await settle();
+  // Main cover and backdrop retain the station image while Song Art appears beside info.
+  assert.equal(artImg.getAttribute('src'), logo);
+  assert.equal(backdropImg.getAttribute('src'), logo);
+  assert.equal(songArtBox.hidden, false);
+  assert.equal(songArtImg.getAttribute('src'), cover);
+  assert.equal(options.songArtPlacementGroup.hidden, false);
+
+  // Switching to Main cover moves the already-loaded song art to the main hero with a smooth cross-fade.
+  const mainChip = options.songArtPlacementChips.find(([id]) => id === 'main')[1];
+  mainChip.click();
+  assert.equal(h.state.settings.nowPlayingSongArtPlacement, 'main');
+  assert.equal(songArtBox.hidden, true);
+  assert.equal(artImg.getAttribute('src'), cover);
+  assert.equal(backdropImg.getAttribute('src'), cover);
+
+  // Announcing a second song cross-fades from the previous cover.
+  resolvedCover = cover2;
+  h.state.nowPlaying = { itemId: h.state.item.id, title: 'Nina Simone - Sinnerman' };
+  h.bus.emit(NOW_PLAYING_EVENT, h.state.nowPlaying);
+  await settle();
+  assert.equal(artImg.getAttribute('src'), cover2);
+  assert.equal(artFade.hidden, false);
+  assert.equal(artFade.classList.contains('is-fading'), true);
+  assert.equal(artFade.getAttribute('src'), logo);
+  artFade.dispatchEvent(new Event('animationend'));
+  assert.equal(artFade.hidden, true);
+
+  // Turning song cover art off hides the placement chips and restores station artwork.
+  options.songArtSwitch.checked = false;
+  options.songArtSwitch.dispatchEvent(new Event('change'));
+  assert.equal(options.songArtPlacementGroup.hidden, true);
+  assert.equal(artImg.getAttribute('src'), logo);
+  assert.equal(songArtBox.hidden, true);
+});
+
 test('a playing station: large picture, name, category, song with star and Copy, details and the large meter', async () => {
   const item = radio();
   const groups = { groupOf: () => 'g1', nameOf: () => 'Evening' };
@@ -2307,15 +2360,21 @@ test('describeComputerConversion maps source codecs and containers to exact FFmp
   );
 });
 
-test('only the Wikipedia exit and conversion badge chevrons animate, and the backdrop is a still CSS blur', async () => {
+test('only intentional Now Playing transitions and conversion chevrons animate, and the backdrop is a still CSS blur', async () => {
   const css = await read('src/styles/now-playing.css');
   assert.doesNotMatch(css, /cursor:\s*help/);
   assert.doesNotMatch(css, /\.np-converted-copy/);
   assert.match(css, /@keyframes np-convert-flow/);
+  assert.match(css, /@keyframes np-art-crossfade/);
+  assert.match(css, /@keyframes np-song-art-in/);
   const motion = cssRules(css).flatMap(({ media, selectors, decls }) =>
     [...decls].filter(([name]) => /^(animation|transition)(-|$)/.test(name))
       .map(([name, value]) => ({ media, selectors, name, value })));
   assert.deepEqual(motion, [
+    { media: '', selectors: ['.np-art-fade.is-fading'], name: 'animation', value: 'np-art-crossfade 320ms ease forwards' },
+    { media: '@media (prefers-reduced-motion: reduce)', selectors: ['.np-art-fade.is-fading'], name: 'animation', value: 'none' },
+    { media: '', selectors: ['.np-song-art.is-entering'], name: 'animation', value: 'np-song-art-in 280ms ease-out' },
+    { media: '@media (prefers-reduced-motion: reduce)', selectors: ['.np-song-art.is-entering'], name: 'animation', value: 'none' },
     { media: '', selectors: ['.np-convert-arrows span'], name: 'animation', value: 'np-convert-flow 1.35s ease-in-out infinite' },
     { media: '', selectors: ['.np-convert-arrows span:nth-child(1)'], name: 'animation-delay', value: '0s' },
     { media: '', selectors: ['.np-convert-arrows span:nth-child(2)'], name: 'animation-delay', value: '0.22s' },

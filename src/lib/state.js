@@ -100,7 +100,8 @@ import {
 import { TUNER_BACKGROUND_DEFAULT_LEVEL, normalizeTunerBackgroundLevel } from './tuner-background.js';
 import {
   DEFAULT_NOW_PLAYING_BACKGROUND, DEFAULT_NOW_PLAYING_COVER_LEVEL, DEFAULT_NOW_PLAYING_DETAILS,
-  DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL, lastBackgroundMode, normalizeNowPlayingBackground, normalizeNowPlayingCoverLevel,
+  DEFAULT_NOW_PLAYING_SONG_ART_PLACEMENT, DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL, lastBackgroundMode,
+  normalizeNowPlayingBackground, normalizeNowPlayingCoverLevel, normalizeNowPlayingSongArtPlacement,
   normalizeNowPlayingVisualizerLevel,
 } from './now-playing-background.js';
 import { songLog } from './song-log.js';
@@ -224,6 +225,7 @@ const DEFAULT_SETTINGS = {
   nowPlayingShowSurprise: false,
   nowPlayingWikipedia: true,
   nowPlayingSongArt: true,
+  nowPlayingSongArtPlacement: DEFAULT_NOW_PLAYING_SONG_ART_PLACEMENT,
   guidedTourSeen: false,
   nowPlayingWideWaveform: false,
   libraryCardSize: 'default',
@@ -337,6 +339,7 @@ export function normalizeSettings(value) {
     nowPlayingShowSurprise: source.nowPlayingShowSurprise === true,
     nowPlayingWikipedia: source.nowPlayingWikipedia !== false,
     nowPlayingSongArt: source.nowPlayingSongArt !== false,
+    nowPlayingSongArtPlacement: normalizeNowPlayingSongArtPlacement(source.nowPlayingSongArtPlacement),
     guidedTourSeen: source.guidedTourSeen === true,
     nowPlayingWideWaveform: source.nowPlayingWideWaveform === true,
     libraryCardSize: normalizeLibraryCardSize(source.libraryCardSize),
