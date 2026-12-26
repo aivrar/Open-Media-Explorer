@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.97 - 2026-12-26
+
+Computer tab browsing upgrade enabling click-to-sort headers across all remaining Computer tables (Video/Audiobook folders, TV Show episodes, Audiobook chapters/files, Genres, plus non-destructive 3-state sorting on Favorites and Playlists) and adding persistent **`List` | `Grid` | `Large`** virtualized thumbnail views for individual files with embedded artwork, synced sorting, multi-select, and full card controls (Discussion #9).
+
+### Computer Table Header Sorting & File Thumbnail Views (Discussion #9)
+- **Complete Computer table header sorting (`src/modes/computer-table.js`, `src/modes/computer-columns.js`, `src/modes/computer-browse.js`, `src/modes/computer-favorites.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer-window.js`, `tests/computer-file-views-and-sorting.test.js`):** Generalized `computerTableSort()` and wired click-to-sort headers for Video folders (`Title`, `Year`, `Length`, `Size`, `Quality`, optional `Format`), Audiobook folders, Show episodes, Audiobook chapters/files, Genres, and non-destructive 3-state (`asc -> desc -> custom`) sorting on Favorites and Playlists while keeping inline header sort buttons focused across keyboard re-sorts.
+- **Virtualized `List` | `Grid` | `Large` file thumbnail views (`src/modes/computer-file-grid.js`, `src/modes/computer-albums.js`, `src/modes/computer-browse.js`, `src/modes/computer-favorites.js`, `src/modes/computer.js`, `src/lib/state.js`, `src/styles/computer.css`, `tests/computer-file-views-and-sorting.test.js`):** Added `settings.computerFileView` (`'list' | 'grid' | 'large'`) and a toolbar view switcher for file-list screens (Video/Music/Audiobook folders, All videos, Songs, Album tracks, Artist songs, Show episodes, Favorites) featuring embedded artwork / cached video thumbnails, high-resolution `Large` art, synced inline sort controls, preserved sort/file anchors/Favorites list filters across view switches, active playing highlight, Ctrl/Shift multi-select & drag-to-playlist, A-Z index clearance, offline cached art, live technical codec badges, and Favorites category pills & custom-order reordering.
+
 ## 0.2.96 - 2026-12-25
 
 Now Playing floating video dock fix restoring click-to-move and drag-to-snap placement (`bottom-right` / `bottom-center` / `bottom-left`) for both native MPV and HTML5 video on the Now Playing tab, along with position-aware Now Playing Options clearance and MPV overlap protection for the Wikipedia article editor (Issue #10).

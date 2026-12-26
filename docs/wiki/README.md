@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.96. Learn to install the app, browse ten public sources,
+It covers version 0.2.97. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,16 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.96
+## New in 0.2.16 to 0.2.97
+
+- **Computer Table Header Sorting & `List` / `Grid` / `Large` File Thumbnail Views (v0.2.97):**
+  Click-to-sort column headers now cover Video and Audiobook folders (`Title`,
+  `Year`, `Length`, `Size`, `Quality`, `Format`), TV Show episodes, Audiobook
+  chapters/files, Genres, and non-destructive 3-state sorting on Favorites and
+  Playlists. File views in Computer also add a persistent **`List` | `Grid` |
+  `Large`** toolbar switcher to browse individual videos, songs, episodes, and
+  favorites visually with embedded artwork, synced sorting, multi-select, and
+  card controls.
 
 - **Movable Floating Video Dock on Now Playing (v0.2.96):**
   The floating MPV and HTML5 video docks on Now Playing can now be clicked or

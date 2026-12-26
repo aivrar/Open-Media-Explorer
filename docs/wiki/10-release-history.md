@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.97 (2026-12-26)
+
+**Complete Computer Table Header Sorting & `List` / `Grid` / `Large` File Thumbnail Views (Discussion #9):**
+Enabled click-to-sort headers across all remaining Computer tables — including Video folders (`Title`, `Year`, `Length`, `Size`, `Quality`, optional `Format`), Audiobook folders, TV Show episodes, Audiobook chapters/files, Genres, and non-destructive 3-state (`asc -> desc -> custom`) sorting on Favorites and Playlists — while preserving keyboard focus on inline folder headers. Added a persistent **`List` | `Grid` | `Large`** toolbar view switcher (`settings.computerFileView`) for individual Computer files (Video/Music/Audiobook folders, All videos, Songs, Album tracks, Artist songs, Show episodes, and Favorites) with virtualized embedded-artwork / video-frame thumbnails, high-resolution `Large` art, synced inline sort controls, Ctrl/Shift multi-select & drag-to-playlist, A-Z scrubber clearance, offline cached art, and Favorites category pills & custom-order reordering.
+[Release notes](../RELEASE_NOTES_0.2.97.md)
+
 ## v0.2.96 (2026-12-25)
 
 **Movable Floating Video Dock on Now Playing (Issue #10):**

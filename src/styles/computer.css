@@ -251,6 +251,116 @@
   padding-bottom: 0;
   scroll-padding-bottom: 0;
 }
+.computer-album-page > .computer-album-scroll:has(~ .computer-file-grid-wrap:not([hidden])) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+.computer-file-view-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-1);
+}
+.computer-file-view-switch[hidden] { display: none; }
+.computer-file-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.computer-file-view-btn:hover { color: var(--text); background: var(--bg-elev-2); }
+.computer-file-view-btn[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.computer-file-view-btn svg { flex: none; }
+.computer-file-grid-wrap {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.computer-file-grid-wrap[hidden] { display: none; }
+.computer-file-sort-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding: 0 2px;
+}
+.computer-file-sort-select {
+  min-width: 0;
+  padding: 4px 8px;
+  background: var(--bg-elev-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.computer-file-sort-dir {
+  min-width: 30px;
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 13px;
+}
+.computer-file-grid-video .computer-cover.card-thumb {
+  aspect-ratio: 4 / 3;
+  background: var(--bg-elev-2);
+}
+.computer-file-grid-video .computer-cover img { object-fit: contain; }
+.computer-file-grid-video .computer-cover:has(img.loaded) > .placeholder { visibility: hidden; }
+.computer-file-grid .computer-album-card.is-playing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--bg-elev-2);
+}
+.computer-file-grid .computer-album-card.is-multi-selected {
+  border-color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev-1));
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.computer-file-card:has(> .computer-row-lists) .computer-album-card {
+  padding-bottom: 30px;
+}
+.computer-file-card > .computer-row-lists {
+  position: absolute;
+  bottom: 6px;
+  inset-inline-start: 8px;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  background: color-mix(in srgb, var(--bg-elev-2) 92%, transparent);
+}
+@media (forced-colors: active) {
+  .computer-file-view-switch { border-color: ButtonText; background: Canvas; }
+  .computer-file-view-btn[aria-pressed="true"] {
+    border-color: Highlight;
+    color: Highlight;
+    background: Canvas;
+  }
+  .computer-file-grid .computer-album-card.is-playing,
+  .computer-file-grid .computer-album-card.is-multi-selected {
+    border-color: Highlight;
+    box-shadow: none;
+    outline: 2px solid Highlight;
+  }
+}
 .computer-album-page > .computer-folder-table-scroll,
 .computer-artist-page > .computer-table-scroll {
   padding-bottom: 0;
@@ -1311,6 +1421,7 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   --computer-alpha-w: 24px;
 }
 :is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-viewport,
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-file-grid-wrap > .computer-viewport,
 :is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-album-page > .computer-album-scroll,
 :is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-movies > .computer-viewport {
   margin-right: var(--computer-alpha-w);

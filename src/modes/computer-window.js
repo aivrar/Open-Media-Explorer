@@ -52,7 +52,7 @@ export function mountComputerWindow(viewport, list, {
   const recycled = new Map();
 
   function remove(index, row) {
-    if (row.node.contains(doc.activeElement)) {
+    if (row.focusable !== false && row.node.contains(doc.activeElement)) {
       focused = true;
       focusedStar = doc.activeElement === row.star;
     }

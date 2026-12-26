@@ -21,7 +21,8 @@ import { bookResumeInfo, isComputerShuffleScopeActive } from '../lib/computer-pl
 import { onPartResumeChange } from '../lib/part-resume.js';
 import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken } from './computer-albums.js';
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
-import { AUDIO_COLUMNS, audioTableSort, mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
+import { AUDIO_COLUMNS, audioTableSort, computerTableSort, mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
+import { isThumbnailFileView, mountComputerFileGrid } from './computer-file-grid.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
 import { effectiveFolderYear, folderOrder, setFolderOrder, sortChildFolders } from '../lib/computer-folder-order.js';
 import { attachCollectionDrag, reorderKeyedList } from '../lib/computer-selection.js';
@@ -309,11 +310,18 @@ export function mountBookGroupPage(host, group, {
 }
 
 export function mountGenres(host, entries, { open, currentId, technical, windowOptions, saved, empty }) {
+  const columns = [
+    { name: 'Genre', key: (entry) => entry.title, wrap: true },
+    { name: 'Songs', key: (entry) => entry.entries.length, numeric: true, text: (entry) => songs(entry.entries.length) },
+  ];
+  let visible = entries;
+  const sort = computerTableSort(columns, () => {
+    visible = sort.apply(entries);
+    update(table, visible, null, { table: true, sort: sort.choice });
+  }, saved?.sort, { useRegistry: false });
   const table = mountComputerTable(host, {
-    columns: [
-      { name: 'Genre', key: (entry) => entry.title, wrap: true },
-      { name: 'Songs', key: (entry) => songs(entry.entries.length) },
-    ],
+    columns,
+    onSort: sort.onSort,
     label: 'Genres', layout: 'genres', currentId, technical, windowOptions,
     eqTarget: item => groupTarget('music', 'genre', item),
     rowFor: (item, index) => ({
@@ -321,19 +329,20 @@ export function mountGenres(host, entries, { open, currentId, technical, windowO
       action: () => open('genre', item.key, remember(table, item, index)),
     }),
   });
-  update(table, entries, saved, { table: true });
+  visible = sort.apply(entries);
+  update(table, visible, saved, { table: true, sort: sort.choice });
   return { ...table, empty: entries.length ? '' : empty('genres') };
 }
 
 export function mountMusicCollection(host, item, albums, {
-  type, onBack, open, play, loadImage, currentId, technical, windowOptions, saved, query, empty, offline, onOffline,
+  type, onBack, open, play, loadImage, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, fileView = 'list',
 }) {
   const doc = host.ownerDocument;
   const { page, header, focus } = detailPage(host, item, onBack);
   const title = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.title, item.error);
   header.append(title);
   const allSongs = item.songs || item.entries;
-  const sort = audioTableSort(AUDIO_COLUMNS, () => screen.updateQuery(query));
+  const sort = audioTableSort(AUDIO_COLUMNS, () => screen.updateQuery(query), saved?.sort);
   const scope = type === 'artist' ? artistScope(item) : null;
   const star = computerGroupStar(doc, allSongs, type);
   let shuffleBtn;
@@ -370,14 +379,23 @@ export function mountMusicCollection(host, item, albums, {
     }),
   });
 
+  const useThumbnails = isThumbnailFileView(fileView);
   if (type === 'artist') {
-    table = mountComputerTable(page, {
-      columns: AUDIO_COLUMNS, onSort: sort.onSort, layout: 'songs', label: 'Artist songs', currentId, technical, windowOptions, offline, onOffline,
-      onPlay: (index) => play(entries, index, undefined, scope),
-    });
+    table = useThumbnails
+      ? mountComputerFileGrid(page, {
+        label: 'Artist songs', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline,
+        sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Default order',
+        onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
+        onPlay: (index) => play(entries, index, undefined, scope),
+      })
+      : mountComputerTable(page, {
+        columns: AUDIO_COLUMNS, onSort: sort.onSort, layout: 'songs', label: 'Artist songs', currentId, technical, windowOptions, offline, onOffline,
+        onPlay: (index) => play(entries, index, undefined, scope),
+      });
   }
   const screen = {
     focus,
+    sortChoice: () => sort.choice,
     updateQuery(text, location) {
       const matches = entrySearch(text);
       query = text;
@@ -400,7 +418,8 @@ export function mountMusicCollection(host, item, albums, {
       }, { part: 'albums' });
       if (table) {
         // Size the albums first so the songs viewport has its final height.
-        table.viewport.hidden = !entries.length;
+        if (table.setHidden) table.setHidden(!entries.length);
+        else table.viewport.hidden = !entries.length;
         update(table, entries, {
           top: location?.songsTop ?? location?.top, part: 'songs',
           ...(location?.part === 'songs' && location),
@@ -409,7 +428,12 @@ export function mountMusicCollection(host, item, albums, {
       screen.empty = visibleAlbums.length ? '' : empty(type === 'artist' ? 'songs' : 'albums');
     },
     location() {
-      const positions = { albumsTop: grid.position(), songsTop: table?.viewport.scrollTop };
+      const positions = {
+        albumsTop: grid.position(),
+        songsTop: table?.viewport.scrollTop,
+        songsAnchor: table?.captureAnchor?.() || null,
+        sort: sort.choice,
+      };
       const row = grid.focusedRow();
       if (row) return { ...positions, ...row, part: 'albums' };
       const song = table?.focusedRow();
@@ -524,7 +548,7 @@ export function onFolderSpaceDoubleClick(container, goUp) {
     if (event.defaultPrevented || (event.button != null && event.button !== 0)) return;
     const target = event.target;
     if (target !== container && target.closest?.(
-      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid',
+      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid, .computer-file-grid-wrap',
     ) !== target) return;
     goUp(event);
   });
@@ -532,16 +556,19 @@ export function onFolderSpaceDoubleClick(container, goUp) {
 
 export function mountFolderBrowser(host, tree, folder, {
   kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
-  openBook, videoTitleSource, onRenameFolder, searchHits,
+  openBook, videoTitleSource, onRenameFolder, searchHits, fileView = 'list',
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
   const isVideo = kind === 'videos';
   const isBooks = kind === 'audiobooks';
-  const sort = kind === 'music' ? audioTableSort(AUDIO_COLUMNS, () => screen.updateQuery(query)) : null;
+  const tableColumns = isVideo ? videoColumns(videoTitleSource) : isBooks ? SONG_COLUMNS : AUDIO_COLUMNS;
+  const sort = isVideo
+    ? computerTableSort(tableColumns, () => screen.updateQuery(query), saved?.sort, { video: true })
+    : audioTableSort(tableColumns, () => screen.updateQuery(query), saved?.sort);
   const folderQueue = () => {
-    // Video and audiobook cards keep the original catalog sequence.
-    if (!sort) return catalogFolderEntries(currentFolder).slice();
+    // Video and audiobook folders keep catalog sequence until the user sorts them.
+    if ((isVideo || isBooks) && !sort.choice) return catalogFolderEntries(currentFolder).slice();
     return sort.choice && query.trim()
       ? entries.filter((entry) => !isAudioSnippet(entry)) : folderPlaybackEntries(currentFolder, sort);
   };
@@ -683,26 +710,53 @@ export function mountFolderBrowser(host, tree, folder, {
     tiles.updateQuery(query, saved, { reuse: false });
     return tiles;
   }
-  const table = mountComputerTable(page, {
-    columns: isVideo ? videoColumns(videoTitleSource) : sort ? AUDIO_COLUMNS : SONG_COLUMNS,
-    onSort: sort?.onSort, layout: isVideo ? 'videos' : 'songs',
-    label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
-    // An audiobook file opens its book page, with Resume and chapters.
-    onPlay: (index, entry, options) => openBook && !isAudioSnippet(entries[index])
-      ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
-      : playFolderRow(play, entries, index, currentFolder, options, sort),
-  });
+  const useThumbnails = isThumbnailFileView(fileView);
+  const onFilePlay = (index, entry, options) => openBook && !isAudioSnippet(entries[index])
+    ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
+    : playFolderRow(play, entries, index, currentFolder, options, isVideo || isBooks ? (sort.choice ? sort : null) : sort);
+  const table = useThumbnails
+    ? mountComputerFileGrid(page, {
+      label: folder?.title || 'Folder files',
+      viewMode: fileView,
+      isVideo,
+      videoTitleSource,
+      currentId,
+      technical,
+      loadImage,
+      windowOptions,
+      offline,
+      onOffline,
+      sortColumns: sort.columns,
+      allowDefaultSort: true,
+      defaultSortLabel: 'Default order',
+      onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
+      onPlay: onFilePlay,
+    })
+    : mountComputerTable(page, {
+      columns: tableColumns,
+      onSort: sort.onSort, layout: isVideo ? 'videos' : 'songs',
+      label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
+      // An audiobook file opens its book page, with Resume and chapters.
+      onPlay: onFilePlay,
+    });
   const screen = {
     // The folder cards carry the A-Z index; the file table below keeps its own order.
     alphaList: grid,
+    hasFiles: () => Boolean(entries?.length),
+    sortChoice: () => sort.choice,
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
-    captureAnchor: (preferredKey) => grid.captureAnchor?.(preferredKey),
+    captureAnchor: (preferredKey) => (grid.viewport.hidden ? table.captureAnchor?.(preferredKey) : grid.captureAnchor?.(preferredKey)),
     revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
     syncShuffle,
     markFavorites() { folderStar?.sync(); grid.markFavorites(); table.markFavorites(); },
     location() {
-      const positions = { foldersTop: grid.position(), filesTop: table.viewport.scrollTop };
+      const positions = {
+        foldersTop: grid.position(),
+        filesTop: table.viewport.scrollTop,
+        filesAnchor: !table.viewport.hidden ? (table.captureAnchor?.() || null) : null,
+        sort: sort.choice,
+      };
       const row = grid.focusedRow();
       if (row) return { ...positions, ...row, part: 'folders' };
       const file = table.focusedRow();
@@ -731,7 +785,8 @@ export function mountFolderBrowser(host, tree, folder, {
       searchingFolders = Boolean(matches) && kind === 'music';
       const visible = searchingFolders ? foldersMatching(text) : matches ? [] : directories;
       grid.viewport.hidden = !visible.length;
-      table.viewport.hidden = !entries.length;
+      if (table.setHidden) table.setHidden(!entries.length);
+      else table.viewport.hidden = !entries.length;
       update(grid, visible, {
         top: location?.foldersTop ?? location?.top, part: 'folders',
         ...(location?.part === 'folders' ? location : location?.anchorKey != null ? {
@@ -1104,7 +1159,7 @@ export function mountFolderSongs(host, folder, {
 }
 
 export function mountShowPage(host, show, {
-  onBack, play, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, videoTitleSource,
+  onBack, play, loadImage, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, videoTitleSource, fileView = 'list',
 }) {
   const doc = host.ownerDocument;
   const { page, header, focus } = detailPage(host, show, onBack);
@@ -1122,32 +1177,84 @@ export function mountShowPage(host, show, {
   );
   computerEqControl(header, header, containerTarget('videos', show));
 
-  const table = mountComputerTable(page, {
-    columns: [
-      { name: 'Episode', key: episodeCode },
-      { name: 'Title', key: (entry) => episodeTitle(entry, { titleSource: videoTitleSource?.() }), wrap: true, empty: '' },
-      { name: 'Length', key: totalLengthText, tooltip: durationTooltip },
-      actionColumn,
-    ],
-    label: 'Show episodes', layout: 'episodes', currentId, technical, windowOptions, structured: true, offline, onOffline,
-    rowFor: (row) => row.heading ? row : { ...row, action: options => play(show.entries, row.index, options, scope) },
+  const showColumns = [
+    {
+      name: 'Episode', key: episodeCode, numeric: true,
+      sortKey: (entry) => (entry.season ?? 9999) * 100000 + (entry.episode ?? 9999),
+      text: episodeCode,
+    },
+    { name: 'Title', key: (entry) => episodeTitle(entry, { titleSource: videoTitleSource?.() }), wrap: true, empty: '' },
+    { name: 'Length', key: (entry) => entry.duration, numeric: true, text: totalLengthText, tooltip: durationTooltip },
+    actionColumn,
+  ];
+  let showQuery = query;
+  let visibleEpisodes = show.entries;
+  const sort = computerTableSort(showColumns, () => screen.updateQuery(showQuery), saved?.sort, {
+    video: true, getEntry: (row) => row.entry,
   });
+  const useThumbnails = isThumbnailFileView(fileView);
+  const table = useThumbnails
+    ? mountComputerFileGrid(page, {
+      label: 'Show episodes', viewMode: fileView, isVideo: true, episodes: true, videoTitleSource,
+      currentId, technical, loadImage, windowOptions, offline, onOffline,
+      sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Episode order',
+      onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
+      onPlay: (_index, entry, options) => {
+        const list = sort.choice ? visibleEpisodes : show.entries;
+        const at = list.indexOf(entry);
+        return play(list, at >= 0 ? at : 0, options, scope);
+      },
+    })
+    : mountComputerTable(page, {
+      columns: showColumns,
+      onSort: sort.onSort,
+      label: 'Show episodes', layout: 'episodes', currentId, technical, windowOptions, structured: true, offline, onOffline,
+      rowFor: (row) => row.heading ? row : {
+        ...row,
+        action: (options) => {
+          const list = sort.choice ? visibleEpisodes : show.entries;
+          const at = sort.choice ? list.indexOf(row.entry) : row.index;
+          return play(list, at >= 0 ? at : 0, options, scope);
+        },
+      },
+    });
   const screen = {
     ...table, focus, syncShuffle,
+    sortChoice: () => sort.choice,
+    location() {
+      const row = table.focusedRow?.();
+      return { top: table.position?.() ?? table.viewport.scrollTop, sort: sort.choice, ...(row || null) };
+    },
     updateQuery(text, location) {
+      showQuery = text;
       const matches = entrySearch(text);
+      const grouped = !useThumbnails && (!sort.choice || (sort.columns[sort.choice.column] === showColumns[0] && !sort.choice.descending));
       const rows = [];
-      for (const { heading, episodes } of show.rows) {
-        let needsHeading = true;
-        for (const episode of episodes) {
-          if (matches && !matches(episode.entry)) continue;
-          if (needsHeading) rows.push({ heading });
-          needsHeading = false;
-          rows.push(episode);
+      if (grouped) {
+        visibleEpisodes = show.entries;
+        for (const { heading, episodes } of show.rows) {
+          let needsHeading = true;
+          for (const episode of episodes) {
+            if (matches && !matches(episode.entry)) continue;
+            if (needsHeading) rows.push({ heading });
+            needsHeading = false;
+            rows.push(episode);
+          }
         }
+      } else {
+        const flat = [];
+        for (const { episodes } of show.rows) {
+          for (const episode of episodes) {
+            if (!matches || matches(episode.entry)) flat.push(episode);
+          }
+        }
+        const sorted = sort.apply(flat);
+        visibleEpisodes = sorted.map((episode) => episode.entry);
+        rows.push(...sorted);
       }
-      update(table, rows, location, { table: true });
-      table.viewport.hidden = !rows.length;
+      update(table, rows, location, { table: true, sort: sort.choice });
+      if (table.setHidden) table.setHidden(!rows.length);
+      else table.viewport.hidden = !rows.length;
       screen.empty = rows.length ? '' : empty('episodes');
     },
     markFavorites() { star.sync(); table.markFavorites(); },
@@ -1583,13 +1690,19 @@ export function mountBookPage(host, book, {
       },
     }))
     : book.entries.map((entry, index) => ({ entry, action: () => startBook(index) }));
+  const bookColumns = chapterList ? [
+    { name: 'Chapter', key: (entry) => entry.number, numeric: true },
+    { name: 'Title', key: (entry) => entry.title, wrap: true },
+    { name: 'Start', key: (entry) => entry.start, numeric: true, text: (entry) => durationText(entry.start) },
+    actionColumn,
+  ] : SONG_COLUMNS;
+  let bookQuery = query;
+  const sort = computerTableSort(bookColumns, () => screen.updateQuery(bookQuery), saved?.sort, {
+    useRegistry: !chapterList, getEntry: (row) => row.entry,
+  });
   const table = mountComputerTable(page, {
-    columns: chapterList ? [
-      { name: 'Chapter', key: (entry) => entry.number },
-      { name: 'Title', key: (entry) => entry.title, wrap: true },
-      { name: 'Start', key: (entry) => durationText(entry.start) },
-      actionColumn,
-    ] : SONG_COLUMNS,
+    columns: bookColumns,
+    onSort: sort.onSort,
     label: chapterList ? 'Chapters' : 'Book files', layout: chapterList ? 'chapters' : 'songs',
     currentId, technical, windowOptions, structured: true, offline, onOffline,
   });
@@ -1600,9 +1713,11 @@ export function mountBookPage(host, book, {
       return table.revealEntry(id, chapters[tracker?.index]?.start);
     },
     updateQuery(text, location) {
+      bookQuery = text;
       const matches = entrySearch(text);
-      const visible = matches ? rows.filter(({ entry }) => matches(entry)) : rows;
-      update(table, visible, location, { table: true });
+      const filtered = matches ? rows.filter(({ entry }) => matches(entry)) : rows;
+      const visible = sort.apply(filtered);
+      update(table, visible, location, { table: true, sort: sort.choice });
       table.viewport.hidden = !visible.length;
       screen.empty = visible.length ? '' : empty(chapterList ? 'chapters' : 'files');
     },

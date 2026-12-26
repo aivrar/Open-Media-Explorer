@@ -148,11 +148,11 @@ export function mountAlbumGrid(host, options) {
 }
 
 export function mountComputerCards(host, {
-  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, groupStar, shuffleScope, eqTarget, cardAction, offline, coverSource,
-  poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded, sameItem,
+  onOpen, onPlay, onResume, onDragStart, selected, multiSelected, playing, loadImage, windowOptions, label, describe, fileEntry, groupStar, shuffleScope, eqTarget, cardAction, offline, coverSource,
+  poster = false, large = false, cardClass = '', width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded, sameItem, starTitle,
 }) {
   const doc = host.ownerDocument;
-  const viewport = element(doc, 'div', 'computer-viewport computer-album-scroll');
+  const viewport = element(doc, 'div', `computer-viewport computer-album-scroll${cardClass ? ` ${cardClass}` : ''}`);
   viewport.setAttribute('role', 'region');
   viewport.setAttribute('aria-label', label);
   const space = element(doc, 'div', 'computer-grid-space');
@@ -171,6 +171,18 @@ export function mountComputerCards(host, {
   function mark(card, item) {
     if (selected) card.setAttribute('aria-pressed', String(selected(item)));
     if (expanded) card.setAttribute('aria-expanded', String(expanded(item)));
+    if (multiSelected) {
+      const picked = Boolean(multiSelected(item));
+      card.classList.toggle('is-multi-selected', picked);
+      if (picked) card.setAttribute('aria-selected', 'true');
+      else card.removeAttribute('aria-selected');
+    }
+    if (playing) {
+      const active = Boolean(playing(item));
+      card.classList.toggle('is-playing', active);
+      if (active) card.setAttribute('aria-current', 'true');
+      else card.removeAttribute('aria-current');
+    }
   }
 
   const windowed = mountComputerWindow(viewport, cards, {
@@ -204,14 +216,20 @@ export function mountComputerCards(host, {
         : value;
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
-      attachCollectionDrag(card, () => at.item);
+      if (card.dataset) card.dataset.key = String(item.key ?? '');
+      if (onDragStart) {
+        card.draggable = true;
+        card.addEventListener('dragstart', (event) => onDragStart(event, at.item, at.index));
+      } else {
+        attachCollectionDrag(card, () => at.item);
+      }
       card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
       card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' \u00b7 ');
       card.classList.toggle('has-error', Boolean(error));
       // Not connected still asks for the picture (the app serves its cached copy); only the
       // item's own error keeps the initials tile.
-      const artToken = computerCoverToken(picture, { coverSource });
-      const cover = retainedCovers.get(item.key) || computerCover(doc, picture, { loadImage, poster, coverSource });
+      const artToken = computerCoverToken(picture, { large, coverSource });
+      const cover = retainedCovers.get(item.key) || computerCover(doc, picture, { loadImage, poster, large, coverSource });
       retainedCovers.delete(item.key);
       cover.update(picture);
       const { tile } = cover;
@@ -271,28 +289,32 @@ export function mountComputerCards(host, {
       const reindex = function (next) {
         at.index = next;
         at.item = this.item = items[next];
+        if (card.dataset) card.dataset.key = String(at.item.key ?? '');
         const nextPicture = pictureItem(at.item);
-        this.artToken = computerCoverToken(nextPicture, { coverSource });
+        this.artToken = computerCoverToken(nextPicture, { large, coverSource });
         cover.update(nextPicture);
         mark(card, at.item);
         indicator?.sync();
         updateEq?.(eqTarget(at.item));
         star?.update(entry ? fileEntry(at.item) : groupStar(at.item), at.item.title);
       };
+      const resumeHandler = onResume || onPlay;
+      const action = cardAction?.(at, doc);
       if (entry) {
         const wrapper = element(doc, 'div', 'computer-file-card');
         star = computerFileStar(card, entry, item.title);
+        if (starTitle) star.button.title = starTitle;
         wrapper.append(card, star.button);
+        if (action) wrapper.append(action);
         if (eqTarget) updateEq = computerEqControl(wrapper, wrapper, eqTarget(item), 'card');
-        const release = !disconnected && onPlay
-          ? bindVideoResume(wrapper, entry, options => onPlay(at.item, options), { focus: card }) : null;
+        const release = !disconnected && resumeHandler
+          ? bindVideoResume(wrapper, entry, options => resumeHandler(at.item, options), { focus: card }) : null;
         return {
           node: wrapper, focusNode: card, key: item.key, item, artToken, takeCover, reindex,
           star: star.button, syncStar: star.sync,
           dispose() { release?.(); dispose?.(); },
         };
       }
-      const action = cardAction?.(at, doc);
       if (!action && !eqTarget && !groupStar) return { node: card, key: item.key, item, artToken, takeCover, dispose, reindex };
       const wrapper = element(doc, 'div', 'computer-file-card' + (action ? ' computer-folder-card' : ''));
       wrapper.append(card);
@@ -337,7 +359,7 @@ export function mountComputerCards(host, {
           const nextPicture = offline?.(nextItem.entry)
             ? { ...nextItem, error: COMPUTER_OFFLINE_TOOLTIP, artError: 'artError' in nextItem ? nextItem.artError : nextItem.error }
             : nextItem;
-          const nextToken = computerCoverToken(nextPicture, { coverSource });
+          const nextToken = computerCoverToken(nextPicture, { large, coverSource });
           if (sameItem(row.item, nextItem) && row.artToken === nextToken) return index;
           if (row.item.title === nextItem.title) {
             retainedCovers.set(row.key, row.takeCover());
@@ -353,13 +375,14 @@ export function mountComputerCards(host, {
       }
     },
     markSelection() { windowed.forEachRow(({ node, focusNode, item }) => mark(focusNode || node, item)); },
+    markPlaying() { windowed.forEachRow(({ node, focusNode, item }) => mark(focusNode || node, item)); },
     markFavorites() { windowed.forEachRow(({ syncStar }) => syncStar?.()); },
     destroy() { windowed.destroy(); viewport.remove(); },
   };
 }
 
 export function mountAlbumPage(host, album, {
-  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, saved, query = '', empty, offline, onOffline,
+  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, saved, query = '', empty, offline, onOffline, fileView = 'list', mountFileGrid,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -415,10 +438,18 @@ export function mountAlbumPage(host, album, {
 
   const columns = trackColumns(album);
   const sort = audioTableSort(columns, () => screen.updateQuery(query), saved?.sort);
-  const table = mountComputerTable(page, {
-    columns, onSort: sort.onSort, label: 'Album tracks', layout: 'tracks',
-    onPlay: (index) => onPlay(index, undefined, entries), currentId, technical, windowOptions, offline, onOffline,
-  });
+  const useThumbnails = (fileView === 'grid' || fileView === 'large') && typeof mountFileGrid === 'function';
+  const table = useThumbnails
+    ? mountFileGrid(page, {
+      label: 'Album tracks', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline,
+      sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Track order',
+      onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
+      onPlay: (index) => onPlay(index, undefined, entries),
+    })
+    : mountComputerTable(page, {
+      columns, onSort: sort.onSort, label: 'Album tracks', layout: 'tracks',
+      onPlay: (index) => onPlay(index, undefined, entries), currentId, technical, windowOptions, offline, onOffline,
+    });
   const firstDisc = album.tracks.length ? discNumber(album.tracks[0]) : 1;
   const showDiscs = album.tracks.some((entry) => discNumber(entry) !== firstDisc);
   const screen = {
@@ -427,16 +458,21 @@ export function mountAlbumPage(host, album, {
       const matches = entrySearch(text);
       entries = sort.apply(matches ? album.tracks.filter(matches) : album.tracks);
       play.disabled = shuffle.disabled = !entries.length;
-      const rows = [];
-      let lastDisc;
-      entries.forEach((entry, index) => {
-        const disc = discNumber(entry);
-        if (showDiscs && sort.grouped && disc !== lastDisc) rows.push({ heading: `Disc ${disc}` });
-        lastDisc = disc;
-        rows.push({ entry, index });
-      });
-      table.update(rows, sort.choice, location?.top,
-        location && (location.key != null || location.anchorKey != null) ? location : null);
+      if (useThumbnails) {
+        table.update(entries, sort.choice, location?.top,
+          location && (location.key != null || location.anchorKey != null) ? location : null);
+      } else {
+        const rows = [];
+        let lastDisc;
+        entries.forEach((entry, index) => {
+          const disc = discNumber(entry);
+          if (showDiscs && sort.grouped && disc !== lastDisc) rows.push({ heading: `Disc ${disc}` });
+          lastDisc = disc;
+          rows.push({ entry, index });
+        });
+        table.update(rows, sort.choice, location?.top,
+          location && (location.key != null || location.anchorKey != null) ? location : null);
+      }
       screen.empty = entries.length ? '' : empty?.('songs') || '';
     },
     focus: () => back.focus(),
@@ -445,6 +481,10 @@ export function mountAlbumPage(host, album, {
     position: table.position,
     captureAnchor: table.captureAnchor,
     focusedRow: table.focusedRow,
+    location() {
+      const row = table.focusedRow?.();
+      return { top: table.position?.() ?? table.viewport.scrollTop, sort: sort.choice, ...(row || null) };
+    },
     revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
     syncShuffle,

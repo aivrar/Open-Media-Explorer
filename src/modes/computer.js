@@ -50,6 +50,7 @@ import { mountComputerMusicPanel } from './computer-music-panel.js';
 import { toggleFocusedComputerFavorite } from './computer-star.js';
 import { mountComputerPlaylist } from './computer-playlist-view.js';
 import { mountComputerTable, SONG_COLUMNS, tableColumnRegistry, videoColumns } from './computer-table.js';
+import { COMPUTER_FILE_VIEWS, isThumbnailFileView, mountComputerFileGrid } from './computer-file-grid.js';
 
 const albumSorts = [
   ['Album A-Z', 'title', false], ['Artist A-Z', 'artist', false],
@@ -77,12 +78,13 @@ const bookSorts = [
 const bookViewTypes = { books: 'audiobooks', authors: 'book-authors', genres: 'book-genres', folders: 'folders' };
 const preferences = {
   kind: 'music', music: 'albums', video: 'movies', audiobook: 'books', albumSort: 0, movieSort: 0, bookSort: 0, search: '',
-  videoTitles: 'metadata', playlistId: '',
+  videoTitles: 'metadata', fileView: 'list', playlistId: '',
   songs: { column: 0, descending: false }, videos: { column: 0, descending: false },
 };
 
 export function resetComputerSessionViewForTests() {
   preferences.kind = 'music';
+  preferences.fileView = 'list';
   preferences.playlistId = '';
 }
 const count = (value) => (Number(value) || 0).toLocaleString();
@@ -276,6 +278,8 @@ export function renderComputer(host, deps = {}) {
     preferences.audiobook = initialSettings.computerAudiobookView;
   }
   preferences.videoTitles = videoTitleSource(initialSettings);
+  preferences.fileView = ['list', 'grid', 'large'].includes(initialSettings.computerFileView)
+    ? initialSettings.computerFileView : 'list';
   const playlistWriter = { appState, onError: toast };
   ensureComputerSessionPlaylists(
     () => appState().settings?.computerSessionPlaylists,
@@ -538,6 +542,100 @@ export function renderComputer(host, deps = {}) {
   expandLockButton.setAttribute('aria-label', 'Always expand subfolders');
   expandLockButton.append(expandBarsIcon());
   expandLockButton.addEventListener('click', toggleFolderExpandLock, options);
+
+  function fileViewIcon(mode) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS ? doc.createElementNS(ns, 'svg') : doc.createElement('svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'currentColor');
+    const boxes = mode === 'list'
+      ? [[1.5, 2.5, 13, 2], [1.5, 7, 13, 2], [1.5, 11.5, 13, 2]]
+      : mode === 'grid'
+        ? [[1.5, 1.5, 3.6, 3.6], [6.2, 1.5, 3.6, 3.6], [10.9, 1.5, 3.6, 3.6],
+          [1.5, 6.2, 3.6, 3.6], [6.2, 6.2, 3.6, 3.6], [10.9, 6.2, 3.6, 3.6],
+          [1.5, 10.9, 3.6, 3.6], [6.2, 10.9, 3.6, 3.6], [10.9, 10.9, 3.6, 3.6]]
+        : [[1.5, 1.5, 5.8, 5.8], [8.7, 1.5, 5.8, 5.8], [1.5, 8.7, 5.8, 5.8], [8.7, 8.7, 5.8, 5.8]];
+    for (const [x, y, w, h] of boxes) {
+      const rect = doc.createElementNS ? doc.createElementNS(ns, 'rect') : doc.createElement('rect');
+      rect.setAttribute('x', String(x));
+      rect.setAttribute('y', String(y));
+      rect.setAttribute('width', String(w));
+      rect.setAttribute('height', String(h));
+      rect.setAttribute('rx', '0.8');
+      svg.append(rect);
+    }
+    return svg;
+  }
+
+  function supportsFileView() {
+    if (content.hidden) return false;
+    if (screenType === 'songs' || screenType === 'videos' || screenType === 'folder'
+      || screenType === 'album' || screenType === 'artist' || screenType === 'show'
+      || screenType === 'favorites') return true;
+    return screenType === 'folders' && !tilesUsePanel && Boolean(screen?.hasFiles?.());
+  }
+
+  const fileViewSwitch = element('div', 'computer-file-view-switch');
+  fileViewSwitch.setAttribute('role', 'group');
+  fileViewSwitch.setAttribute('aria-label', 'File view');
+  fileViewSwitch.hidden = true;
+  const fileViewButtons = COMPUTER_FILE_VIEWS.map(([mode, label, title]) => {
+    const btn = element('button', 'computer-file-view-btn');
+    btn.type = 'button';
+    if (btn.dataset) btn.dataset.fileView = mode;
+    btn.setAttribute('data-file-view', mode);
+    btn.setAttribute('aria-label', title);
+    btn.title = title;
+    btn.append(fileViewIcon(mode), element('span', '', label));
+    btn.addEventListener('click', () => setFileView(mode), options);
+    fileViewSwitch.append(btn);
+    return [mode, btn];
+  });
+
+  function syncFileViewSwitch() {
+    fileViewSwitch.hidden = !supportsFileView();
+    for (const [mode, btn] of fileViewButtons) {
+      btn.setAttribute('aria-pressed', String(preferences.fileView === mode));
+    }
+  }
+
+  function setFileView(next) {
+    if (!COMPUTER_FILE_VIEWS.some(([mode]) => mode === next) || preferences.fileView === next) return;
+    const raw = screenLocation() || {};
+    const anchor = raw.part === 'files' || raw.filesAnchor
+      ? {
+        part: 'files',
+        ...(raw.part === 'files' && raw.key != null ? { key: raw.key } : null),
+        ...(raw.filesAnchor?.anchorKey != null ? { anchorKey: raw.filesAnchor.anchorKey, anchorOffset: 0, anchorExact: true } : null),
+      }
+      : raw.part === 'songs' || raw.songsAnchor
+        ? {
+          part: 'songs',
+          ...(raw.part === 'songs' && raw.key != null ? { key: raw.key } : null),
+          ...(raw.songsAnchor?.anchorKey != null ? { anchorKey: raw.songsAnchor.anchorKey, anchorOffset: 0, anchorExact: true } : null),
+        }
+        : raw.key != null || raw.anchorKey != null
+          ? {
+            ...(raw.key != null ? { key: raw.key } : null),
+            ...(raw.anchorKey != null ? { anchorKey: raw.anchorKey, anchorOffset: 0, anchorExact: true } : null),
+          }
+          : null;
+    const savedLocation = {
+      ...(raw.sort !== undefined ? { sort: raw.sort } : null),
+      ...(raw.group !== undefined ? { group: raw.group } : null),
+      ...(raw.foldersTop != null ? { foldersTop: raw.foldersTop } : null),
+      ...(raw.albumsTop != null ? { albumsTop: raw.albumsTop } : null),
+      ...(anchor || null),
+    };
+    preferences.fileView = next;
+    if (appState === getState) saveSettings({ computerFileView: next });
+    syncFileViewSwitch();
+    resetScreen(null);
+    render(false, savedLocation, true);
+  }
   const selectionBar = element('div', 'computer-selection-bar');
   selectionBar.hidden = true;
   const selectionLabel = element('span', 'computer-selection-label', '0 selected');
@@ -587,7 +685,7 @@ export function renderComputer(host, deps = {}) {
   lockButton.hidden = !hasComputerMediaLock(appState().settings);
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
-  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, expandLockButton, selectionBar, folderButton, lockButton, scan);
+  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, fileViewSwitch, shuffleAll, expandLockButton, selectionBar, folderButton, lockButton, scan);
 
   const notes = element('div', 'computer-notes');
   const ffmpeg = element('div', 'computer-quiet', 'Install FFmpeg in Settings to read tags, covers and lengths.');
@@ -1733,6 +1831,7 @@ export function renderComputer(host, deps = {}) {
     shuffleAll.hidden = kind === 'playlist' || !shuffleSource().some(shufflable);
     syncShuffleAll();
     syncExpandLockButton();
+    syncFileViewSwitch();
     syncPlaylistPills();
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
@@ -2072,6 +2171,7 @@ export function renderComputer(host, deps = {}) {
     railView = null;
     const location = saved ?? restore;
     renderScreen(resetScroll, saved, force, artChange);
+    syncFileViewSwitch();
     const indexSlotChanged = syncAlpha();
     // Measure and dock the rail before a saved pin comes back, so it returns
     // straight into the docked column.
@@ -2085,6 +2185,7 @@ export function renderComputer(host, deps = {}) {
       && (searchingTiles() || (location && !resetScroll))) {
       railView = null;
       renderScreen(resetScroll, location ?? screenLocation(), force, artChange);
+      syncFileViewSwitch();
       syncAlpha();
       musicPanel.setRail(railView, screen?.viewport);
     }
@@ -2209,13 +2310,14 @@ export function renderComputer(host, deps = {}) {
     const options = {
       onBack: back, open, play: playFrom, loadImage, currentId, technical,
       windowOptions: geometry, query, empty: emptyMessage, offline, onOffline,
+      fileView: preferences.fileView,
       tileActions: usePanel ? musicPanel.tileActions(type) : undefined,
     };
 
     if (type === 'favorites') {
       if (!screen) {
         screen = mountComputerFavorites(results, {
-          ...options, selectionBar, onEmptyFocus: () => (preferences.search.trim() ? search : favoritesChip).focus(),
+          ...options, saved, selectionBar, onEmptyFocus: () => (preferences.search.trim() ? search : favoritesChip).focus(),
           onMissing() {
             const message = computerOpenMessage({ code: 'COMPUTER_FILE_GONE' });
             if (!reportMissingComputerFile()) playError.textContent = message;
@@ -2259,24 +2361,41 @@ export function renderComputer(host, deps = {}) {
       const column = sortColumns[type][choice.column];
       const list = filteredList(type === 'songs' ? music : videos, choice, column.sortKey || column.key, column.numeric);
       const { entries } = list;
+      const useThumbnails = isThumbnailFileView(preferences.fileView);
+      const playQueue = (index, _entry, opts) => playFrom(
+        screen.entries,
+        index,
+        opts,
+        preferences.search.trim()
+          ? { kind: 'search', key: `search:${type}:${preferences.search}`, label: 'Search' }
+          : type === 'songs' ? { kind: 'all', key: 'all', label: 'All songs' }
+            : { kind: 'videos', key: 'videos', label: 'All videos' },
+      );
       if (!screen) {
-        screen = mountComputerTable(results, {
-          ...options, columns, layout: type, label: type === 'songs' ? 'Songs' : 'Videos',
-          onSort(index) {
-            const previousSort = preferences[type];
-            preferences[type] = { column: index, descending: index === previousSort.column && !previousSort.descending };
-            render(true);
-          },
-          onPlay: (index, entry, options) => playFrom(
-            screen.entries,
-            index,
-            options,
-            preferences.search.trim()
-              ? { kind: 'search', key: `search:${type}:${preferences.search}`, label: 'Search' }
-              : type === 'songs' ? { kind: 'all', key: 'all', label: 'All songs' }
-                : { kind: 'videos', key: 'videos', label: 'All videos' },
-          ),
-        });
+        screen = useThumbnails
+          ? mountComputerFileGrid(results, {
+            ...options,
+            label: type === 'songs' ? 'Songs' : 'Videos',
+            viewMode: preferences.fileView,
+            isVideo: type === 'videos',
+            videoTitleSource: type === 'videos' ? videoTitleOf : undefined,
+            sortColumns: sortColumns[type],
+            onSort(index, descending) {
+              if (index == null) return;
+              preferences[type] = { column: index, descending: Boolean(descending) };
+              render(true);
+            },
+            onPlay: playQueue,
+          })
+          : mountComputerTable(results, {
+            ...options, columns, layout: type, label: type === 'songs' ? 'Songs' : 'Videos',
+            onSort(index) {
+              const previousSort = preferences[type];
+              preferences[type] = { column: index, descending: index === previousSort.column && !previousSort.descending };
+              render(true);
+            },
+            onPlay: playQueue,
+          });
       }
       const noun = entries.length === 1 ? (type === 'songs' ? 'song' : 'video') : type;
       const total = `${count(entries.length)} ${noun}`;
@@ -2285,7 +2404,7 @@ export function renderComputer(host, deps = {}) {
         : emptyMessage(type);
       const tooltip = durationTooltip(list);
       if (tooltip) summary.title = tooltip;
-      if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
+      if (force || artChange || screen.entries !== entries || screen.technical !== technicalDetails) {
         screen.entries = entries;
         screen.technical = technicalDetails;
         screen.update(entries, choice, resetScroll ? 0 : saved?.top,
@@ -2356,7 +2475,8 @@ export function renderComputer(host, deps = {}) {
     switch (type) {
       case 'album':
         screen = mountAlbumPage(results, item, {
-          ...options, restoreFocus: location && (location.key != null || location.anchorKey != null) ? location : undefined,
+          ...options, mountFileGrid: mountComputerFileGrid,
+          restoreFocus: location && (location.key != null || location.anchorKey != null) ? location : undefined,
           scrollTop: location?.top,
           onPlay: (index, opts, entries) => playFrom(entries, index, opts, {
             kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
@@ -2492,7 +2612,7 @@ export function renderComputer(host, deps = {}) {
     }
     if (technicalDetails === technical()) return;
     technicalDetails = technical();
-    if (preferences.kind === 'videos') render();
+    if (preferences.kind === 'videos' || preferences.kind === 'favorites') render(false, undefined, true);
   });
   const unsubscribeLock = onState(COMPUTER_LOCK_EVENT, () => {
     if (controller.signal.aborted) return;

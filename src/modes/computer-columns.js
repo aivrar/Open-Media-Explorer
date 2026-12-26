@@ -1,6 +1,9 @@
 // Manual widths live only as long as this page, keyed by layout and column name.
 const manual = new Map();
-const minimum = { Track: 52, Title: 138, Artist: 92, Album: 92, Year: 72, Length: 94, Format: 88, Size: 96 };
+const minimum = {
+  Track: 52, Title: 138, Artist: 92, Album: 92, Year: 72, Length: 94, Format: 88, Size: 96,
+  Quality: 104, Episode: 92, Chapter: 92, Start: 80,
+};
 const weights = { Title: 3, Artist: 2, Album: 2, Genre: 2 };
 const fixed = { Grip: 32, Actions: 56, Play: 80, Lists: 132 };
 const sum = values => values.reduce((total, value) => total + value, 0);

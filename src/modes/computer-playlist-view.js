@@ -2,10 +2,10 @@
  * The open Computer session playlist: rename, lock, import, export, and the track list.
  */
 
-import { entryDurationText, formatLabel, normalizeCatalogKey, sizeText, totalDurationText } from '../lib/computer-catalog.js';
+import { entryDurationText, formatLabel, normalizeCatalogKey, sizeText, totalDurationText, trackNumber } from '../lib/computer-catalog.js';
 import { pickSmartPlaylist, smartPlaylistMatches, smartPlaylistPool } from '../lib/computer-smart-playlist.js';
 import { computerSelection } from '../lib/computer-selection.js';
-import { handleListKeydown, mountComputerTable, syncSelectionRemoval } from './computer-table.js';
+import { computerTableSort, handleListKeydown, mountComputerTable, syncSelectionRemoval } from './computer-table.js';
 
 const LOCK_OFF = 'Session playlist (clears on close) -- click lock to save';
 const LOCK_ON = 'Saved playlist (persists across restarts) -- click to make session-only';
@@ -339,7 +339,7 @@ export function mountComputerPlaylist(host, hooks) {
 
   const columns = [
     {
-      name: 'Grip', heading: '', ariaLabel: 'Drag to reorder',
+      name: 'Grip', heading: '', ariaLabel: 'Drag to reorder', sortable: false,
       render(cell) {
         if (cell.children.length) return;
         const grip = element(doc, 'span', 'computer-playlist-grip');
@@ -348,23 +348,30 @@ export function mountComputerPlaylist(host, hooks) {
         cell.append(grip);
       },
     },
-    { name: 'Track', heading: '#', ariaLabel: 'Track number', key: (entry) => entry.track ?? '', numeric: true },
+    { name: 'Track', heading: '#', ariaLabel: 'Track number', key: (entry) => entry.track ?? '', sortKey: trackNumber, numeric: true },
     { name: 'Title', key: (entry) => entry.title || '', wrap: true },
     { name: 'Artist', key: (entry) => entry.artist || '', wrap: true },
     { name: 'Start', key: (entry) => entry.cueStart, numeric: true, text: (entry) => formatStart(entry.cueStart) },
     {
-      name: 'Length', numeric: true, text(entry) {
+      name: 'Length', numeric: true,
+      key(entry) {
+        if (entry.cueStart == null) return entry.duration;
+        const end = entry.cueEnd ?? entry.duration;
+        return end > entry.cueStart ? end - entry.cueStart : null;
+      },
+      text(entry) {
         if (entry.cueStart == null) return entryDurationText(entry);
         const end = entry.cueEnd ?? entry.duration;
         return end > entry.cueStart ? formatStart(end - entry.cueStart) : '';
       },
     },
     { name: 'Format', key: formatLabel },
-    { name: 'Size', key: entry => sizeText(entry.size) },
+    { name: 'Size', key: entry => entry.size, numeric: true, text: entry => sizeText(entry.size) },
     {
       name: 'Actions',
       heading: '',
       ariaLabel: 'Track actions',
+      sortable: false,
       render(cell, entry) {
         cell.replaceChildren();
         const drop = element(doc, 'button', 'computer-playlist-remove');
@@ -386,8 +393,12 @@ export function mountComputerPlaylist(host, hooks) {
     return payload?.source?.list === 'playlist' && payload.source.playlistId === current?.id;
   }
 
+  let displayedEntries = [];
+  const sort = computerTableSort(columns, () => drawRows(table.position?.() ?? 0, null), null, { custom: true });
+
   const table = mountComputerTable(root, {
     columns,
+    onSort: sort.onSort,
     label: 'Playlist tracks',
     layout: 'playlist',
     structured: true,
@@ -395,18 +406,31 @@ export function mountComputerPlaylist(host, hooks) {
     selectionListId: () => `playlist:${current?.id || ''}`,
     dragSource: () => (current ? { list: 'playlist', playlistId: current.id } : null),
     reorderDrop: {
-      accepts: samePlaylist,
+      accepts: (payload) => !sort.choice && samePlaylist(payload),
       acceptsCopy: hooks.acceptsDrop,
       read: (event) => hooks.readPayload?.(event),
       onDrop(payload, toIndex) {
-        if (current) hooks.onReorder?.(current, payload?.source?.keys || [], toIndex);
+        if (current && !sort.choice) hooks.onReorder?.(current, payload?.source?.keys || [], toIndex);
       },
     },
     windowOptions: hooks.windowOptions,
-    onPlay: (index) => hooks.onPlay?.(current, currentEntries, index),
+    onPlay: (index) => hooks.onPlay?.(current, displayedEntries, index),
     currentId: hooks.currentId,
     technical: typeof hooks.technical === 'function' ? hooks.technical : () => false,
   });
+
+  function drawRows(top, focus) {
+    if (!current) return;
+    displayedEntries = sort.choice ? sort.apply(currentEntries) : currentEntries;
+    const rows = displayedEntries.map((entry, index) => ({
+      entry,
+      index,
+      key: entry.playlistKey || entry.id,
+      isCurrent: () => hooks.isCurrent?.(current, entry),
+      action: options => hooks.onPlay?.(current, displayedEntries, index, options),
+    }));
+    table.update(rows, sort.choice, top, focus);
+  }
 
   let builder;
   function showBuilder(open) {
@@ -516,8 +540,8 @@ export function mountComputerPlaylist(host, hooks) {
     }
   });
   nameInput.addEventListener('blur', () => commitName());
-  play.addEventListener('click', () => hooks.onPlay?.(current, currentEntries, currentEntries.findIndex((entry) => !entry.error)));
-  shuffle.addEventListener('click', () => hooks.onShuffle?.(current, currentEntries));
+  play.addEventListener('click', () => hooks.onPlay?.(current, displayedEntries, displayedEntries.findIndex((entry) => !entry.error)));
+  shuffle.addEventListener('click', () => hooks.onShuffle?.(current, displayedEntries));
   exportButton.addEventListener('click', () => {
     if (current && !exportButton.disabled) hooks.onExport?.(current);
   });
@@ -543,7 +567,7 @@ export function mountComputerPlaylist(host, hooks) {
   function onPlaylistKeydown(event) {
     if (!current) return;
     handleListKeydown(event, table, selectionToken(), removeSelection,
-      (keys, delta) => hooks.onNudge?.(current, keys, delta));
+      (keys, delta) => { if (!sort.choice) hooks.onNudge?.(current, keys, delta); });
   }
   root.addEventListener('keydown', onPlaylistKeydown);
 
@@ -576,6 +600,7 @@ export function mountComputerPlaylist(host, hooks) {
       const switched = current?.id !== playlist.id;
       const filled = entries.length > 0 && !currentEntries.length;
       if (switched) {
+        sort.reset();
         table.hideDropLine();
         editing = false;
         showBuilder(false);
@@ -584,16 +609,9 @@ export function mountComputerPlaylist(host, hooks) {
       currentEntries = entries;
       const focus = saved && (saved.key != null || saved.anchorKey != null) ? saved : null;
       const top = saved?.top ?? (switched ? 0 : table.position?.()) ?? 0;
-      const rows = entries.map((entry, index) => ({
-        entry,
-        index,
-        key: entry.playlistKey || entry.id,
-        isCurrent: () => hooks.isCurrent?.(playlist, entry),
-        action: options => hooks.onPlay?.(playlist, entries, index, options),
-      }));
       paint(playlist, entries);
       showBuilder(!entries.length || Boolean(builder && !filled));
-      table.update(rows, null, top, focus);
+      drawRows(top, focus);
     },
     destroy() {
       root.removeEventListener('keydown', onPlaylistKeydown);

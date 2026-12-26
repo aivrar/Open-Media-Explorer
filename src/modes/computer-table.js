@@ -118,30 +118,56 @@ const tableGroups = { songs: 'audio', tracks: 'tracks', 'panel-songs': 'panel', 
   videos: 'videos', episodes: 'episodes' };
 
 // Sort copies so a table never changes the catalog or an already playing queue.
-export function audioTableSort(columns, redraw, initial) {
-  columns = tableColumnRegistry(columns);
-  let choice = initial;
+export function computerTableSort(columns, redraw, initial, {
+  video = false, useRegistry = true, custom = false, getEntry = (item) => item,
+} = {}) {
+  const registry = useRegistry ? tableColumnRegistry(columns, video) : columns;
+  let choice = initial ?? null;
   function apply(entries) {
     if (!choice) return entries;
-    const column = columns[choice.column];
-    if (column === track && !entries.some(trackNumber)) return entries;
-    const songs = [];
-    const snippets = [];
-    for (const entry of entries) (isAudioSnippet(entry) ? snippets : songs).push(entry);
-    const sorted = column === track
-      ? songs.sort(choice.descending ? (a, b) => compareTracks(b, a) : compareTracks)
-      : sortBy(songs, column.sortKey || column.key, { ...choice, numeric: column.numeric });
-    return sorted.concat(snippets);
+    const column = registry[choice.column];
+    if (!column) return entries;
+    if (!video && column === track) {
+      if (!entries.some((item) => trackNumber(getEntry(item)))) return entries;
+      const songs = [];
+      const snippets = [];
+      for (const item of entries) (isAudioSnippet(getEntry(item)) ? snippets : songs).push(item);
+      const sorted = songs.sort(choice.descending
+        ? (a, b) => compareTracks(getEntry(b), getEntry(a))
+        : (a, b) => compareTracks(getEntry(a), getEntry(b)));
+      return sorted.concat(snippets);
+    }
+    const key = column.sortKey || column.key;
+    if (!key) return entries;
+    if (!video && useRegistry) {
+      const songs = [];
+      const snippets = [];
+      for (const item of entries) (isAudioSnippet(getEntry(item)) ? snippets : songs).push(item);
+      const sorted = sortBy(songs, (item) => key(getEntry(item)), { ...choice, numeric: column.numeric });
+      return sorted.concat(snippets);
+    }
+    return sortBy(entries, (item) => key(getEntry(item)), { ...choice, numeric: column.numeric });
   }
   return {
     get choice() { return choice; },
-    get grouped() { return !choice || (columns[choice.column] === track && !choice.descending); },
+    get columns() { return registry; },
+    get grouped() { return !choice || (registry[choice.column] === track && !choice.descending); },
+    setChoice(next) {
+      choice = next ?? null;
+      redraw();
+    },
+    reset() { choice = null; },
     apply,
     onSort(column) {
-      choice = { column, descending: column === choice?.column && !choice.descending };
+      if (custom && choice?.column === column && choice.descending) choice = null;
+      else choice = { column, descending: column === choice?.column && !choice.descending };
       redraw();
     },
   };
+}
+
+export function audioTableSort(columns, redraw, initial) {
+  return computerTableSort(columns, redraw, initial);
 }
 
 export function trackColumns(album) {
@@ -247,7 +273,7 @@ export function mountComputerTable(host, {
       th.dataset.column = column.name.toLowerCase();
       if (column.ariaLabel) th.setAttribute('aria-label', column.ariaLabel);
       const heading = column.heading ?? column.name;
-      if (onSort && !column.action) {
+      if (onSort && !column.action && column.sortable !== false) {
         const button = doc.createElement('button');
         button.type = 'button';
         button.textContent = heading;
@@ -1058,9 +1084,13 @@ export function mountComputerTable(host, {
         selection.reconcile(keys, itemsByKey);
       }
       currentSort = sort;
+      const focusedHeader = inlineHeader && header.contains(doc.activeElement) ? doc.activeElement : null;
       updateHeader(sort);
       const indices = reuse && new Map(next.map((entry, index) => [entry, index]));
       windowed.update(data.length + leading.length, scrollTop, restoreFocus, indices ? (row) => indices.get(row.entry) : undefined);
+      if (focusedHeader && focusedHeader.isConnected && doc.activeElement !== focusedHeader) {
+        focusedHeader.focus?.({ preventScroll: true });
+      }
     },
     markFavorites() { windowed.forEachRow(({ syncStar }) => syncStar?.()); },
     markPlaying() {

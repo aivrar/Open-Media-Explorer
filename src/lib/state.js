@@ -259,6 +259,7 @@ const DEFAULT_SETTINGS = {
   computerVideoView: 'movies',
   computerVideoTitles: 'metadata',
   computerAudiobookView: 'books',
+  computerFileView: 'list',
   // Computer folder list: keep every subfolder open when a folder is shown.
   computerFoldersExpandLock: false,
   ...nightModeSettings({}),
@@ -384,6 +385,9 @@ export function normalizeSettings(value) {
     computerAudiobookView: ['books', 'authors', 'genres', 'folders'].includes(source.computerAudiobookView)
       ? source.computerAudiobookView
       : DEFAULT_SETTINGS.computerAudiobookView,
+    computerFileView: ['list', 'grid', 'large'].includes(source.computerFileView)
+      ? source.computerFileView
+      : DEFAULT_SETTINGS.computerFileView,
     computerTableColumns: normalizeComputerTableColumns(source.computerTableColumns),
     computerSessionPlaylists: normalizeLockedComputerPlaylists(source.computerSessionPlaylists),
     computerFavoritesOrder: normalizeComputerFavoritesOrder(source.computerFavoritesOrder),
