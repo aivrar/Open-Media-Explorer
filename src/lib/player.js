@@ -2763,7 +2763,7 @@ function mpvOverlayOpen(stage = null) {
   // across a different part of the screen.
   return open('.eq-backdrop, .eq-modal, .modal-backdrop, dialog[open], [role="dialog"]:not(dialog, [popover], #np-options)')
     || open(':popover-open[aria-modal="true"]') || open('select:open')
-    || open('.category-menu, .eq-quick-menu, #np-options, [role="menu"]:not([popover]), '
+    || open('.category-menu, .eq-quick-menu, #np-options, .np-wiki-editor, [role="menu"]:not([popover]), '
       + '.computer-folders[data-floating="true"], .drop-hint, .persistence-notice, .favorite-undo-toast', true)
     || open(':popover-open', true);
 }

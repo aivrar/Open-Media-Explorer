@@ -274,7 +274,7 @@ test('embedded MPV dock and native surface', async t => {
     assert.equal(player.readMpvStageBounds().visible, false);
     nodes.length = 0;
     assert.equal(player.readMpvStageBounds().visible, true);
-    for (const selector of ['.category-menu', '#np-options', ':popover-open', '.computer-folders[data-floating="true"]']) {
+    for (const selector of ['.category-menu', '#np-options', '.np-wiki-editor', ':popover-open', '.computer-folders[data-floating="true"]']) {
       const matches = query => selector === ':popover-open'
         ? query.startsWith(':is(:popover-open)') : query.includes('favorite-undo-toast') && query.includes(selector);
       document.querySelectorAll = query => matches(query) ? [floating({ left: 10, top: 10, width: 50, height: 25 })] : [];

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.96 - 2026-12-25
+
+Now Playing floating video dock fix restoring click-to-move and drag-to-snap placement (`bottom-right` / `bottom-center` / `bottom-left`) for both native MPV and HTML5 video on the Now Playing tab, along with position-aware Now Playing Options clearance and MPV overlap protection for the Wikipedia article editor (Issue #10).
+
+### Movable Floating Video Dock on Now Playing (Issue #10)
+- **Unlocked Now Playing dock placement (`src/styles/base.css`, `tests/video-position.test.js`):** Narrowed the fixed-stage placement lock (`--dock-position-display: none; --dock-position-count: 0`) to `[data-mode="tuner"]` and `:fullscreen` so the floating MPV and HTML5 video docks on Now Playing show the Move button and reposition smoothly across `bottom-right`, `bottom-center`, and `bottom-left`.
+- **Position-aware Now Playing Options & Wikipedia editor MPV clearance (`src/styles/now-playing-options.css`, `src/lib/player.js`, `tests/mpv-dock.test.js`, `tests/video-position.test.js`):** Kept `.np-options` anchored on the right whenever the video dock is moved to `bottom-left` or `bottom-center` (constraining width beside centered docks from `820px`/`980px` up and subtracting `--wide-waveform-h` and `--np-surprise-h` when narrowed above the dock), and added `.np-wiki-editor` to `mpvOverlayOpen()` so the native MPV surface yields whenever it overlaps an open Wikipedia article editor.
+
 ## 0.2.95 - 2026-12-24
 
 Now Playing layout polish anchoring **`Beside info`** song cover art in the station header row beside the station title and Categories controls so it stays aligned on wide monitors without pushing the Song line or LED meter down (Discussion #9).

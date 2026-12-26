@@ -1411,16 +1411,16 @@ html, body {
 }
 /* A fixed stage owns its placement. Center with auto margins so even
    a height-limited portrait frame stays centered without a transform. */
-#view-host:is([data-mode="tuner"], [data-mode="now-playing"]) ~ .video-dock,
+#view-host[data-mode="tuner"] ~ .video-dock,
 .video-dock:fullscreen {
   --dock-position-display: none;
   --dock-position-count: 0;
 }
-#view-host:not([data-mode="tuner"], [data-mode="now-playing"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-left"] {
+#view-host:not([data-mode="tuner"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-left"] {
   left: 16px;
   right: auto;
 }
-#view-host:not([data-mode="tuner"], [data-mode="now-playing"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-center"] {
+#view-host:not([data-mode="tuner"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-center"] {
   left: 0;
   right: var(--dock-center-inset, 0px);
   margin-inline: auto;

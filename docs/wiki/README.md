@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.95. Learn to install the app, browse ten public sources,
+It covers version 0.2.96. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.95
+## New in 0.2.16 to 0.2.96
+
+- **Movable Floating Video Dock on Now Playing (v0.2.96):**
+  The floating MPV and HTML5 video docks on Now Playing can now be clicked or
+  dragged between bottom right, bottom center, and bottom left so you can keep
+  File Details, Wikipedia summaries, and artwork clear, with position-aware
+  Now Playing Options placement and MPV overlap protection for the Wikipedia
+  editor.
 
 - **Anchored `Beside info` Song Art in Now Playing (v0.2.95):**
   Secondary live radio song cover art in `Beside info` mode now sits cleanly in

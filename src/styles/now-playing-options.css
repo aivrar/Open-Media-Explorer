@@ -26,29 +26,56 @@
   font-size: 13px;
   --np-control-border: color-mix(in srgb, var(--text-mute) 78%, var(--bg-elev-2));
 }
-#app.has-video .np-options {
+/* When the video dock sits at bottom-right, shift Options clear of it so
+   both stay usable and an MPV HWND stays visible alongside the popover. */
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .np-options {
   left: 12px;
   right: auto;
   width: min(340px, max(220px, calc(100% - var(--video-w, 0px) - 28px)));
   max-width: calc(100% - 24px);
 }
-#app.has-video.video-large .np-options {
+#app.has-video.video-large:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .np-options {
   width: min(340px, calc(100% - 24px));
-  max-height: min(calc(100% - 62px), max(180px, calc(100% - 62px - var(--video-clearance, 0px))));
+  max-height: min(calc(100% - 62px), max(120px, calc(100% - 62px - var(--video-clearance, 0px) - var(--wide-waveform-h, 0px) - var(--np-surprise-h, 0px))));
+}
+/* When moved to bottom-left or bottom-center, keep Options anchored under its
+   top-right button and shorten it above the dock only while narrow. */
+#app.has-video:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .np-options {
+  max-height: min(calc(100% - 62px), max(120px, calc(100% - 62px - var(--video-clearance, 0px) - var(--wide-waveform-h, 0px) - var(--np-surprise-h, 0px))));
 }
 @container np (min-width: 720px) {
-  #app.has-video:not(.video-large) .np-options {
+  #app.has-video:not(.video-large):not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .np-options {
     left: auto;
     right: calc(var(--video-w, 0px) + 28px);
     width: min(340px, calc(100% - var(--video-w, 0px) - 40px));
     max-height: calc(100% - 62px);
   }
+  #app.has-video:not(.video-large):has(#video-dock[data-dock-position="bottom-left"]) .np-options {
+    width: min(340px, calc(100% - var(--video-w, 0px) - 40px));
+    max-height: calc(100% - 62px);
+  }
+}
+@container np (min-width: 820px) {
+  #app.has-video:not(.video-large):has(#video-dock[data-dock-position="bottom-center"]) .np-options {
+    width: min(340px, calc((100% - var(--video-w, 0px)) / 2 - 24px));
+    max-height: calc(100% - 62px);
+  }
 }
 @container np (min-width: 960px) {
-  #app.has-video.video-large .np-options {
+  #app.has-video.video-large:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .np-options {
     left: auto;
     right: calc(var(--video-w, 0px) + 28px);
     width: min(340px, calc(100% - var(--video-w, 0px) - 40px));
+    max-height: calc(100% - 62px);
+  }
+  #app.has-video.video-large:has(#video-dock[data-dock-position="bottom-left"]) .np-options {
+    width: min(340px, calc(100% - var(--video-w, 0px) - 40px));
+    max-height: calc(100% - 62px);
+  }
+}
+@container np (min-width: 980px) {
+  #app.has-video.video-large:has(#video-dock[data-dock-position="bottom-center"]) .np-options {
+    width: min(340px, calc((100% - var(--video-w, 0px)) / 2 - 24px));
     max-height: calc(100% - 62px);
   }
 }

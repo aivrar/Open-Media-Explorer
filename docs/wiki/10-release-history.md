@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.96 (2026-12-25)
+
+**Movable Floating Video Dock on Now Playing (Issue #10):**
+Unlocked floating video dock placement on the **Now Playing** tab so only the Tuner bezel and fullscreen lock video position. Both native MPV and HTML5 floating video docks now show the Move button (`↔`) on Now Playing and move smoothly between **bottom right**, **bottom center**, and **bottom left** by click or drag-to-snap. Also made **Now Playing Options** position-aware around `bottom-left` and `bottom-center` docks (accounting for Wide Waveform and Surprise bar heights) and added `.np-wiki-editor` to MPV floating-overlap detection.
+[Release notes](../RELEASE_NOTES_0.2.96.md)
+
 ## v0.2.95 (2026-12-24)
 
 **Anchored `Beside info` Song Art in Now Playing (Discussion #9):**
