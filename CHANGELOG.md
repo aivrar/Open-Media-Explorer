@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.100 - 2026-12-26
+
+UI density and navigation upgrade reclaiming vertical media space across the Computer tab and reorganizing the Settings dialog into six accessible sticky tabs (Discussion #9).
+
+### Computer Top-Space Optimization (Discussion #9)
+- **Inline `Sort` controls across all thumbnail file views (`src/modes/computer-file-grid.js`, `src/modes/computer-browse.js`, `src/modes/computer-albums.js`, `src/modes/computer-favorites.js`, `src/modes/computer.js`, `src/styles/computer.css`, `tests/v02100-ui-space-and-tabbed-settings.test.js`):** Added `sortHost` / `sortBefore` inline mounting to `mountComputerFileGrid` so `.computer-file-sort-bar.is-inline` sits directly inside the folder header (right before `Folders: ...`), TV Show/Album/Artist headers, Favorites bar, and flat Songs/All videos toolbar instead of occupying its own row, hiding automatically on zero-file searches/rescans and removing cleanly on view switches or teardown.
+- **Responsive single-row wide chrome & tighter vertical spacing (`src/modes/computer.js`, `src/styles/computer.css`):** Grouped `.computer-kinds` and `.computer-toolbar` inside a `.computer-top-bar` flex-wrap container so wide screens merge both bars onto one top row while narrower windows wrap cleanly, and tightened `.computer-root`, `.computer-detail-header`, and `.computer-folder-strip` padding and gaps while keeping all toolbar direct-child contracts and docked-video clearances intact.
+
+### Tabbed Settings Menu (Discussion #9)
+- **Six accessible sticky tabs (`src/lib/settings.js`, `src/lib/packs.js`, `src/styles/base.css`, `tests/v02100-ui-space-and-tabbed-settings.test.js`):** Organized all twelve Settings sections into six WAI-ARIA tabs (`Appearance`, `Playback`, `Content`, `Tools`, `Storage`, `About`) pinned above the scrollable `.modal-body` with roving `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard navigation, `tabindex="0"` tabpanels in the modal focus trap, live update indicator dot on `About`, remembered last regular tab, deep-linking (`openSettings({ tab, focusUpdates })`), exact-target deferred update-focus cancellation, persistent form state across tab switches, and hidden-panel guarding for async Media Pack export dialogs.
+
 ## 0.2.99 - 2026-12-26
 
 Combined playback, lock, artwork, update, and Computer browsing release fixing the Computer media PIN/password unlock gate, adding optional horizontal video flip and `-10s` / `+10s` skip controls across HTML5, MPV, and Browser playback, eliminating station-logo flashes during Now Playing Song Art transitions, adding opt-in startup update checks with a topbar indicator, and adding `Inline`, `Compact bar`, and `Top cards` subfolder layouts for mixed Computer folders (Issue #11 & Discussion #9).

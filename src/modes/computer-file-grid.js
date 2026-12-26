@@ -109,6 +109,7 @@ export function mountComputerFileGrid(host, {
   label, viewMode = 'grid', isVideo = false, episodes = false, videoTitleSource,
   currentId, technical, loadImage, windowOptions, offline, onOffline = reportOfflineComputerFolder,
   onPlay, sortColumns, onSort, allowDefaultSort = false, defaultSortLabel = 'Default order',
+  sortHost = null, sortBefore = null,
   selectionListId, selectionStarTitle, dragSource, reorderDrop, cardAction, actionVersionOf,
   folderCoverSource, onOpenFolder, folderCardAction, folderGroupStar, folderEqTarget, folderShuffleScope, describeFolder, sameFolder,
 }) {
@@ -120,6 +121,7 @@ export function mountComputerFileGrid(host, {
   let rawEntries = [];
   let folderItems = [];
   let currentSort = null;
+  let bar = null;
   let sortSelect = null;
   let sortDirBtn = null;
 
@@ -128,7 +130,7 @@ export function mountComputerFileGrid(host, {
     .filter(({ column }) => column && !column.action && column.sortable !== false && (column.sortKey || column.key));
 
   if (onSort && sortableCols.length) {
-    const bar = element(doc, 'div', 'computer-file-sort-bar');
+    bar = element(doc, 'div', 'computer-file-sort-bar');
     const lbl = element(doc, 'span', 'computer-file-sort-label computer-quiet', 'Sort');
     sortSelect = element(doc, 'select', 'computer-file-sort-select');
     sortSelect.setAttribute('aria-label', `Sort ${label.toLowerCase()} by`);
@@ -160,7 +162,14 @@ export function mountComputerFileGrid(host, {
       onSort(column, !currentSort?.descending);
     });
     bar.append(lbl, sortSelect, sortDirBtn);
-    wrap.append(bar);
+    if (sortHost) {
+      bar.classList.add('is-inline');
+      bar.hidden = true;
+      if (sortBefore && sortBefore.parentNode === sortHost) sortHost.insertBefore(bar, sortBefore);
+      else sortHost.append(bar);
+    } else {
+      wrap.append(bar);
+    }
   }
 
   function syncSortBar(sort) {
@@ -351,6 +360,7 @@ export function mountComputerFileGrid(host, {
   host.append(wrap);
 
   function setHidden(hidden) {
+    if (bar && sortHost) bar.hidden = Boolean(hidden) || !rawEntries.length;
     wrap.hidden = Boolean(hidden);
     cards.viewport.hidden = Boolean(hidden);
   }
@@ -423,6 +433,7 @@ export function mountComputerFileGrid(host, {
       const selection = computerSelection();
       if (selection?.owns(listToken())) selection.clear();
       cards.destroy();
+      bar?.remove();
       wrap.remove();
     },
   };

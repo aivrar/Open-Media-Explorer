@@ -754,7 +754,9 @@ export function renderComputer(host, deps = {}) {
       if (searchingTiles() && !options.signal.aborted) render(false, screenLocation());
     },
   });
-  root.append(chips, toolbar, folders, notes, content);
+  const topBar = element('div', 'computer-top-bar');
+  topBar.append(chips, toolbar);
+  root.append(topBar, folders, notes, content);
   host.append(root);
 
   const folderPanel = mountComputerFolders(folders, {
@@ -2395,6 +2397,7 @@ export function renderComputer(host, deps = {}) {
         screen = useThumbnails
           ? mountComputerFileGrid(results, {
             ...options,
+            sortHost: toolbar, sortBefore: fileViewSwitch,
             label: type === 'songs' ? 'Songs' : 'Videos',
             viewMode: preferences.fileView,
             isVideo: type === 'videos',

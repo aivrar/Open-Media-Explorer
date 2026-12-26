@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.99 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.99/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.99/WorldMediaWindows-0.2.99-portable.zip)
-&middot; [What's new in v0.2.99](docs/RELEASE_NOTES_0.2.99.md)
+[**Download v0.2.100 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.100/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.100/WorldMediaWindows-0.2.100-portable.zip)
+&middot; [What's new in v0.2.100](docs/RELEASE_NOTES_0.2.100.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.99:** **Computer Lock Unlock Fix, Video Horizontal Flip & ±10s Skip Controls, Seamless Song Art Transitions, Opt-in Startup Update Checks & Inline/Compact Computer Folder Layouts (Issue #11 & Discussion #9)**
-> (Fixed Computer PIN/password unlock overlay dismissal and added direct Unlock in Settings; added optional horizontal video flip and `-10s`/`+10s` skip buttons in the player bar across HTML5, MPV, and Browser playback; eliminated station-logo flashes between Now Playing Song Art transitions; added opt-in Check for updates on open with a topbar update indicator; and added persistent `Inline` / `Compact bar` / `Top cards` subfolder layouts for mixed Computer folders).
-> See the [v0.2.99 Release Notes](docs/RELEASE_NOTES_0.2.99.md)
+> **New in v0.2.100:** **Computer Top-Space Optimization & Tabbed Settings Menu (Discussion #9)**
+> (Eliminated the standalone Sort row across Computer thumbnail views by placing Sort inline in folder/detail headers, toolbars, and Favorites bars; merged Computer media-type chips and toolbar onto one responsive top row on wide screens with tightened spacing; and reorganized Settings into six accessible sticky tabs: `Appearance`, `Playback`, `Content`, `Tools`, `Storage`, and `About`).
+> See the [v0.2.100 Release Notes](docs/RELEASE_NOTES_0.2.100.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

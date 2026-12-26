@@ -469,6 +469,7 @@ export function mountAlbumPage(host, album, {
   const useThumbnails = (fileView === 'grid' || fileView === 'large') && typeof mountFileGrid === 'function';
   const table = useThumbnails
     ? mountFileGrid(page, {
+      sortHost: actions, sortBefore: play,
       label: 'Album tracks', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline,
       sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Track order',
       onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),

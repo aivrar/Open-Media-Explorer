@@ -1,16 +1,26 @@
 .computer-root {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   height: 100%;
   overflow: auto;
   --computer-clearance: max(var(--video-clearance), var(--computer-dock-clearance, 0px));
-  padding: 16px 20px 12px;
+  padding: 10px 16px 10px;
 }
 
 #app.has-video .computer-root {
+  padding: 16px 20px 12px;
   --computer-dock-clearance: calc(var(--video-height, 0px) + var(--video-gap));
 }
+
+.computer-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.computer-top-bar > .computer-kinds { flex: 0 1 auto; }
+.computer-top-bar > .computer-toolbar { flex: 1 1 620px; min-width: 0; }
 
 .computer-kinds,
 .computer-toolbar,
@@ -34,7 +44,8 @@
 }
 
 .computer-personal-strip {
-  padding: 4px;
+  gap: 5px;
+  padding: 2px 4px;
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
   border-radius: 22px;
   background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev-1));
@@ -62,8 +73,8 @@
 .computer-personal-strip .computer-lock-mark { flex: none; }
 
 .computer-kinds .chip {
-  min-height: 34px;
-  padding-inline: 14px;
+  min-height: 30px;
+  padding-inline: 12px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
@@ -71,13 +82,13 @@
 .computer-kinds,
 .computer-toolbar { flex-wrap: wrap; }
 .computer-toolbar .btn,
-.computer-toolbar :is(select, input) { min-height: 34px; }
+.computer-toolbar :is(select, input) { min-height: 30px; }
 .computer-toolbar .computer-expand-lock {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  min-width: 34px;
+  width: 30px;
+  min-width: 30px;
   padding: 0;
 }
 .computer-toolbar .computer-expand-lock[hidden] { display: none; }
@@ -149,10 +160,23 @@
   }
 }
 
-.computer-search { flex: 1 1 180px; }
+.computer-search { flex: 1 1 180px; min-width: 0; }
 .computer-search input { flex: 1; width: 100%; }
 .computer-search input::-webkit-search-cancel-button { display: none; }
 .computer-scan { justify-content: flex-end; min-width: 68px; }
+
+/* Give the toolbar a full line before its own controls start to wrap. */
+@media (width < 1380px) {
+  .computer-top-bar > .computer-toolbar { flex-basis: 100%; }
+}
+@media (1380px <= width < 1600px) {
+  .computer-toolbar { gap: 5px; }
+  .computer-toolbar .computer-search { flex-basis: 120px; }
+  .computer-toolbar > :is(select, .btn:not(.computer-expand-lock)),
+  .computer-scan .btn { padding-inline: 6px; font-size: 12px; }
+  .computer-file-view-switch .computer-file-view-btn { padding-inline: 5px; }
+}
+
 .computer-scan-progress { display: grid; gap: 3px; }
 .computer-scan-progress progress {
   width: 100%;
@@ -220,7 +244,7 @@
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   min-height: 0;
 }
@@ -311,6 +335,22 @@
   gap: 6px;
   padding: 0 2px;
 }
+.computer-file-sort-bar[hidden] { display: none; }
+.computer-file-sort-bar.is-inline {
+  gap: 4px;
+  padding: 0;
+  flex: none;
+  max-width: 100%;
+}
+.computer-file-sort-bar.is-inline .computer-file-sort-select {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.computer-file-sort-bar.is-inline .computer-file-sort-dir {
+  min-height: 28px;
+  min-width: 28px;
+}
 .computer-folder-layout-select,
 .computer-file-sort-select {
   min-width: 0;
@@ -328,9 +368,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: none;
-  padding: 2px 2px 6px;
+  padding: 0 0 2px;
   max-height: 116px;
   overflow-y: auto;
 }
@@ -339,7 +379,7 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  min-height: 32px;
+  min-height: 28px;
   max-width: min(280px, 100%);
   padding-inline-end: 2px;
   border: 1px solid var(--border-strong);
@@ -616,7 +656,7 @@
 
 .computer-album-artist { color: var(--text-dim); }
 .computer-album-format { font-size: 13px; }
-.computer-album-actions { margin-top: 3px; }
+.computer-album-actions { margin-top: 3px; flex-wrap: wrap; }
 
 .computer-table-scroll {
   scrollbar-gutter: auto;
@@ -1034,7 +1074,7 @@
   .computer-artist-albums .computer-card-title { -webkit-line-clamp: 1; }
 }
 
-.computer-breadcrumbs { flex: 1 1 16rem; }
+.computer-breadcrumbs { flex: 1 1 200px; }
 .computer-breadcrumbs > :is(button, [aria-current]) {
   display: inline-block;
   min-width: 0;

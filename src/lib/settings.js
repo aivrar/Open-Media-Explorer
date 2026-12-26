@@ -6,7 +6,7 @@ import {
   getState, emit, saveSettings, setShowExplicitContent, setSourceEnabled, clearCache, subscribe,
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
 } from './state.js';
-import { clearCachedUpdateCheck, getCachedUpdateCheck, runSharedUpdateCheck, subscribeUpdateStatus } from './update-status.js';
+import { clearCachedUpdateCheck, getCachedUpdateCheck, hasAvailableUpdate, runSharedUpdateCheck, subscribeUpdateStatus } from './update-status.js';
 import { bindTourReplay } from './guided-tour.js';
 import {
   COMPUTER_LOCK_EVENT, createComputerMediaLock, hasComputerMediaLock, isComputerMediaLocked,
@@ -62,7 +62,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.99';
+const VERSION = '0.2.100';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -451,6 +451,21 @@ export function bindComputerLockControls(root) {
   };
 }
 
+export const SETTINGS_TABS = [
+  { id: 'appearance', label: 'Appearance', sections: ['appearance'] },
+  { id: 'playback', label: 'Playback', sections: ['playback', 'processor'] },
+  { id: 'content', label: 'Content', sections: ['content', 'sources'] },
+  { id: 'tools', label: 'Tools', sections: ['mpv', 'ffmpeg', 'capture', 'server'] },
+  { id: 'storage', label: 'Storage', sections: ['data', 'storage'] },
+  { id: 'about', label: 'About', sections: ['about'] },
+];
+
+let lastSettingsTab = 'appearance';
+
+export function resetSettingsTabForTests() {
+  lastSettingsTab = 'appearance';
+}
+
 function buildModal() {
   const state = getState();
   const previousFocus = document.activeElement;
@@ -458,15 +473,8 @@ function buildModal() {
   const root = document.createElement('div');
   root.className = 'modal-backdrop';
   root.dataset.settingsModal = 'true';
-  root.innerHTML = `
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-description">
-      <div class="modal-header">
-        <div><h2 id="settings-title">Settings</h2><span id="settings-description" class="sr-only">World Media preferences, capture storage, and recording tools.</span></div>
-        <button class="icon-btn" type="button" data-act="close" aria-label="Close Settings">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div class="modal-body">
+  const cards = {
+    appearance: `
         <section>
           <h3>Appearance</h3>
           <div class="row">
@@ -544,7 +552,8 @@ function buildModal() {
               </div>
             `).join('')}
           </fieldset>
-        </section>
+        </section>`,
+    playback: `
         <section>
           <h3>Playback</h3>
           <div class="row">
@@ -612,7 +621,8 @@ function buildModal() {
             <input id="night-schedule" type="checkbox" class="switch" /></div>
           <div class="row"><label for="night-start">Start time</label><input id="night-start" type="time" /></div>
           <div class="row"><label for="night-end">End time</label><input id="night-end" type="time" /></div>
-        </section>
+        </section>`,
+    content: `
         <section data-content-settings>
           <h3>Content</h3>
           <div class="row">
@@ -663,7 +673,8 @@ function buildModal() {
               ${BEST_STREAM_MODES.map((id) => `<option value="${id}">${BEST_STREAM_MODE_LABELS[id]}</option>`).join('')}
             </select>
           </div>
-        </section>
+        </section>`,
+    processor: `
         <section data-processor-settings>
           <h3>Processor use</h3>
           <div class="row">
@@ -684,7 +695,8 @@ function buildModal() {
             <input id="settings-processor-limit" type="number" data-field="processorLimit" aria-describedby="settings-processor-limit-hint"
               min="${PROCESSOR_LIMIT_MIN}" max="${PROCESSOR_LIMIT_MAX}" step="${PROCESSOR_LIMIT_STEP}" inputmode="numeric" autocomplete="off" />
           </div>
-        </section>
+        </section>`,
+    server: `
         <section data-server-settings>
           <h3>Local server</h3>
           <div class="row">
@@ -698,7 +710,8 @@ function buildModal() {
             </div>
           </div>
           <p id="settings-server-port-status" class="description" data-server-port-status role="status" aria-live="polite">Checking current port\u2026</p>
-        </section>
+        </section>`,
+    capture: `
         <section data-capture-settings>
           <h3>Capture &amp; storage</h3>
           <p class="tool-disclosure">
@@ -736,7 +749,8 @@ function buildModal() {
               <button class="btn" type="button" data-act="open-downloads">Open downloads</button>
             </div>
           </div>
-        </section>
+        </section>`,
+    ffmpeg: `
         <section data-ffmpeg-section>
           <h3>Recording tools</h3>
           <div class="tool-card">
@@ -770,8 +784,10 @@ function buildModal() {
             </div>
             <span class="description" data-ffmpeg-destination-note></span>
           </div>
-        </section>
-        ${mpvSettingsSectionHtml()}
+        </section>`,
+    mpv: `
+        ${mpvSettingsSectionHtml()}`,
+    sources: `
         <section>
           <h3>Sources</h3>
           ${SOURCES.map((s) => `
@@ -783,7 +799,8 @@ function buildModal() {
               <input id="src-${s.id}" type="checkbox" class="switch" data-source="${s.id}" />
             </div>
           `).join('')}
-        </section>
+        </section>`,
+    data: `
         <section>
           <h3>Data</h3>
           <div class="row backup-row">
@@ -856,7 +873,8 @@ function buildModal() {
               </form>
             </dialog>
           </div>
-        </section>
+        </section>`,
+    storage: `
         <section>
           <h3>Storage</h3>
           <div class="row backup-row">
@@ -985,7 +1003,8 @@ function buildModal() {
             <button class="btn btn-danger" type="button" data-act="clear-cache">Reset profile</button>
           </div>
           <p class="clear-cache-status" data-clear-cache-status role="status" aria-live="polite" hidden></p>
-        </section>
+        </section>`,
+    about: `
         <section>
           <h3>About</h3>
           <div class="row">
@@ -1021,10 +1040,90 @@ function buildModal() {
             </ul>
             <p style="margin: 0;">No accounts. No telemetry. No API keys. App and third-party license notices are available in About and the packaged localhost runtime.</p>
           </div>
-        </section>
+        </section>`,
+  };
+  root.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-description">
+      <div class="modal-header">
+        <div><h2 id="settings-title">Settings</h2><span id="settings-description" class="sr-only">World Media preferences, capture storage, and recording tools.</span></div>
+        <button class="icon-btn" type="button" data-act="close" aria-label="Close Settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="settings-tablist" role="tablist" aria-label="Settings sections">
+        ${SETTINGS_TABS.map(({ id, label }, index) => `
+          <button id="settings-tab-btn-${id}" class="settings-tab" type="button" role="tab" data-settings-tab="${id}"
+            aria-selected="${index === 0}" aria-controls="settings-panel-${id}" tabindex="${index === 0 ? 0 : -1}">${label}${id === 'about'
+              ? '<span class="settings-tab-dot" data-settings-update-dot aria-hidden="true" hidden></span>' : ''}</button>`).join('')}
+      </div>
+      <div class="modal-body">
+        ${SETTINGS_TABS.map(({ id, sections }, index) => `
+          <div class="settings-panel" id="settings-panel-${id}" role="tabpanel" tabindex="0" data-settings-panel="${id}"
+            aria-labelledby="settings-tab-btn-${id}"${index === 0 ? '' : ' hidden'}>
+            ${sections.map(key => cards[key]).join('')}
+          </div>`).join('')}
       </div>
     </div>
   `;
+
+  const modalBody = root.querySelector('.modal-body');
+  const tabButtons = [...root.querySelectorAll('[data-settings-tab]')];
+  const panels = root.querySelectorAll('[data-settings-panel]');
+  let updatesRefreshing = true;
+  let focusUpdatesPending = false;
+  let focusUpdatesTarget = null;
+  function cancelUpdateFocus(event) {
+    if (focusUpdatesPending && event.target !== focusUpdatesTarget) focusUpdatesPending = false;
+  }
+  document.addEventListener('focusin', cancelUpdateFocus, true);
+  document.addEventListener('pointerdown', cancelUpdateFocus, true);
+  document.addEventListener('click', cancelUpdateFocus, true);
+
+  function selectTab(tabId, { focus = false, remember = true, focusUpdates = false } = {}) {
+    const activeTab = SETTINGS_TABS.some(tab => tab.id === tabId) ? tabId : 'appearance';
+    focusUpdatesPending = false;
+    const activeBtn = tabButtons.find(btn => btn.dataset.settingsTab === activeTab);
+    for (const btn of tabButtons) {
+      btn.setAttribute('aria-selected', String(btn === activeBtn));
+      btn.setAttribute('tabindex', btn === activeBtn ? '0' : '-1');
+    }
+    for (const panel of panels) panel.hidden = panel.dataset.settingsPanel !== activeTab;
+    modalBody.scrollTop = 0;
+    if (remember) lastSettingsTab = activeTab;
+    if (focus) activeBtn.focus();
+    activeBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (focusUpdates && activeTab === 'about') {
+      focusUpdatesTarget = focusUpdatesSection(root);
+      focusUpdatesPending = updatesRefreshing && focusUpdatesTarget === checkUpdates;
+    }
+  }
+  root._selectTab = selectTab;
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => selectTab(btn.dataset.settingsTab));
+  }
+  root.querySelector('.settings-tablist').addEventListener('keydown', event => {
+    const index = tabButtons.indexOf(event.target);
+    if (index < 0) return;
+    const count = tabButtons.length;
+    let next;
+    switch (event.key) {
+      case 'ArrowRight': next = (index + 1) % count; break;
+      case 'ArrowLeft': next = (index + count - 1) % count; break;
+      case 'Home': next = 0; break;
+      case 'End': next = count - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    selectTab(tabButtons[next].dataset.settingsTab, { focus: true });
+  });
+
+  const updateDot = root.querySelector('[data-settings-update-dot]');
+  function syncUpdateDot(entry) {
+    updateDot.hidden = !hasAvailableUpdate(entry);
+    updateDot.parentElement.setAttribute('aria-label', updateDot.hidden ? 'About' : 'About, update available');
+  }
+  syncUpdateDot(getCachedUpdateCheck());
+  const unsubscribeUpdateDot = subscribeUpdateStatus(syncUpdateDot);
 
   // Initialize current values
   const themeSel = root.querySelector('select[data-field="theme"]');
@@ -1414,11 +1513,12 @@ function buildModal() {
   const unsubscribeStartupToggle = subscribe('settings-change', (settings) => {
     startupToggle.checked = settings.checkUpdatesOnStartup === true;
   });
+  const checkUpdates = root.querySelector('[data-act="check-updates"]');
   const updateCheck = bindUpdateCheck({
     initialCheck: getCachedUpdateCheck()?.result || null,
     onCheckError: clearCachedUpdateCheck,
     subscribeCheck: subscribeUpdateStatus,
-    button: root.querySelector('[data-act="check-updates"]'),
+    button: checkUpdates,
     status: root.querySelector('[data-update-status]'),
     link: root.querySelector('[data-update-link]'),
     installButton: root.querySelector('#setting-update-install'),
@@ -1431,7 +1531,16 @@ function buildModal() {
     applyUpdate: () => controlRequest('/api/v1/updates/apply', { method: 'POST', body: {} }),
     isDisposed: () => disposed,
   });
-  void updateCheck.refresh();
+  void updateCheck.refresh().then(() => {
+    updatesRefreshing = false;
+    // Only follow a badge jump that left focus on the temporary Check button.
+    const follow = focusUpdatesPending && !disposed && document.activeElement === focusUpdatesTarget;
+    focusUpdatesPending = false;
+    if (follow && canFocusSetting(root.querySelector('#settings-panel-about'))
+      && (checkUpdates.disabled || canFocusSetting(root.querySelector('#setting-update-install')))) {
+      focusUpdatesSection(root);
+    }
+  });
 
   bindClearCache({
     button: root.querySelector('[data-act="clear-cache"]'),
@@ -1561,8 +1670,9 @@ function buildModal() {
     }
     if (e.key !== 'Tab') return;
     const focusable = [...root.querySelectorAll(
-      'button:not([disabled]):not([hidden]), select:not([disabled]), input:not([disabled]), a[href]',
-    )].filter((element) => element.getClientRects().length > 0);
+      'button, select, input, a[href], [tabindex]',
+    )].filter(element => !element.disabled && element.tabIndex >= 0
+      && !element.closest('[hidden]') && element.getClientRects().length > 0);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -1580,6 +1690,7 @@ function buildModal() {
     stopPackControls();
     stopShaderPacks();
     unsubscribeStartupToggle();
+    unsubscribeUpdateDot();
     updateCheck.destroy();
     precacheControl.destroy();
     window.clearTimeout(ffmpegTimer);
@@ -1593,6 +1704,9 @@ function buildModal() {
     if (app) app.inert = false;
     root.remove();
     document.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('focusin', cancelUpdateFocus, true);
+    document.removeEventListener('pointerdown', cancelUpdateFocus, true);
+    document.removeEventListener('click', cancelUpdateFocus, true);
     restoreSettingsFocus(previousFocus);
   }
   bindTourReplay(root, close);
@@ -2631,9 +2745,7 @@ export function bindUpdateCheck({
     if (isClosed()) return;
     if (state && (state.running || state.ready || downloadPhases.includes(state.phase)
       || ['ready', 'applying', 'error', 'cancelled'].includes(state.phase))) {
-      const modal = button.ownerDocument?.activeElement === button && button.closest?.('[data-settings-modal]');
       applyStatus(state);
-      if (modal && button.disabled) focusUpdatesSection(modal);
     } else if (!running && !busy && !applying) {
       if (state) {
         readyVersion = '';
@@ -3013,9 +3125,10 @@ function focusUpdatesSection(root) {
     const target = root.querySelector(selector);
     if (canFocusSetting(target)) {
       target.focus({ preventScroll: true });
-      return;
+      return target;
     }
   }
+  return null;
 }
 
 export function openSettings(options = {}) {
@@ -3026,9 +3139,14 @@ export function openSettings(options = {}) {
     host.appendChild(modal);
     modal._activate?.();
   }
-  if (options.focusUpdates) {
-    focusUpdatesSection(modal);
-  } else if (existing) {
+  if (options.focusUpdates === true) {
+    if (modal._selectTab) modal._selectTab('about', { remember: false, focusUpdates: true });
+    else focusUpdatesSection(modal);
+  } else if (options.tab) {
+    modal._selectTab(options.tab, { focus: true });
+  } else if (!existing) {
+    modal._selectTab(lastSettingsTab);
+  } else {
     modal.querySelector?.('[data-act="close"]')?.focus();
   }
 }

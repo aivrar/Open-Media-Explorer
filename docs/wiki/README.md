@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.99. Learn to install the app, browse ten public sources,
+It covers version 0.2.100. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,18 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.99
+## New in 0.2.16 to 0.2.100
+
+- **Computer Top-Space Optimization & Tabbed Settings Menu (v0.2.100):**
+  Moved the thumbnail-view `Sort` selector and direction toggle inline into the
+  Computer folder header (beside `Folders: ...`), TV Show/Album/Artist headers,
+  Favorites bar, and flat Songs/Videos toolbar to eliminate the extra Sort row.
+  Merged the Computer media-type chips and toolbar onto a single responsive top
+  row on wide monitors and tightened vertical chrome spacing so more media
+  posters fit on screen. Reorganized the Settings modal into six sticky tabs
+  (`Appearance`, `Playback`, `Content`, `Tools`, `Storage`, `About`) with full
+  keyboard navigation, remembered tab selection, and a live update badge on
+  `About`.
 
 - **Computer Lock Fix, Video Flip & ±10s Skip, Seamless Song Art, Startup Update Check & Inline/Compact Folder Layouts (v0.2.99):**
   Fixed the Computer PIN/password unlock gate overlay and added a direct

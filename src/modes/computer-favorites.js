@@ -183,6 +183,7 @@ export function mountComputerFavorites(host, {
 
   const table = useThumbnails
     ? mountComputerFileGrid(host, {
+      sortHost: actions,
       label: 'Favorites', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, onOffline,
       sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Custom order',
       selectionListId: FAVORITES_LIST,

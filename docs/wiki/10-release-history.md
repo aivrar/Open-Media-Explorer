@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.100 (2026-12-26)
+
+**Computer Top-Space Optimization & Tabbed Settings Menu (Discussion #9):**
+Eliminated the standalone `Sort` row across Computer thumbnail views by mounting `Sort` inline inside the folder header (right beside `Folders: ...`), TV Show/Album/Artist headers, Favorites bar, and flat Songs/All videos toolbar (with automatic zero-file hiding and clean teardown). Merged `.computer-kinds` and `.computer-toolbar` into a responsive `.computer-top-bar` that shares one top row on wide monitors while wrapping cleanly on narrower windows, and tightened Computer top padding and gaps so more artwork fits above the fold. Reorganized the Settings dialog into six sticky accessible tabs (**Appearance**, **Playback**, **Content**, **Tools**, **Storage**, **About**) with keyboard navigation (`ArrowLeft`/`ArrowRight`/`Home`/`End` + focusable tabpanels), a live update badge dot on **About**, remembered tab selection, deep-linking (`openSettings({ tab, focusUpdates })`), and hidden-panel safety for async Media Pack exports.
+[Release notes](../RELEASE_NOTES_0.2.100.md)
+
 ## v0.2.99 (2026-12-26)
 
 **Computer Lock Unlock Fix, Horizontal Video Flip & ±10s Skip, Seamless Song Art Transitions, Opt-in Startup Update Check & Optimized Computer Folder Layouts (Issue #11 & Discussion #9):**

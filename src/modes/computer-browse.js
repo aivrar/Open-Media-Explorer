@@ -406,6 +406,7 @@ export function mountMusicCollection(host, item, albums, {
   if (type === 'artist') {
     table = useThumbnails
       ? mountComputerFileGrid(page, {
+        sortHost: header, sortBefore: playAll,
         label: 'Artist songs', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline,
         sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Default order',
         onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
@@ -611,6 +612,7 @@ export function mountFolderBrowser(host, tree, folder, {
   let searchingFolders = false;
   let lastSearchingFolders = false;
   let layout = normalizeComputerFolderLayout(folderLayout);
+  let detailHeader;
   let layoutSelect;
   let headerRename;
 
@@ -636,7 +638,7 @@ export function mountFolderBrowser(host, tree, folder, {
     syncShuffleButton(shuffleFolder, folderScope(currentFolder), `Shuffling folder ${currentFolder.title}`, `Shuffle folder ${currentFolder.title}`);
   };
   if (currentFolder) {
-    const header = element(doc, 'div', 'computer-detail-header');
+    detailHeader = element(doc, 'div', 'computer-detail-header');
     back = button(doc, 'Back', onBack);
     const crumbs = element(doc, 'nav', 'computer-breadcrumbs');
     crumbs.setAttribute('aria-label', 'Folder path');
@@ -669,7 +671,7 @@ export function mountFolderBrowser(host, tree, folder, {
     shuffleFolder.hidden = isBooks;
     syncShuffle();
     folderStar = computerGroupStar(doc, catalogFolderEntries(currentFolder), currentFolder.title);
-    header.append(back, crumbs);
+    detailHeader.append(back, crumbs);
     if (!tileActions) {
       layoutSelect = element(doc, 'select', 'computer-folder-layout-select');
       layoutSelect.setAttribute('aria-label', 'Subfolder layout');
@@ -690,19 +692,19 @@ export function mountFolderBrowser(host, tree, folder, {
         beforeSelect = null;
         onFolderLayoutChange?.(layout);
       });
-      header.append(layoutSelect);
+      detailHeader.append(layoutSelect);
     }
-    header.append(playFolder, shuffleFolder, folderStar.button);
-    computerEqControl(header, header, folderTarget(currentFolder));
+    detailHeader.append(playFolder, shuffleFolder, folderStar.button);
+    computerEqControl(detailHeader, detailHeader, folderTarget(currentFolder));
     if (onRenameFolder) {
       headerRename = button(doc, 'Rename', (event) => {
         event.stopPropagation();
         openFolderRenamePopover(doc, headerRename, currentFolder, onRenameFolder, page);
       });
       headerRename.title = 'Set a custom display name for this folder';
-      header.append(headerRename);
+      detailHeader.append(headerRename);
     }
-    page.append(header);
+    page.append(detailHeader);
   }
   host.append(page);
 
@@ -879,6 +881,7 @@ export function mountFolderBrowser(host, tree, folder, {
     : playFolderRow(play, entries, index, currentFolder, options, isVideo || isBooks ? (sort.choice ? sort : null) : sort);
   const table = useThumbnails
     ? mountComputerFileGrid(page, {
+      sortHost: detailHeader || null, sortBefore: layoutSelect || playFolder || null,
       label: folder?.title || 'Folder files',
       folderCoverSource, onOpenFolder: openDirectory, folderCardAction: renameCardAction,
       folderGroupStar: catalogFolderEntries, folderEqTarget: folderTarget, folderShuffleScope: folderScope,
@@ -1381,13 +1384,14 @@ export function mountShowPage(host, show, {
   const { page, header, focus } = detailPage(host, show, onBack);
   const scope = showScope(show);
   const star = computerGroupStar(doc, show.entries, 'show');
+  const playAllBtn = button(doc, 'Play all', () => play(show.entries, 0, undefined, scope), true);
   const shuffleBtn = button(doc, 'Shuffle', () => play(show.entries, Math.floor(Math.random() * show.entries.length), { shuffle: true }, scope));
   shuffleBtn.classList.add('computer-shuffle-btn');
   const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${show.title}`, `Shuffle ${show.title}`);
   syncShuffle();
   header.append(
     titled(element(doc, 'h2', 'computer-detail-title', show.title), show.title, show.error),
-    button(doc, 'Play all', () => play(show.entries, 0, undefined, scope), true),
+    playAllBtn,
     shuffleBtn,
     star.button,
   );
@@ -1411,6 +1415,7 @@ export function mountShowPage(host, show, {
   const useThumbnails = isThumbnailFileView(fileView);
   const table = useThumbnails
     ? mountComputerFileGrid(page, {
+      sortHost: header, sortBefore: playAllBtn,
       label: 'Show episodes', viewMode: fileView, isVideo: true, episodes: true, videoTitleSource,
       currentId, technical, loadImage, windowOptions, offline, onOffline,
       sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Episode order',

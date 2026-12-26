@@ -214,6 +214,17 @@ export function bindPackControls(root, {
   let disconnectObserver;
   let invalidField;
 
+  function canOpenExport() {
+    if (disposed) return false;
+    for (const node of [root, row, dialog]) {
+      if (node.isConnected === false || node.closest?.('[hidden]')) return false;
+      for (let current = node; current; current = current.parentElement) {
+        if (current.hidden) return false;
+      }
+    }
+    return true;
+  }
+
   function stopExportProgress() {
     if (exportTimer !== null) clearInterval(exportTimer);
     exportTimer = null;
@@ -315,7 +326,7 @@ export function bindPackControls(root, {
   exportButton.addEventListener('click', () => !dialog.open && run(async () => {
     report('busy', 'Loading playlists...');
     const playlists = await list();
-    if (disposed || !row.isConnected || !dialog.isConnected) return;
+    if (!canOpenExport()) return;
     const choices = form.querySelector('[data-pack-playlists]');
     const previous = new Map([...choices.querySelectorAll('input')].map(input => [input.value, input]));
     const labels = [];
@@ -337,6 +348,7 @@ export function bindPackControls(root, {
       form.elements.packName.value = (playlists.length === 1 && playlists[0].name?.trim()) || 'My Media Pack';
     }
     clearBusyStatus();
+    if (!canOpenExport()) return;
     dialog.showModal();
     form.elements.packName.focus();
   }));

@@ -1,5 +1,5 @@
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/about-credits-load-BdJ5cVBr.js","assets/scenes-BhjMQjh9.js","assets/preload-helper-Cwb9H5Wa.js","assets/shader-math-CCtUS5qX.js"])))=>i.map(i=>d[i]);
-import{Gn as u}from"./index-wIl1H_xL.js";import{i as p,n as g}from"./sources-DQYZiR3Y.js";import"./tuner-background-BVFn9568.js";import{t as m}from"./preload-helper-Cwb9H5Wa.js";var b="0.2.99",l="https://github.com/aivrar/Open-Media-Explorer";function O(t){t.innerHTML=`
+import{Gn as u}from"./index-B1KX6pv1.js";import{i as p,n as g}from"./sources-DYpcCldj.js";import"./tuner-background-BVFn9568.js";import{t as m}from"./preload-helper-Cwb9H5Wa.js";var b="0.2.100",l="https://github.com/aivrar/Open-Media-Explorer";function O(t){t.innerHTML=`
     <div class="about-root">
       <div class="about-page">
 
