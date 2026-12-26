@@ -1843,7 +1843,8 @@ export function renderComputer(host, deps = {}) {
     const walking = scanning && status.phase === 'walking';
     const reading = scanning && status.phase === 'reading';
     const cancelling = scanning && status.phase === 'cancelling';
-    const text = walking ? `Looking for files... ${count(status.files_found)} found`
+    const text = walking
+      ? (status.files_found > 0 ? `Looking for files... ${count(status.files_found)} found` : 'Looking for files...')
       : reading ? `Reading tags ${count(status.files_read)} of ${count(status.files_to_read)}`
       : cancelling ? 'Stopping...' : '';
     if (phase.textContent !== text) phase.textContent = text;

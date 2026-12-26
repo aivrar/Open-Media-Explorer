@@ -18,7 +18,7 @@ import zlib
 from worldmedia_computer import ComputerFolders
 from worldmedia_computer_art import (
     ART_TIMEOUT, FAILURE_TTL, MAX_WAITING, ComputerArt, _file_sources, _run_ffmpeg, extract_embedded_cover,
-    extract_embedded_images,
+    extract_embedded_images, has_embedded_picture,
 )
 from worldmedia_computer_library import _file_id
 from worldmedia_computer_probe import probe_fields
@@ -1169,3 +1169,256 @@ class ComputerArtTests(unittest.TestCase):
         self.assertEqual(self.read(identity, index=1)[0], pics[1])
         for target in poisoned:
             self.assertEqual(target.read_bytes(), picture(9))
+
+    def test_embedded_webp_in_mkv_direct_and_seekhead_extracts_without_ffmpeg(self):
+        def ebml_vint_size(length):
+            if length < 0x7F:
+                return bytes([0x80 | length])
+            if length < 0x3FFF:
+                return struct.pack(">H", 0x4000 | length)
+            return struct.pack(">I", 0x10000000 | length)
+
+        def ebml(elem_id, payload):
+            if elem_id <= 0xFF:
+                head = bytes([elem_id])
+            elif elem_id <= 0xFFFF:
+                head = struct.pack(">H", elem_id)
+            else:
+                head = struct.pack(">I", elem_id)
+            return head + ebml_vint_size(len(payload)) + payload
+
+        def attached(name, mime, payload):
+            return ebml(0x61A7, (
+                ebml(0x466E, name.encode("utf-8"))
+                + ebml(0x4660, mime.encode("ascii"))
+                + ebml(0x465C, payload)
+            ))
+
+        header = ebml(0x1A45DFA3, ebml(0x4282, b"matroska"))
+        attachments = ebml(0x1941A469, (
+            attached("subtitle-font.ttf", "application/x-truetype-font", b"\x00\x01\x00\x00fontdata123456")
+            + attached("small_cover.webp", "image/webp", WEBP)
+            + attached("cover.webp", "image/webp", WEBP_LOSSLESS)
+        ))
+        cluster = ebml(0x1F43B675, b"\x00" * 32)
+
+        # Layout 1: Attachments directly before the first Cluster.
+        direct_mkv = self.media / "DirectWebp.mkv"
+        direct_mkv.write_bytes(header + ebml(0x18538067, attachments + cluster))
+        self.assertTrue(has_embedded_picture(str(direct_mkv), "mkv"))
+        self.assertEqual(
+            extract_embedded_images(str(direct_mkv)),
+            [(WEBP_LOSSLESS, "image/webp"), (WEBP, "image/webp")],
+        )
+        direct_id = self.item(direct_mkv, kind="video", has_cover=True, ext="mkv")
+        self.assertEqual(self.read(direct_id)[:2], (WEBP_LOSSLESS, "image/webp"))
+        self.runner.assert_not_called()
+
+        # Layout 2: Primary SeekHead -> Cluster -> Secondary SeekHead -> trailing Attachments.
+        def seek_entry(target_id_bytes, pos):
+            pos_bytes = pos.to_bytes(max(1, (pos.bit_length() + 7) // 8), "big") if pos else b""
+            return ebml(0x4DBB, ebml(0x53AB, target_id_bytes) + ebml(0x53AC, pos_bytes))
+
+        placeholder_head = ebml(0x114D9B74, seek_entry(b"\x11\x4d\x9b\x74", 0xFFFF))
+        sec_pos = len(placeholder_head) + len(cluster)
+        # Build secondary SeekHead pointing to Attachments right after it.
+        sec_dummy = ebml(0x114D9B74, seek_entry(b"\x19\x41\xa4\x69", 0xFFFF))
+        att_pos = sec_pos + len(sec_dummy)
+        sec_head = ebml(0x114D9B74, seek_entry(b"\x19\x41\xa4\x69", att_pos))
+        # Pad secondary SeekHead if shorter so att_pos stays exact.
+        if len(sec_head) < len(sec_dummy):
+            att_pos = sec_pos + len(sec_head)
+            sec_head = ebml(0x114D9B74, seek_entry(b"\x19\x41\xa4\x69", att_pos))
+        prim_head = ebml(0x114D9B74, seek_entry(b"\x11\x4d\x9b\x74", sec_pos))
+        if len(prim_head) < len(placeholder_head):
+            sec_pos = len(prim_head) + len(cluster)
+            att_pos = sec_pos + len(sec_head)
+            sec_head = ebml(0x114D9B74, seek_entry(b"\x19\x41\xa4\x69", att_pos))
+            prim_head = ebml(0x114D9B74, seek_entry(b"\x11\x4d\x9b\x74", sec_pos))
+        seek_mkv = self.media / "SeekWebp.mkv"
+        seek_mkv.write_bytes(header + ebml(0x18538067, prim_head + cluster + sec_head + attachments))
+        self.assertEqual(extract_embedded_images(str(seek_mkv))[0], (WEBP_LOSSLESS, "image/webp"))
+
+        # Legacy index row (has_cover missing) that ALREADY had a cached frame from an older build
+        # still discovers its embedded WebP covers on first read (superseding the stale frame) and
+        # stays consistent on initial, cached, index=1, and offline reads without calling FFmpeg.
+        legacy_id = self.item(seek_mkv, kind="video", has_cover=False, ext="mkv")
+        legacy_entry = self.folders.library.entry_with_folder(legacy_id)[0]
+        stale_frame_key = ComputerArt._fingerprint(
+            legacy_entry, "frame", legacy_entry["rel"], str(seek_mkv), True
+        )[0]
+        (self.cache / (stale_frame_key + ".jpg")).write_bytes(JPEG + PNG)
+        first_ans = self.read(legacy_id, large=True)
+        self.assertEqual((first_ans[0], first_ans[1], first_ans.count), (WEBP_LOSSLESS, "image/webp", 2))
+        cached_ans = self.read(legacy_id, large=True)
+        self.assertEqual((cached_ans[0], cached_ans[1], cached_ans.count), (WEBP_LOSSLESS, "image/webp", 2))
+        second_ans = self.read(legacy_id, large=True, index=1)
+        self.assertEqual((second_ans[0], second_ans[1], second_ans.count), (WEBP, "image/webp", 2))
+        allowed, connected = self.disconnect()
+        with allowed, connected:
+            offline_ans = self.read(legacy_id, large=True)
+            self.assertEqual((offline_ans[0], offline_ans[1], offline_ans.count), (WEBP_LOSSLESS, "image/webp", 2))
+        self.runner.assert_not_called()
+
+        # Legacy MKV with NO embedded cover records a no-embedded marker once and serves the cached
+        # frame on subsequent reads without reopening the media file.
+        plain_mkv = self.media / "PlainNoCover.mkv"
+        plain_mkv.write_bytes(header + ebml(0x18538067, cluster))
+        plain_id = self.item(plain_mkv, kind="video", has_cover=False, ext="mkv")
+        plain_entry = self.folders.library.entry_with_folder(plain_id)[0]
+        plain_frame_key = ComputerArt._fingerprint(
+            plain_entry, "frame", plain_entry["rel"], str(plain_mkv), False
+        )[0]
+        (self.cache / (plain_frame_key + ".jpg")).write_bytes(JPEG + PNG)
+        self.assertEqual(self.read(plain_id)[:2], (JPEG + PNG, "image/jpeg"))
+        with mock.patch("worldmedia_computer_art.embedded_picture", side_effect=AssertionError("should not recheck")):
+            self.assertEqual(self.read(plain_id)[:2], (JPEG + PNG, "image/jpeg"))
+
+        # Hitting nested attachment or cluster scan caps is inconclusive (returns None, not _EMBEDDED_ABSENT).
+        import io
+        import worldmedia_computer_art as art_mod
+        many_clusters = cluster * 5 + attachments
+        capped_mkv = self.media / "CappedClusters.mkv"
+        capped_mkv.write_bytes(header + ebml(0x18538067, many_clusters))
+        with mock.patch.object(art_mod, "_EBML_MAX_UNINDEXED_SCAN", 2):
+            self.assertIsNone(art_mod.embedded_picture(str(capped_mkv), "mkv", 0, confirm_empty=True))
+
+        font_att = attached("font.ttf", "application/x-truetype-font", b"\x00\x01\x00\x00fontdata123456")
+        capped_att_mkv = self.media / "CappedAttachments.mkv"
+        capped_att_mkv.write_bytes(header + ebml(0x18538067, ebml(0x1941A469, font_att * 256 + attached("cover.webp", "image/webp", WEBP))))
+        self.assertIsNone(art_mod.embedded_picture(str(capped_att_mkv), "mkv", 0, confirm_empty=True))
+
+        # Valid indexed MKV with only a font attachment before a Cluster confirms empty (_EMBEDDED_ABSENT).
+        idx_head_size = len(ebml(0x114D9B74, seek_entry(b"\x19\x41\xa4\x69", 19)))
+        idx_head = ebml(0x114D9B74, seek_entry(b"\x19\x41\xa4\x69", idx_head_size))
+        indexed_font_mkv = self.media / "IndexedFontOnly.mkv"
+        indexed_font_mkv.write_bytes(header + ebml(0x18538067, idx_head + ebml(0x1941A469, font_att) + cluster))
+        self.assertIs(art_mod.embedded_picture(str(indexed_font_mkv), "mkv", 0, confirm_empty=True), art_mod._EMBEDDED_ABSENT)
+
+        # Ogg segment reading stops mid-page as soon as deadline expires (verifying segment read count).
+        opus_bytes = opus_file([picture(1, size=8192)])
+        read_calls = 0
+
+        class CountingReader(io.BytesIO):
+            def read(self, size=-1):
+                nonlocal read_calls
+                read_calls += 1
+                return super().read(size)
+
+        ticks = iter([0.0, 0.0, 0.0, 0.0, 2.0])
+        with mock.patch.object(art_mod.time, "monotonic", side_effect=lambda: next(ticks, 2.0)):
+            spans = art_mod._ogg_spans(CountingReader(opus_bytes), len(opus_bytes), deadline=1.0)
+        self.assertEqual(spans, [])
+        self.assertLess(read_calls, 10)
+
+        # Transient OSError during embedded cover discovery must NOT suppress future discovery after recovery.
+        flaky_mkv = self.media / "FlakyWebp.mkv"
+        flaky_mkv.write_bytes(header + ebml(0x18538067, attachments + cluster))
+        flaky_id = self.item(flaky_mkv, kind="video", has_cover=False, ext="mkv")
+        flaky_entry = self.folders.library.entry_with_folder(flaky_id)[0]
+        flaky_frame_key = ComputerArt._fingerprint(
+            flaky_entry, "frame", flaky_entry["rel"], str(flaky_mkv), False
+        )[0]
+        (self.cache / (flaky_frame_key + ".jpg")).write_bytes(JPEG + PNG)
+        real_open = open
+        def fail_mkv_open(file, *args, **kwargs):
+            if str(file).endswith("FlakyWebp.mkv"):
+                raise OSError("transient read error")
+            return real_open(file, *args, **kwargs)
+        with mock.patch("builtins.open", side_effect=fail_mkv_open):
+            self.assertEqual(self.read(flaky_id)[:2], (JPEG + PNG, "image/jpeg"))
+        self.assertEqual(self.read(flaky_id)[:2], (WEBP_LOSSLESS, "image/webp"))
+
+        # Layout 3: Unindexed MKV whose Attachments follow sized Clusters without any SeekHead.
+        unindexed_mkv = self.media / "UnindexedWebp.mkv"
+        unindexed_mkv.write_bytes(header + ebml(0x18538067, cluster + cluster + attachments))
+        self.assertEqual(extract_embedded_images(str(unindexed_mkv))[0], (WEBP_LOSSLESS, "image/webp"))
+
+        # Malformed EBML edge cases: cyclic SeekHead, unknown-size FileData leaf, and bad VINT fail safely.
+        cyclic_head = ebml(0x114D9B74, seek_entry(b"\x11\x4d\x9b\x74", 0))
+        cyclic_mkv = self.media / "Cyclic.mkv"
+        cyclic_mkv.write_bytes(header + ebml(0x18538067, cyclic_head + cluster))
+        self.assertEqual(extract_embedded_images(str(cyclic_mkv)), [])
+
+        unknown_leaf = ebml(0x1941A469, ebml(0x61A7, b"\x46\x5c\xff" + WEBP))
+        bad_leaf_mkv = self.media / "UnknownLeaf.mkv"
+        bad_leaf_mkv.write_bytes(header + ebml(0x18538067, unknown_leaf))
+        self.assertEqual(extract_embedded_images(str(bad_leaf_mkv)), [])
+
+        bad_vint_mkv = self.media / "BadVint.mkv"
+        bad_vint_mkv.write_bytes(header + b"\x18\x53\x80\x67\x00\x00\x00")
+        self.assertEqual(extract_embedded_images(str(bad_vint_mkv)), [])
+
+        # Failed shrink on an invalid embedded WebP must NOT poison the video frame cache key.
+        bad_webp = b"RIFF\x10\x00\x00\x00WEBP" + b"\x00" * 12
+        bad_att = ebml(0x1941A469, attached("cover.webp", "image/webp", bad_webp))
+        fallback_mkv = self.media / "FallbackFrame.mkv"
+        fallback_mkv.write_bytes(header + ebml(0x18538067, bad_att + cluster))
+        fallback_id = self.item(fallback_mkv, kind="video", has_cover=False, ext="mkv")
+        calls = []
+
+        def fail_webp_pass_frame(command, *, timeout, cancelled):
+            calls.append(command)
+            if "-f" in command and command[command.index("-f") + 1] == "webp_pipe":
+                return False
+            Path(command[-1]).write_bytes(JPEG + PNG)
+            return True
+
+        self.art = self.service(runner=fail_webp_pass_frame)
+        frame_ans = self.read(fallback_id)
+        self.assertEqual(frame_ans[:2], (JPEG + PNG, "image/jpeg"))
+        self.assertEqual(len(calls), 2)
+
+        # Fast existence check stops at first verified header without deduping, skips secondary SeekHeads
+        # once max_spans is satisfied, and respects both cancel and deadline budgets.
+        two_same_size = ebml(0x1941A469, (
+            attached("a.jpg", "image/jpeg", picture(1)) + attached("b.jpg", "image/jpeg", picture(2))
+        ))
+        fast_mkv = self.media / "FastCheck.mkv"
+        fast_mkv.write_bytes(header + ebml(0x18538067, prim_head + two_same_size + cluster))
+        with mock.patch("worldmedia_computer_art._distinct", side_effect=AssertionError("must not dedup")):
+            self.assertTrue(has_embedded_picture(str(fast_mkv), "mkv"))
+        with mock.patch("worldmedia_computer_art._mkv_parse_seekhead", wraps=None) as parse_sh:
+            # Attachments appear before SeekHead -> secondary SeekHead traversal must not run.
+            first_att_mkv = self.media / "FirstAttThenHead.mkv"
+            first_att_mkv.write_bytes(header + ebml(0x18538067, two_same_size + prim_head + cluster))
+            self.assertTrue(has_embedded_picture(str(first_att_mkv), "mkv"))
+            parse_sh.assert_not_called()
+        cancelled = threading.Event()
+        cancelled.set()
+        self.assertFalse(has_embedded_picture(str(fast_mkv), "mkv", cancel=cancelled))
+        self.assertFalse(has_embedded_picture(str(fast_mkv), "mkv", deadline=time.monotonic() - 1.0))
+
+    def test_embedded_webp_in_mp4_mov_and_m4v_extracts_without_ffmpeg(self):
+        def atom(tag, payload):
+            return struct.pack(">I4s", 8 + len(payload), tag) + payload
+
+        mp4_covr = atom(b"covr", atom(b"data", struct.pack(">II", 0, 0) + WEBP))
+        mp4_bytes = (
+            atom(b"ftyp", b"isom\x00\x00\x02\x00")
+            + atom(b"moov", atom(b"udta", atom(b"meta", b"\x00\x00\x00\x00" + atom(b"ilst", mp4_covr))))
+        )
+        mp4_path = self.media / "Movie.mp4"
+        mp4_path.write_bytes(mp4_bytes)
+        self.assertTrue(has_embedded_picture(str(mp4_path), "mp4"))
+        mp4_id = self.item(mp4_path, kind="video", has_cover=True, ext="mp4")
+        self.assertEqual(self.read(mp4_id)[:2], (WEBP, "image/webp"))
+
+        m4v_path = self.media / "Movie.m4v"
+        m4v_path.write_bytes(mp4_bytes)
+        self.assertTrue(has_embedded_picture(str(m4v_path), "m4v"))
+        m4v_id = self.item(m4v_path, kind="video", has_cover=True, ext="m4v")
+        self.assertEqual(self.read(m4v_id)[:2], (WEBP, "image/webp"))
+
+        # Legacy QuickTime MOV meta beginning with a `free` atom before `ilst` (no 4-byte FullBox header).
+        mov_covr = atom(b"covr", atom(b"data", struct.pack(">II", 28, 0) + WEBP_LOSSLESS))
+        mov_bytes = (
+            atom(b"ftyp", b"qt  \x00\x00\x02\x00")
+            + atom(b"moov", atom(b"meta", atom(b"free", b"\x00" * 16) + atom(b"ilst", mov_covr)))
+        )
+        mov_path = self.media / "Clip.mov"
+        mov_path.write_bytes(mov_bytes)
+        self.assertTrue(has_embedded_picture(str(mov_path), "mov"))
+        mov_id = self.item(mov_path, kind="video", has_cover=True, ext="mov")
+        self.assertEqual(self.read(mov_id)[:2], (WEBP_LOSSLESS, "image/webp"))
+        self.runner.assert_not_called()

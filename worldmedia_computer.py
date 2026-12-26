@@ -305,13 +305,18 @@ class ComputerFolders:
                 result.set_result(real)
                 del self._probes[key]
 
-    def list(self, *, include_real: bool = False, strict: bool = False, folder_id: str | None = None) -> list[dict]:
+    def list(self, *, include_real: bool = False, strict: bool = False, folder_id: str | None = None,
+             folder_ids: tuple[str, ...] | list[str] | set[str] | None = None,
+             timeout_scale: float = 1.0) -> list[dict]:
         folders = self._snapshot(strict=strict)
         if folder_id is not None:
             folders = [folder for folder in folders if folder["id"] == folder_id]
+        elif folder_ids is not None:
+            wanted = set(folder_ids)
+            folders = [folder for folder in folders if folder["id"] in wanted]
         entries = []
         offline = self.library.offline_roots() if not include_real else set()
-        for folder, real in zip(folders, self._available_roots(folders)):
+        for folder, real in zip(folders, self._available_roots(folders, timeout_scale=timeout_scale)):
             entry = {key: folder[key] for key in ("id", "path", "added")}
             entry["available"] = real is not None and folder["id"] not in offline
             if include_real:
@@ -337,7 +342,7 @@ class ComputerFolders:
         real = self.is_allowed_file(candidate)
         return _absolute_disk_path(real) if real is not None else None
 
-    def _available_roots(self, folders: list[dict]) -> list[str | None]:
+    def _available_roots(self, folders: list[dict], *, timeout_scale: float = 1.0) -> list[str | None]:
         probes = []
         # A filesystem call on a disconnected share may outlive the request.
         # Reuse in-flight probes and bound their number even as folders change.
@@ -352,7 +357,8 @@ class ComputerFolders:
                     except RuntimeError:
                         del self._probes[key]
                 probes.append(self._probes.get(key))
-        done, _ = wait([probe for probe in probes if probe is not None], timeout=AVAILABILITY_TIMEOUT)
+        timeout = AVAILABILITY_TIMEOUT * max(1.0, float(timeout_scale))
+        done, _ = wait([probe for probe in probes if probe is not None], timeout=timeout)
         return [probe.result() if probe in done else None for probe in probes]
 
     def is_allowed_file(self, path: str) -> str | None:

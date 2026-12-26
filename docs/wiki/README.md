@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.97. Learn to install the app, browse ten public sources,
+It covers version 0.2.98. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,15 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.97
+## New in 0.2.16 to 0.2.98
+
+- **Embedded WebP Cover Art, Reliable Folder Rescans & Tighter Grid Layout (v0.2.98):**
+  Added embedded WebP cover detection and extraction across MKV/MKA/WebM,
+  MP4/M4V/MOV, M4A/M4B, and ID3 audio files (including instant discovery on
+  already-indexed videos). Made multi-folder rescans probe offline folders in
+  parallel with HDD spin-up grace and removed premature `"0 found"` walking
+  text. Tightened subfolder-to-files spacing in split folder views and anchored
+  the video `Resume` button inside the thumbnail so it never overlaps titles.
 
 - **Computer Table Header Sorting & `List` / `Grid` / `Large` File Thumbnail Views (v0.2.97):**
   Click-to-sort column headers now cover Video and Audiobook folders (`Title`,

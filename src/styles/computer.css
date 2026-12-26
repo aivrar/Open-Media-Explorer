@@ -255,6 +255,13 @@
   padding-bottom: 0;
   scroll-padding-bottom: 0;
 }
+/* Size the subfolder strip to its rendered rows (capped below half the page)
+   so folders with one row of subfolders never leave a huge empty gap above
+   the files list or thumbnail grid. */
+.computer-album-page > .computer-album-scroll:not(.computer-artist-albums):has(~ :is(.computer-folder-table-scroll, .computer-file-grid-wrap):not([hidden])) {
+  flex: 0 1 auto;
+  max-height: min(46%, calc(var(--computer-card-height, 230px) * 2 + 18px));
+}
 .computer-file-view-switch {
   display: inline-flex;
   align-items: center;
@@ -320,6 +327,8 @@
   padding: 2px 8px;
   font-size: 13px;
 }
+.computer-file-grid { --computer-resume-top: max(4px, calc(100cqw - 34px)); }
+.computer-file-grid.computer-file-grid-video { --computer-resume-top: max(4px, calc(75cqw - 34px)); }
 .computer-file-grid-video .computer-cover.card-thumb {
   aspect-ratio: 4 / 3;
   background: var(--bg-elev-2);
@@ -1836,13 +1845,18 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   top: 50%;
   transform: translateY(-50%);
 }
+.computer-file-card:has(> .computer-video-resume) {
+  container-type: inline-size;
+}
 .computer-file-card > .computer-video-resume {
   position: absolute;
   inset-inline: 4px;
-  top: 174px;
+  top: var(--computer-resume-top, max(4px, calc(150cqw - 38px)));
+  z-index: 2;
   margin: auto;
   width: fit-content;
   max-width: calc(100% - 8px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 .computer-rail-recent:has(.computer-video-resume) { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); }
 .computer-rail-recent .computer-video-resume { margin-top: 4px; }

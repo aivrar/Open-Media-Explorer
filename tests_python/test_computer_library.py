@@ -7,6 +7,7 @@ import json
 import os
 import random
 import shutil
+import struct
 import tempfile
 import threading
 import time
@@ -1665,6 +1666,96 @@ class ComputerLibraryRouteTests(unittest.TestCase):
         _, response, _ = self.request("GET", f"{self.base}/library?since={revision}", self.token)
         self.assertEqual(response["data"]["items"], [])
         self.assertEqual(response["data"]["folders"], [])
+
+    def test_multi_folder_scan_probes_offline_folders_in_parallel_and_scans_connected(self):
+        import worldmedia_computer as computer_mod
+
+        connected = self.media
+        offline_dirs = []
+        for idx in range(3):
+            d = self.media.with_name(f"Offline{idx}")
+            d.mkdir()
+            offline_dirs.append(d)
+        ids = [self.store.add(str(d))["id"] for d in offline_dirs]
+        connected_id = self.store.add(str(connected))["id"]
+        ids.append(connected_id)
+        offline_real = {os.path.normcase(os.path.realpath(d)) for d in offline_dirs}
+        # A 3-party barrier can only release if all three offline probes execute concurrently.
+        all_offline_concurrent = threading.Barrier(3, timeout=1.0)
+        entered = []
+        entered_lock = threading.Lock()
+        barrier_tripped = threading.Event()
+
+        def fake_available(path):
+            key = os.path.normcase(path)
+            if key in offline_real:
+                with entered_lock:
+                    entered.append(key)
+                all_offline_concurrent.wait()
+                barrier_tripped.set()
+                return False
+            return True
+
+        with mock.patch.object(computer_mod, "_folder_available", side_effect=fake_available), \
+                mock.patch.object(computer_mod, "AVAILABILITY_TIMEOUT", 1.5):
+            self.store.library.start(manual=True, folder_ids=ids)
+            status = wait_for_scan(self.store.library)
+        self.assertTrue(barrier_tripped.is_set(), "all three offline folder probes ran in parallel")
+        self.assertEqual(status["counts"]["audio"], 1)
+        self.assertEqual(status["files_found"], 1)
+        self.assertEqual(len(set(entered)), 3)
+
+    def test_manual_rescan_discovers_embedded_webp_on_already_probed_mkv_without_ffprobe(self):
+        webp = bytes.fromhex(
+            "524946461c000000574542505650384c0f0000002f0140000007d0ffc8fe0722a2ff0100"
+        )
+
+        def ebml(elem_id, payload):
+            head = bytes([elem_id]) if elem_id <= 0xFF else (
+                struct.pack(">H", elem_id) if elem_id <= 0xFFFF else struct.pack(">I", elem_id)
+            )
+            size = bytes([0x80 | len(payload)]) if len(payload) < 0x7F else struct.pack(">H", 0x4000 | len(payload))
+            return head + size + payload
+
+        header = ebml(0x1A45DFA3, ebml(0x4282, b"matroska"))
+        attached = ebml(0x61A7, ebml(0x466E, b"cover.webp") + ebml(0x4660, b"image/webp") + ebml(0x465C, webp))
+        cluster_data = b"\x00" * 16_000
+        cluster = b"\x1f\x43\xb6\x75" + struct.pack(">I", 0x10000000 | len(cluster_data)) + cluster_data
+        seg_body = ebml(0x1941A469, attached) + cluster
+        mkv_bytes = header + b"\x18\x53\x80\x67" + struct.pack(">I", 0x10000000 | len(seg_body)) + seg_body
+        movie = self.media / "Horror" / "Queen of the Damned (2002).mkv"
+        movie.parent.mkdir(parents=True, exist_ok=True)
+        movie.write_bytes(mkv_bytes)
+        ComputerLibraryTests.age(movie)
+        folder = self.store.add(str(self.media))
+        # Simulate an older index entry that was already probed before WebP detection existed.
+        video_probe = {
+            "streams": [{"codec_type": "video", "codec_name": "h264", "duration": "2.0"}],
+            "format": {"duration": "2.0"},
+        }
+        with mock.patch.object(self.store.library, "_runner", return_value=video_probe):
+            self.store.library.start()
+            wait_for_scan(self.store.library)
+        item = next(row for row in self.store.library.snapshot()["items"] if row["rel"].endswith(".mkv"))
+        with self.store.library._lock:
+            stale = {key: value for key, value in item.items() if key != "has_cover"}
+            self.store.library._items[item["id"]] = stale
+            self.store.library._full_snapshot = None
+        with mock.patch.object(self.store.library, "_runner", side_effect=AssertionError("FFprobe should not run")):
+            self.store.library.start(manual=True, folder_id=folder["id"], subdir="Horror")
+            status = wait_for_scan(self.store.library)
+        self.assertIsNone(status["last_error"])
+        refreshed = next(row for row in self.store.library.snapshot()["items"] if row["id"] == item["id"])
+        self.assertTrue(refreshed.get("has_cover"))
+
+        # Subsequent manual rescan with an inconclusive/failed read must NOT erase existing has_cover.
+        with mock.patch.object(library, "_has_embedded_picture", return_value=False), \
+                mock.patch.object(self.store.library, "_runner", side_effect=AssertionError("FFprobe should not run")):
+            self.store.library.start(manual=True, folder_id=folder["id"], subdir="Horror")
+            status2 = wait_for_scan(self.store.library)
+        self.assertIsNone(status2["last_error"])
+        still_covered = next(row for row in self.store.library.snapshot()["items"] if row["id"] == item["id"])
+        self.assertTrue(still_covered.get("has_cover"))
 
 
 if __name__ == "__main__":

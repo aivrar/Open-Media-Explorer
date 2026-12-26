@@ -147,11 +147,13 @@ def _synchsafe(data):
 
 
 def _picture(file, end, mime=None):
-    if end - file.tell() < 8:
+    remaining = end - file.tell()
+    if remaining < 8:
         raise ValueError("Truncated cover")
-    signature = _read(file, 8)
+    signature = _read(file, min(12, remaining))
     if (mime in _IMAGE_MIMES or signature.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n",
-                                                        b"GIF87a", b"GIF89a", b"BM"))):
+                                                        b"GIF87a", b"GIF89a", b"BM"))
+            or (len(signature) >= 12 and signature[:4] == b"RIFF" and signature[8:12] == b"WEBP")):
         return True
     raise ValueError("Unknown cover format")
 
@@ -584,7 +586,7 @@ def _mp4(file):
                         for title, contents, stop in _atoms(file, first, last):
                             if title == b"covr":
                                 for entry, data, data_end in _atoms(file, contents, stop):
-                                    if not track or entry != b"data" or _integer(file, 4) not in (13, 14, 27):
+                                    if not track or entry != b"data" or _integer(file, 4) not in (0, 13, 14, 27, 28):
                                         raise ValueError("Unsupported MP4 cover")
                                     file.seek(data + 8)
                                     cover |= _picture(file, data_end)

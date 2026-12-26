@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.97 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.97/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.97/WorldMediaWindows-0.2.97-portable.zip)
-&middot; [What's new in v0.2.97](docs/RELEASE_NOTES_0.2.97.md)
+[**Download v0.2.98 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.98/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.98/WorldMediaWindows-0.2.98-portable.zip)
+&middot; [What's new in v0.2.98](docs/RELEASE_NOTES_0.2.98.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.97:** **Complete Computer Table Header Sorting & `List` / `Grid` / `Large` File Thumbnail Views (Discussion #9)**
-> (Click-to-sort headers now work across Video/Audiobook folders, TV Show episodes, Audiobook chapters/files, Genres, Favorites, and Playlists, and individual files can now be browsed in virtualized `List`, `Grid`, or `Large` embedded-artwork thumbnail views with synced sorting and multi-select).
-> See the [v0.2.97 Release Notes](docs/RELEASE_NOTES_0.2.97.md)
+> **New in v0.2.98:** **Embedded WebP Cover Art, Reliable Local Folder Rescans & Tighter Folder Grid Layout (Issue #10 & Discussion #9)**
+> (Full embedded WebP cover detection and extraction for MKV/MKA/WebM, MP4/M4V/MOV, M4A/M4B, and ID3 audio; parallel offline-folder probing, HDD spin-up grace, and accurate walking status without premature `"0 found"`; compact subfolder-to-files spacing in grid/list views; and responsive `Resume` pill placement clear of movie titles).
+> See the [v0.2.98 Release Notes](docs/RELEASE_NOTES_0.2.98.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

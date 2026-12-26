@@ -650,3 +650,81 @@ test('Computer file view switches between List, Grid, and Large thumbnails, load
 
   destroy();
 });
+
+test('Folder split-view gap, video Resume pill positioning, and walking status without premature 0 found', async (t) => {
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.computer-album-page > \.computer-album-scroll:not\(\.computer-artist-albums\):has\(~ :is\(\.computer-folder-table-scroll, \.computer-file-grid-wrap\):not\(\[hidden\]\)\)\s*\{[^}]*flex:\s*0 1 auto;[^}]*max-height:\s*min\(46%/,
+    'subfolder grid shrinks to its rendered rows above files instead of leaving a 50% gap',
+  );
+  assert.match(
+    css,
+    /\.computer-file-card:has\(> \.computer-video-resume\)\s*\{\s*container-type:\s*inline-size;\s*\}/,
+    'file cards with Resume enable container query sizing so offsets track narrow columns',
+  );
+  assert.match(
+    css,
+    /\.computer-file-grid\s*\{\s*--computer-resume-top:\s*max\(4px,\s*calc\(100cqw - 34px\)\);\s*\}/,
+    'square file cards position Resume relative to live thumbnail height',
+  );
+  assert.match(
+    css,
+    /\.computer-file-grid\.computer-file-grid-video\s*\{\s*--computer-resume-top:\s*max\(4px,\s*calc\(75cqw - 34px\)\);\s*\}/,
+    '4:3 video cards position Resume inside the thumbnail at any card width',
+  );
+  assert.match(
+    css,
+    /\.computer-file-card > \.computer-video-resume\s*\{[^}]*top:\s*var\(--computer-resume-top,\s*max\(4px,\s*calc\(150cqw - 38px\)\)\);/,
+    'Resume button scales with card width across 2:3 posters, 1:1 tiles, and 4:3 video thumbs',
+  );
+
+  const { doc, win } = await makeEnv(t);
+  const host = doc.createElement('section');
+  doc.body.append(host);
+  const listeners = new Set();
+  let snap = {
+    loaded: true,
+    revision: 1,
+    folders: [{ id: 'vid', path: 'D:\\Movies', available: true }],
+    items: [videoEntry('mv1', 'Cube (1997)', { folder: 'vid', rel: 'Horror/Cube (1997).mkv' })],
+    missingFiles: new Set(),
+    status: { scanning: true, phase: 'walking', files_found: 0, files_read: 0, files_to_read: 0, ffprobe: true },
+  };
+  const emitSnap = (next) => {
+    snap = next;
+    for (const fn of listeners) fn(snap);
+  };
+  const destroy = renderComputer(host, {
+    play() {},
+    currentId: () => null,
+    loadImage: async () => {},
+    windowOptions: { win },
+    library: {
+      openComputerLibrary() {},
+      closeComputerLibrary() {},
+      getComputerLibrary: () => snap,
+      subscribeComputerLibrary(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      rescan() {},
+      rescanFolder() {},
+      rescanFolders() {},
+      cancel() {},
+      retry() {},
+      foldersChanged() {},
+      refreshAvailability() {},
+    },
+    folderDeps: {
+      listComputerFolders: async () => ({ folders: snap.folders }),
+      addComputerFolder: async () => ({ folders: snap.folders }),
+      removeComputerFolder: async () => ({ folders: snap.folders }),
+      relocateComputerFolder: async () => ({ folders: snap.folders }),
+      pickComputerFolder: async () => ({ available: false }),
+    },
+  });
+  await settle();
+  const phaseNode = byClass(host, 'computer-scan-text')[0];
+  assert.equal(phaseNode.textContent, 'Looking for files...');
+  emitSnap({ ...snap, status: { ...snap.status, files_found: 10 } });
+  assert.equal(phaseNode.textContent, 'Looking for files... 10 found');
+  destroy();
+});

@@ -328,6 +328,25 @@ def name_fields(rel: str, kind: str, root_name: str, *, numbered: bool = False) 
     })
 
 
+_ATTACHMENT_IMAGE_MIMES = frozenset({"image/webp", "image/jpeg", "image/jpg", "image/png"})
+_ATTACHMENT_IMAGE_CODECS = frozenset({"webp", "mjpeg", "png"})
+_ATTACHMENT_IMAGE_EXTS = (".webp", ".jpg", ".jpeg", ".png")
+
+
+def _is_image_attachment(stream: dict) -> bool:
+    if stream.get("codec_type") != "attachment":
+        return False
+    codec = (tag_text(stream.get("codec_name")) or "").lower()
+    if codec in _ATTACHMENT_IMAGE_CODECS:
+        return True
+    tags = _tags(stream)
+    mime = (tag_text(tags.get("mimetype")) or "").split(";", 1)[0].strip().lower()
+    if mime in _ATTACHMENT_IMAGE_MIMES:
+        return True
+    filename = (tag_text(tags.get("filename")) or "").strip().lower()
+    return filename.endswith(_ATTACHMENT_IMAGE_EXTS)
+
+
 def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False) -> dict:
     streams = _objects(data.get("streams"))
     audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
@@ -335,6 +354,7 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
     video_streams = [stream for stream in videos if not _disposition(stream, "attached_pic")]
     cover = next((stream for stream in videos if _disposition(stream, "attached_pic")), None)
     cover_stream = cover.get("index") if cover is not None else None
+    has_cover = cover is not None or any(_is_image_attachment(stream) for stream in streams)
     subtitles = [stream for stream in streams if stream.get("codec_type") == "subtitle"]
     audio, video = _default_stream(audio_streams), _default_stream(video_streams)
     if not video and not tag_text(audio.get("codec_name")):
@@ -412,7 +432,7 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
             "subtitle_tracks": _tracks(subtitles),
             "chapters": chapters,
             **_replaygain_fields({**_tags(audio), **_tags(container)}, acodec),
-            "has_cover": True if cover is not None else None,
+            "has_cover": True if has_cover else None,
             "cover_stream": cover_stream if type(cover_stream) is int and cover_stream >= 0 else None,
         }),
     }

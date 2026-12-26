@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.98 - 2026-12-26
+
+Computer tab reliability and polish release adding full embedded WebP cover art detection and extraction across MKV/MKA/WebM, MP4/M4V/MOV, M4A/M4B, and ID3 audio files, fixing local folder rescan stalls and premature `"0 found"` status when offline folders are present, tightening subfolder-to-files spacing in split folder views, and fixing video `Resume` pill alignment on Grid and Large thumbnail cards (Issue #10 & Discussion #9).
+
+### Embedded WebP Cover Art Support (Issue #10)
+- **In-process MKV/MP4/MOV/M4V/ID3 WebP detection & extraction (`worldmedia_computer_art.py`, `worldmedia_computer_probe.py`, `worldmedia_computer_tags.py`, `worldmedia_computer_library.py`, `tests_python/test_computer_art.py`, `tests_python/test_computer_probe.py`, `tests_python/test_computer_tags.py`, `tests_python/test_computer_library.py`):** Added bounded EBML `Attachments` parsing (direct, primary/secondary `SeekHead`, and unindexed trailing attachments with strict unknown-size checks and primary-cover ranking), extended MP4/QuickTime `covr` parsing to `.mp4`/`.m4v`/`.mov` (supporting FullBox and legacy `meta` plus `covr` data types `0` and `28`), added 12-byte `RIFF....WEBP` magic sniffing in `worldmedia_computer_tags.py`, recognized MKV image `attachment` streams in `probe_fields`, enabled fast deadline-bounded in-process cover verification on manual rescans without spawning FFprobe, and added implicit embedded-cover discovery on upgraded legacy video rows (with separate cover/frame cache and failure keys and bounded in-memory confirmed-absence tracking).
+
+### Local Folder Rescan Reliability (Issue #10)
+- **Parallel offline-folder probing, spin-up grace & walking status (`worldmedia_computer.py`, `worldmedia_computer_library.py`, `src/modes/computer.js`, `tests_python/test_computer_library.py`, `tests/computer-file-views-and-sorting.test.js`):** Added `folder_ids` batch probing to `ComputerFolders.list()` so multi-folder scans probe all saved folders concurrently instead of sequentially blocking on offline drives, added spin-up grace (`timeout_scale=3.0`) on targeted single-folder rescans, raised `_DIRECTORY_TIMEOUT` from `2.0s` to `8.0s` for spinning-up local hard drives, and suppressed premature `"0 found"` text while `phase === 'walking'` before files are counted.
+
+### Folder Grid Spacing & Video Resume Pill Alignment (Discussion #9)
+- **Eliminated half-screen folder gap & title-overlapping Resume pill (`src/styles/computer.css`, `tests/computer-file-views-and-sorting.test.js`):** Sized `.computer-album-page > .computer-album-scroll` above visible file tables/grids with `flex: 0 1 auto` and `max-height: min(46%, calc(var(--computer-card-height, 230px) * 2 + 18px))` so 1-row subfolder strips sit right above the files, and anchored `.computer-file-card > .computer-video-resume` via `container-type: inline-size` (`cqw`) inside the lower edge of `4:3`, `1:1`, and `2:3` thumbnails so it never overlaps titles at any width.
+
 ## 0.2.97 - 2026-12-26
 
 Computer tab browsing upgrade enabling click-to-sort headers across all remaining Computer tables (Video/Audiobook folders, TV Show episodes, Audiobook chapters/files, Genres, plus non-destructive 3-state sorting on Favorites and Playlists) and adding persistent **`List` | `Grid` | `Large`** virtualized thumbnail views for individual files with embedded artwork, synced sorting, multi-select, and full card controls (Discussion #9).

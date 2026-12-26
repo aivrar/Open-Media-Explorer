@@ -366,6 +366,27 @@ class ComputerProbeTests(unittest.TestCase):
             self.assertAlmostEqual(item["duration"], 0.1)
             self.assertTrue(item["lossless"])
 
+    def test_probe_detects_mkv_webp_attachment_as_cover_without_video_cover_stream(self):
+        data = {
+            "format": {"format_name": "matroska,webm", "duration": "6000.0"},
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080},
+                {"index": 1, "codec_type": "audio", "codec_name": "aac", "channels": 2},
+                {"index": 2, "codec_type": "attachment", "tags": {"filename": "font.ttf", "mimetype": "application/x-truetype-font"}},
+                {"index": 3, "codec_type": "attachment", "tags": {"filename": "cover.webp", "mimetype": "image/webp"}},
+            ],
+        }
+        fields = probe.probe_fields(data, "Horror/Queen of the Damned (2002).mkv", "Movies")
+        self.assertTrue(fields["has_cover"])
+        self.assertNotIn("cover_stream", fields)
+
+        font_only = {
+            **data,
+            "streams": data["streams"][:3],
+        }
+        fields_font_only = probe.probe_fields(font_only, "Horror/FontOnly.mkv", "Movies")
+        self.assertNotIn("has_cover", fields_font_only)
+
 
 if __name__ == "__main__":
     unittest.main()

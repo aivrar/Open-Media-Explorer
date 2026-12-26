@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.98 (2026-12-26)
+
+**Embedded WebP Cover Art, Reliable Local Folder Rescans & Tighter Folder Grid Layout (Issue #10 & Discussion #9):**
+Added in-process embedded WebP cover detection and extraction for `.mkv`, `.mka`, `.webm`, `.mp4`, `.m4v`, `.mov`, `.m4a`, `.m4b`, and ID3 audio files (supporting Matroska direct/SeekHead/trailing attachments, ISO FullBox and legacy QuickTime `meta`, MP4 `covr` data types `0`/`28`, FFprobe image attachment streams, fast in-process manual cover verification without FFprobe, and instant implicit WebP discovery on previously indexed videos). Fixed local folder rescan stalls and premature `"0 found"` displays by probing multi-folder scans in parallel instead of waiting sequentially on offline drives, adding HDD spin-up grace (`timeout_scale=3.0` and `8.0s` directory timeout), and hiding `"0 found"` before files are counted. Removed the half-screen empty gap between subfolder cards and file grids/tables in split folder views and positioned video `Resume` pills dynamically inside thumbnails (`cqw`) so they never overlap titles.
+[Release notes](../RELEASE_NOTES_0.2.98.md)
+
 ## v0.2.97 (2026-12-26)
 
 **Complete Computer Table Header Sorting & `List` / `Grid` / `Large` File Thumbnail Views (Discussion #9):**

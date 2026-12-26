@@ -36,12 +36,13 @@ TOO_SHORT = "This file is too short to play."
 AUDIO_EXTENSIONS = frozenset("mp3 m4a m4b aac flac wav aiff aif ape wv dsf dff wma opus ogg oga mka ac3 dts mp2 mpc tta".split())
 VIDEO_EXTENSIONS = frozenset("mp4 m4v mkv webm avi wmv mov mpg mpeg ts m2ts mts vob flv ogv 3gp divx asf".split())
 _MEDIA_EXTENSIONS = AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
+_EMBEDDED_COVER_EXTENSIONS = frozenset("mp3 flac m4a m4b mp4 m4v mov ogg opus mkv mka webm".split())
 _SUBTITLE_EXTENSIONS = {"srt", "vtt", "ass", "ssa"}
 _IMAGE_EXTENSIONS = ("jpg", "jpeg", "png", "webp")
 _SKIP_DIRECTORIES = {"$recycle.bin", "system volume information", "@eadir"}
 _REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
 _SAVE_INTERVAL = 30
-_DIRECTORY_TIMEOUT = 2.0
+_DIRECTORY_TIMEOUT = 8.0
 _TAG_STALL_TIMEOUT = 5.0
 _SETTLING_NS = 2_000_000_000
 _MOVE_LIMIT = 2_000
@@ -129,6 +130,16 @@ def _matches_disk(path: str, fingerprint: tuple[int, int]) -> bool:
 
 def _is_reparse(info: os.stat_result) -> bool:
     return bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+_COVER_CHECK_BUDGET = 1.5
+
+
+def _has_embedded_picture(path: str, ext: str, *, cancel: threading.Event | None = None) -> bool:
+    if ext not in _EMBEDDED_COVER_EXTENSIONS or (cancel is not None and cancel.is_set()):
+        return False
+    from worldmedia_computer_art import has_embedded_picture
+    return has_embedded_picture(path, ext, cancel=cancel, deadline=time.monotonic() + _COVER_CHECK_BUDGET)
 
 
 def _split(name: str) -> tuple[str, str]:
@@ -769,7 +780,10 @@ class ComputerLibrary:
                     return {"kind": "audio", "error": UNREADABLE_AUDIO, **name_fields(rel, "audio", root_name)}
                 return None
             if data is not None:
-                return _file_probe_fields(data, entry, root_name)
+                fields = _file_probe_fields(data, entry, root_name)
+                if not fields.get("has_cover") and _has_embedded_picture(path, ext, cancel=cancel):
+                    fields["has_cover"] = True
+                return fields
         return None
 
     def directory_context(self, folder: dict | None, rel: str, kind: str) -> dict | None:
@@ -1218,10 +1232,14 @@ class ComputerLibrary:
                 scope_ids, _ = self._scan_scope
                 if scope_ids is None:
                     folders = self.folders.list(include_real=True, strict=True)
+                elif len(scope_ids) == 1:
+                    folders = self.folders.list(
+                        include_real=True, strict=True, folder_id=scope_ids[0], timeout_scale=3.0,
+                    )
                 else:
-                    folders = []
-                    for identity in scope_ids:
-                        folders.extend(self.folders.list(include_real=True, strict=True, folder_id=identity))
+                    folders = self.folders.list(
+                        include_real=True, strict=True, folder_ids=scope_ids,
+                    )
             except OSError:
                 return "The folder list could not be read."
             pending = self._walk(folders)
@@ -1407,7 +1425,8 @@ class ComputerLibrary:
                 self._moves.extend((self._revision, pair) for pair in pairs)
                 work = [(item, *pending[key]) for key, item in found.items()
                         if item["folder"] not in self._removed and key in pending
-                        and (not item["probed"] or item.get("retry") or item.get("settling") or self._refresh_opus(item))]
+                        and (not item["probed"] or item.get("retry") or item.get("settling")
+                             or self._refresh_opus(item) or pending[key][6])]
                 self._progress["files_to_read"] = len(work)
         return work
 
@@ -1609,7 +1628,10 @@ class ComputerLibrary:
             )
             if (not item["probed"] or (item.get("retry") and key not in self._retried)
                     or item.get("settling") or self._refresh_opus(item)):
-                pending[key] = (full_path, root_name, audio, video, numbered, recent)
+                pending[key] = (full_path, root_name, audio, video, numbered, recent, False)
+            elif force_reverify and not item.get("error") and not item.get("has_cover") and ext in _EMBEDDED_COVER_EXTENSIONS:
+                # Re-check embedded pictures (including WebP in MKV/MP4) in process without running FFprobe.
+                pending[key] = (full_path, root_name, audio, video, numbered, recent, True)
             scanned += 1
         self._advance_walk(files=scanned, skipped=skipped)
 
@@ -1623,7 +1645,8 @@ class ComputerLibrary:
 
     def _probe_item(self, cancel: threading.Event, executable: str | None, item: dict, path: str,
                     root_name: str, audio_art: str | None, video_art: str | None, numbered: bool,
-                    recent: int, verified: _DirectoryRealCache | dict[str, bool] | None = None):
+                    recent: int, cover_only: bool = False,
+                    verified: _DirectoryRealCache | dict[str, bool] | None = None):
         if cancel.is_set():
             return None
         # Refuse a file that is, or sits below, a link or junction leading out of
@@ -1639,6 +1662,16 @@ class ComputerLibrary:
             return None
         real = path
         fingerprint = item["size"], item["mtime"]
+        if cover_only:
+            if (info.st_size, info.st_mtime_ns) != fingerprint:
+                return None
+            has_pic = _has_embedded_picture(real, item["ext"], cancel=cancel)
+            if cancel.is_set() or not _matches_disk(real, fingerprint):
+                return None
+            updated = dict(item)
+            if has_pic:
+                updated["has_cover"] = True
+            return updated
         if item["kind"] == "audio" and not item["size"]:
             fields = {"kind": "audio", "error": UNREADABLE_AUDIO,
                       **name_fields(item["rel"], "audio", root_name, numbered=numbered)}
@@ -1687,7 +1720,10 @@ class ComputerLibrary:
             return fields
         if data is None:
             return None
-        return _file_probe_fields(data, item, root_name, numbered=numbered)
+        fields = _file_probe_fields(data, item, root_name, numbered=numbered)
+        if not fields.get("has_cover") and _has_embedded_picture(real, item["ext"], cancel=cancel):
+            fields["has_cover"] = True
+        return fields
 
     def _read_tags(self, pending: list[tuple], executable: str | None, counts: Counter) -> bool:
         """Stream every pending file through one worker pool, in path order.
@@ -1716,7 +1752,7 @@ class ComputerLibrary:
         for _, group in groupby(pending, key=folder_key):
             local, probe = [], []
             for record in group:
-                (local if record[0]["ext"] in TAG_EXTENSIONS else probe).append(record)
+                (local if record[0]["ext"] in TAG_EXTENSIONS or record[7] else probe).append(record)
             folders.append(_FolderReads(local, probe))
 
         local_queue, probe_queue = deque(), deque()

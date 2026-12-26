@@ -51,6 +51,8 @@ _ID3_MAX_FRAMES = 4096
 # whose description was longer than that and made the next picture look like the first.
 _PICTURE_HEADER_BYTES = 64 * 1024
 _ART_COUNT_KIND = "embedded-count"
+_NO_EMBEDDED_LIMIT = 16_384
+_EMBEDDED_ABSENT = object()
 # Cover cache keys of the formats read in process carry this mark. Before it, small views
 # skipped a first picture over 1 MB and every view preferred a "front cover" picture, so a
 # cached cover could be the second picture of the file.
@@ -336,7 +338,8 @@ def _apic_span(handle, version: int, flags: int, start: int, length: int):
     return _span(handle, start + pos, length - pos)
 
 
-def _mp3_spans(handle, file_size: int) -> list:
+def _mp3_spans(handle, file_size: int, *, max_spans: int = _MAX_EMBEDDED_CANDIDATES, cancel=None,
+               deadline: float | None = None) -> list:
     spans = []
     header = handle.read(10)
     if len(header) < 10 or header[:3] != b"ID3":
@@ -365,6 +368,8 @@ def _mp3_spans(handle, file_size: int) -> list:
     key_size = 3 if version == 2 else 4
     hdr_size = 6 if version == 2 else 10
     for _ in range(_ID3_MAX_FRAMES):
+        if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+            break
         if handle.tell() + hdr_size > tag_end:
             break
         fhdr = handle.read(hdr_size)
@@ -390,7 +395,7 @@ def _mp3_spans(handle, file_size: int) -> list:
             span = _apic_span(handle, version, frame_flags, frame_start, frame_len)
             if span is not None:
                 spans.append(span)
-                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
+                if len(spans) >= max_spans:
                     break
         handle.seek(frame_end)
     return spans
@@ -424,7 +429,8 @@ def _flac_picture_span(handle, start: int, length: int):
     return _span(handle, start + pos, img_len)
 
 
-def _flac_spans(handle, file_size: int) -> list:
+def _flac_spans(handle, file_size: int, *, max_spans: int = _MAX_EMBEDDED_CANDIDATES, cancel=None,
+                deadline: float | None = None) -> list:
     spans = []
     head = handle.read(4)
     if head[:3] == b"ID3":
@@ -439,6 +445,8 @@ def _flac_spans(handle, file_size: int) -> list:
     if head != b"fLaC":
         return spans
     for _ in range(128):
+        if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+            break
         bhdr = handle.read(4)
         if len(bhdr) < 4:
             break
@@ -453,7 +461,7 @@ def _flac_spans(handle, file_size: int) -> list:
             span = _flac_picture_span(handle, block_start, blen)
             if span is not None:
                 spans.append(span)
-                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
+                if len(spans) >= max_spans:
                     break
         if last_block:
             break
@@ -485,38 +493,368 @@ def _iter_mp4_atoms(handle, start: int, end: int):
         pos = tail
 
 
-def _mp4_spans(handle, file_size: int) -> list:
+def _mp4_has_valid_atom(handle, start: int, end: int) -> bool:
+    if start + 8 > end:
+        return False
+    handle.seek(start)
+    hdr = handle.read(8)
+    if len(hdr) < 8:
+        return False
+    size, key = struct.unpack(">I4s", hdr)
+    if not all(0x20 <= byte <= 0x7E for byte in key):
+        return False
+    if size == 1:
+        if start + 16 > end:
+            return False
+        (size,) = struct.unpack(">Q", handle.read(8))
+        return 16 <= size <= end - start
+    if size == 0:
+        return True
+    return 8 <= size <= end - start
+
+
+def _mp4_collect_meta_spans(handle, meta_start: int, ctail: int, spans: list, *, max_spans: int, cancel=None,
+                            deadline: float | None = None) -> None:
+    for sub, sbody, stail in _iter_mp4_atoms(handle, meta_start, ctail):
+        if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+            return
+        if sub != b"ilst":
+            continue
+        for item, ibody, itail in _iter_mp4_atoms(handle, sbody, stail):
+            if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+                return
+            if item != b"covr":
+                continue
+            for data_key, dbody, dtail in _iter_mp4_atoms(handle, ibody, itail):
+                if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+                    return
+                if data_key != b"data" or dbody + 8 >= dtail:
+                    continue
+                span = _span(handle, dbody + 8, dtail - (dbody + 8))
+                if span is not None:
+                    spans.append(span)
+                    if len(spans) >= max_spans:
+                        return
+
+
+def _mp4_meta_spans(handle, cbody: int, ctail: int, spans: list, *, max_spans: int = _MAX_EMBEDDED_CANDIDATES,
+                    cancel=None, deadline: float | None = None) -> None:
+    if cbody + 8 > ctail:
+        return
+    # Try standard ISO/iTunes FullBox meta (4-byte version/flags) first when its
+    # child framing is valid, then fall back to legacy QuickTime meta (no 4-byte
+    # header, which may begin with `free`, `hdlr`, `ilst`, etc.).
+    before = len(spans)
+    if cbody + 12 <= ctail and _mp4_has_valid_atom(handle, cbody + 4, ctail):
+        _mp4_collect_meta_spans(handle, cbody + 4, ctail, spans, max_spans=max_spans,
+                                cancel=cancel, deadline=deadline)
+    if (len(spans) == before and _mp4_has_valid_atom(handle, cbody, ctail)
+            and (deadline is None or time.monotonic() < deadline)):
+        _mp4_collect_meta_spans(handle, cbody, ctail, spans, max_spans=max_spans,
+                                cancel=cancel, deadline=deadline)
+
+
+def _mp4_spans(handle, file_size: int, *, max_spans: int = _MAX_EMBEDDED_CANDIDATES, cancel=None,
+               deadline: float | None = None) -> list:
     spans = []
     first = handle.read(8)
-    if len(first) < 8 or first[4:8] != b"ftyp":
+    if len(first) < 8 or first[4:8] not in (b"ftyp", b"moov", b"mdat", b"free", b"wide", b"skip"):
         return spans
     for key, body, tail in _iter_mp4_atoms(handle, 0, file_size):
+        if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+            return spans
         if key != b"moov":
             continue
         for atom, abody, atail in _iter_mp4_atoms(handle, body, tail):
-            if atom != b"udta":
-                continue
-            for child, cbody, ctail in _iter_mp4_atoms(handle, abody, atail):
-                if child != b"meta" or cbody + 4 > ctail:
-                    continue
-                for sub, sbody, stail in _iter_mp4_atoms(handle, cbody + 4, ctail):
-                    if sub != b"ilst":
+            if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+                return spans
+            if atom == b"udta":
+                for child, cbody, ctail in _iter_mp4_atoms(handle, abody, atail):
+                    if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+                        return spans
+                    if child != b"meta":
                         continue
-                    for item, ibody, itail in _iter_mp4_atoms(handle, sbody, stail):
-                        if item != b"covr":
-                            continue
-                        for data_key, dbody, dtail in _iter_mp4_atoms(handle, ibody, itail):
-                            if data_key != b"data" or dbody + 8 >= dtail:
-                                continue
-                            span = _span(handle, dbody + 8, dtail - (dbody + 8))
-                            if span is not None:
-                                spans.append(span)
-                                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
-                                    return spans
+                    _mp4_meta_spans(handle, cbody, ctail, spans, max_spans=max_spans,
+                                    cancel=cancel, deadline=deadline)
+                    if len(spans) >= max_spans:
+                        return spans
+            elif atom == b"meta":
+                _mp4_meta_spans(handle, abody, atail, spans, max_spans=max_spans,
+                                cancel=cancel, deadline=deadline)
+                if len(spans) >= max_spans:
+                    return spans
     return spans
 
 
-def _ogg_spans(handle, file_size: int) -> list:
+_EBML_HEADER_ID = 0x1A45DFA3
+_EBML_SEGMENT_ID = 0x18538067
+_EBML_SEEKHEAD_ID = 0x114D9B74
+_EBML_SEEK_ID = 0x4DBB
+_EBML_SEEK_ELEM_ID = 0x53AB
+_EBML_SEEK_POS_ID = 0x53AC
+_EBML_CLUSTER_ID = 0x1F43B675
+_EBML_ATTACHMENTS_ID = 0x1941A469
+_EBML_ATTACHED_FILE_ID = 0x61A7
+_EBML_FILE_NAME_ID = 0x466E
+_EBML_FILE_DATA_ID = 0x465C
+_EBML_SEEKHEAD_BYTES = b"\x11\x4d\x9b\x74"
+_EBML_ATTACHMENTS_BYTES = b"\x19\x41\xa4\x69"
+_EBML_MAX_UNINDEXED_SCAN = 4096
+
+
+def _ebml_vint(handle, limit: int, *, mask_marker: bool) -> tuple[int, bool] | None:
+    pos = handle.tell()
+    if pos >= limit:
+        return None
+    first_byte = handle.read(1)
+    if not first_byte:
+        return None
+    first = first_byte[0]
+    if first == 0:
+        return None
+    max_len = 8 if mask_marker else 4
+    length = 1
+    mask = 0x80
+    while length <= max_len and not (first & mask):
+        length += 1
+        mask >>= 1
+    if length > max_len or pos + length > limit:
+        return None
+    rest = handle.read(length - 1) if length > 1 else b""
+    if len(rest) != length - 1:
+        return None
+    value = (first & (mask - 1)) if mask_marker else first
+    for byte in rest:
+        value = (value << 8) | byte
+    unknown = mask_marker and value == ((1 << (7 * length)) - 1)
+    return value, unknown
+
+
+def _iter_ebml_children(handle, start: int, end: int, *, max_elements: int = 256,
+                        allow_unknown: frozenset[int] = frozenset(), cancel=None,
+                        deadline: float | None = None, incomplete: list[bool] | None = None):
+    pos = start
+    iterations = 0
+    while iterations < max_elements:
+        if (pos >= end or (cancel is not None and cancel.is_set())
+                or (deadline is not None and time.monotonic() >= deadline)):
+            if incomplete is not None and pos < end:
+                incomplete[0] = True
+            return
+        iterations += 1
+        handle.seek(pos)
+        eid = _ebml_vint(handle, end, mask_marker=False)
+        if eid is None:
+            if incomplete is not None:
+                incomplete[0] = True
+            return
+        esize = _ebml_vint(handle, end, mask_marker=True)
+        if esize is None:
+            if incomplete is not None:
+                incomplete[0] = True
+            return
+        elem_id = eid[0]
+        size, unknown = esize
+        if unknown and elem_id not in allow_unknown:
+            if incomplete is not None:
+                incomplete[0] = True
+            return
+        body = handle.tell()
+        tail = end if unknown else body + size
+        if tail < body or tail > end:
+            if incomplete is not None:
+                incomplete[0] = True
+            return
+        if unknown and incomplete is not None and elem_id != _EBML_SEGMENT_ID:
+            incomplete[0] = True
+        yield elem_id, body, tail
+        if unknown:
+            return
+        if tail <= pos:
+            if incomplete is not None:
+                incomplete[0] = True
+            return
+        pos = tail
+    if incomplete is not None and pos < end:
+        incomplete[0] = True
+
+
+def _mkv_parse_seekhead(handle, start: int, end: int, *, cancel=None,
+                        deadline: float | None = None,
+                        incomplete: list[bool] | None = None) -> tuple[list[int], list[int]]:
+    attachments: list[int] = []
+    seekheads: list[int] = []
+    for elem_id, body, tail in _iter_ebml_children(handle, start, end, max_elements=64,
+                                                   cancel=cancel, deadline=deadline, incomplete=incomplete):
+        if elem_id != _EBML_SEEK_ID:
+            continue
+        seek_id = None
+        seek_pos = None
+        for child_id, cbody, ctail in _iter_ebml_children(handle, body, tail, max_elements=8,
+                                                          cancel=cancel, deadline=deadline, incomplete=incomplete):
+            length = ctail - cbody
+            if child_id == _EBML_SEEK_ELEM_ID and 1 <= length <= 4:
+                handle.seek(cbody)
+                seek_id = handle.read(length)
+            elif child_id == _EBML_SEEK_POS_ID and 0 <= length <= 8:
+                handle.seek(cbody)
+                seek_pos = int.from_bytes(handle.read(length), "big") if length else 0
+        if seek_pos is None:
+            continue
+        if seek_id == _EBML_ATTACHMENTS_BYTES:
+            attachments.append(seek_pos)
+        elif seek_id == _EBML_SEEKHEAD_BYTES:
+            seekheads.append(seek_pos)
+    return attachments, seekheads
+
+
+def _mkv_cover_rank(name: str) -> int:
+    stem = PurePosixPath(name.replace("\\", "/")).stem.casefold()
+    if not stem:
+        return 1
+    if stem in {"cover", "poster", "front", "folder"}:
+        return 0
+    if stem.startswith(("cover", "poster")) and "small" not in stem and "land" not in stem:
+        return 0
+    return 1
+
+
+def _mkv_parse_attachments(handle, start: int, end: int, ranked: list[tuple[int, int, tuple]], *,
+                           max_spans: int = _MAX_EMBEDDED_CANDIDATES, cancel=None,
+                           deadline: float | None = None,
+                           incomplete: list[bool] | None = None) -> None:
+    for elem_id, body, tail in _iter_ebml_children(handle, start, end, max_elements=256,
+                                                   cancel=cancel, deadline=deadline, incomplete=incomplete):
+        if elem_id != _EBML_ATTACHED_FILE_ID:
+            continue
+        name = ""
+        data_span = None
+        for child_id, cbody, ctail in _iter_ebml_children(handle, body, tail, max_elements=16,
+                                                          cancel=cancel, deadline=deadline, incomplete=incomplete):
+            length = ctail - cbody
+            if child_id == _EBML_FILE_NAME_ID and 0 < length <= 256:
+                handle.seek(cbody)
+                name = handle.read(length).decode("utf-8", "replace")
+            elif child_id == _EBML_FILE_DATA_ID and length >= 8:
+                data_span = (cbody, length)
+        if data_span is not None:
+            span = _span(handle, data_span[0], data_span[1])
+            if span is not None:
+                ranked.append((_mkv_cover_rank(name), len(ranked), span))
+                if len(ranked) >= max_spans:
+                    return
+
+
+def _mkv_spans(handle, file_size: int, *, max_spans: int = _MAX_EMBEDDED_CANDIDATES, cancel=None,
+               deadline: float | None = None, incomplete: list[bool] | None = None) -> list:
+    head = handle.read(4)
+    if head != b"\x1a\x45\xdf\xa3":
+        return []
+    seg_start = seg_end = None
+    for elem_id, body, tail in _iter_ebml_children(
+        handle, 0, file_size, max_elements=8, allow_unknown=frozenset({_EBML_SEGMENT_ID}),
+        cancel=cancel, deadline=deadline, incomplete=incomplete,
+    ):
+        if elem_id == _EBML_SEGMENT_ID:
+            seg_start, seg_end = body, tail
+            break
+    if seg_start is None or seg_end is None:
+        return []
+    ranked: list[tuple[int, int, tuple]] = []
+    seen_attachments: set[int] = set()
+    seen_seekheads: set[int] = set()
+    att_positions: list[int] = []
+    secondary_seekheads: list[int] = []
+    after_first_cluster = None
+
+    for elem_id, body, tail in _iter_ebml_children(
+        handle, seg_start, seg_end, max_elements=128, allow_unknown=frozenset({_EBML_CLUSTER_ID}),
+        cancel=cancel, deadline=deadline, incomplete=incomplete,
+    ):
+        if elem_id == _EBML_CLUSTER_ID:
+            if tail < seg_end:
+                after_first_cluster = tail
+            break
+        if elem_id == _EBML_ATTACHMENTS_ID:
+            seen_attachments.add(body)
+            _mkv_parse_attachments(handle, body, tail, ranked, max_spans=max_spans,
+                                   cancel=cancel, deadline=deadline, incomplete=incomplete)
+            if len(ranked) >= max_spans:
+                break
+        elif elem_id == _EBML_SEEKHEAD_ID:
+            seen_seekheads.add(body)
+            atts, heads = _mkv_parse_seekhead(handle, body, tail, cancel=cancel,
+                                              deadline=deadline, incomplete=incomplete)
+            att_positions.extend(atts)
+            secondary_seekheads.extend(heads)
+
+    if len(ranked) < max_spans:
+        if incomplete is not None and len(secondary_seekheads) > 4:
+            incomplete[0] = True
+        for rel_pos in secondary_seekheads[:4]:
+            if ((cancel is not None and cancel.is_set())
+                    or (deadline is not None and time.monotonic() >= deadline)):
+                if incomplete is not None:
+                    incomplete[0] = True
+                break
+            abs_pos = seg_start + rel_pos
+            if not (seg_start <= abs_pos < seg_end) or abs_pos in seen_seekheads:
+                continue
+            seen_seekheads.add(abs_pos)
+            for elem_id, body, tail in _iter_ebml_children(
+                handle, abs_pos, seg_end, max_elements=1, cancel=cancel, deadline=deadline,
+                incomplete=incomplete,
+            ):
+                if elem_id == _EBML_SEEKHEAD_ID and body not in seen_seekheads:
+                    seen_seekheads.add(body)
+                    atts, _ = _mkv_parse_seekhead(handle, body, tail, cancel=cancel,
+                                                  deadline=deadline, incomplete=incomplete)
+                    att_positions.extend(atts)
+                break
+
+        if incomplete is not None and len(att_positions) > 8:
+            incomplete[0] = True
+        for rel_pos in att_positions[:8]:
+            if (len(ranked) >= max_spans or (cancel is not None and cancel.is_set())
+                    or (deadline is not None and time.monotonic() >= deadline)):
+                if incomplete is not None and len(ranked) < max_spans:
+                    incomplete[0] = True
+                break
+            abs_pos = seg_start + rel_pos
+            if not (seg_start <= abs_pos < seg_end):
+                continue
+            for elem_id, body, tail in _iter_ebml_children(
+                handle, abs_pos, seg_end, max_elements=1, cancel=cancel, deadline=deadline,
+                incomplete=incomplete,
+            ):
+                if elem_id == _EBML_ATTACHMENTS_ID and body not in seen_attachments:
+                    seen_attachments.add(body)
+                    _mkv_parse_attachments(handle, body, tail, ranked, max_spans=max_spans,
+                                           cancel=cancel, deadline=deadline, incomplete=incomplete)
+                break
+
+    # Fallback for unindexed MKVs whose Attachments follow sized Clusters without a SeekHead.
+    if (not ranked and after_first_cluster is not None
+            and (cancel is None or not cancel.is_set())
+            and (deadline is None or time.monotonic() < deadline)):
+        for elem_id, body, tail in _iter_ebml_children(
+            handle, after_first_cluster, seg_end, max_elements=_EBML_MAX_UNINDEXED_SCAN,
+            allow_unknown=frozenset({_EBML_CLUSTER_ID}), cancel=cancel, deadline=deadline,
+            incomplete=incomplete,
+        ):
+            if elem_id == _EBML_ATTACHMENTS_ID and body not in seen_attachments:
+                seen_attachments.add(body)
+                _mkv_parse_attachments(handle, body, tail, ranked, max_spans=max_spans,
+                                       cancel=cancel, deadline=deadline, incomplete=incomplete)
+                if len(ranked) >= max_spans:
+                    break
+
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in ranked]
+
+
+def _ogg_spans(handle, file_size: int, *, max_spans: int = _MAX_EMBEDDED_CANDIDATES, cancel=None,
+               deadline: float | None = None) -> list:
     spans = []
     packet = bytearray()
     headers = []
@@ -525,6 +863,8 @@ def _ogg_spans(handle, file_size: int) -> list:
     # (base64 is 4/3 of the bytes) instead of skipping it and promoting the next picture.
     limit = min(file_size, (_MAX_EMBEDDED_SOURCE_BYTES * 4 // 3) + 256 * 1024)
     while handle.tell() < limit and len(headers) < 2:
+        if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+            return spans
         page = handle.read(27)
         if len(page) < 27 or page[:5] != b"OggS\0":
             return spans
@@ -532,6 +872,8 @@ def _ogg_spans(handle, file_size: int) -> list:
         if len(segs) != page[26]:
             return spans
         for seg in segs:
+            if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+                return spans
             if len(headers) >= 2:
                 break
             chunk = handle.read(seg)
@@ -561,6 +903,8 @@ def _ogg_spans(handle, file_size: int) -> list:
     (count,) = struct.unpack_from("<I", comment, pos)
     pos += 4
     for _ in range(min(count, 256)):
+        if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+            break
         if pos + 4 > len(comment):
             break
         (length,) = struct.unpack_from("<I", comment, pos)
@@ -578,13 +922,25 @@ def _ogg_spans(handle, file_size: int) -> list:
             if parsed is not None:
                 raw = parsed[1]
                 spans.append((0, len(raw), raw))
-                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
+                if len(spans) >= max_spans:
                     break
     return spans
 
 
-_SPAN_READERS = {"mp3": _mp3_spans, "flac": _flac_spans, "m4a": _mp4_spans, "m4b": _mp4_spans,
-                 "ogg": _ogg_spans, "opus": _ogg_spans}
+_SPAN_READERS = {
+    "mp3": _mp3_spans,
+    "flac": _flac_spans,
+    "m4a": _mp4_spans,
+    "m4b": _mp4_spans,
+    "mp4": _mp4_spans,
+    "m4v": _mp4_spans,
+    "mov": _mp4_spans,
+    "ogg": _ogg_spans,
+    "opus": _ogg_spans,
+    "mkv": _mkv_spans,
+    "mka": _mkv_spans,
+    "webm": _mkv_spans,
+}
 
 
 def _distinct(handle, spans) -> list:
@@ -611,10 +967,22 @@ def _embedded_ext(path: str, ext: str) -> str | None:
     return ext if ext in _SPAN_READERS else None
 
 
-def _with_embedded(path: str, ext: str, use):
-    """Call use(handle, spans) with the file's distinct pictures, or return None when it has none we can read."""
+def _read_spans(ext: str, handle, file_size: int, *, first_only: bool = False, cancel=None,
+                deadline: float | None = None, incomplete: list[bool] | None = None) -> list:
+    reader = _SPAN_READERS[ext]
+    max_spans = 1 if first_only else _MAX_EMBEDDED_CANDIDATES
+    if reader is _mkv_spans:
+        return reader(handle, file_size, max_spans=max_spans, cancel=cancel,
+                      deadline=deadline, incomplete=incomplete)
+    return reader(handle, file_size, max_spans=max_spans, cancel=cancel, deadline=deadline)
+
+
+def _with_embedded(path: str, ext: str, use, *, deduplicate: bool = True, first_only: bool = False, cancel=None,
+                   deadline: float | None = None, on_confirmed_empty=None):
+    """Call use(handle, spans) with the file's pictures, or return None when it has none we can read."""
     ext = _embedded_ext(path, ext)
-    if ext is None:
+    if (ext is None or (cancel is not None and cancel.is_set())
+            or (deadline is not None and time.monotonic() >= deadline)):
         return None
     try:
         info = os.lstat(path)
@@ -628,20 +996,29 @@ def _with_embedded(path: str, ext: str, use):
                     or opened.st_dev != info.st_dev or opened.st_ino != info.st_ino
                     or opened.st_size != info.st_size):
                 return None
+            incomplete = [False] if on_confirmed_empty is not None else None
             try:
-                spans = _distinct(handle, _SPAN_READERS[ext](handle, opened.st_size))
+                raw_spans = _read_spans(ext, handle, opened.st_size, first_only=first_only,
+                                        cancel=cancel, deadline=deadline, incomplete=incomplete)
+                if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+                    return None
+                spans = _distinct(handle, raw_spans) if deduplicate else raw_spans
             except (ValueError, struct.error):
                 return None
-            return use(handle, spans) if spans else None
+            if not spans:
+                return None if (incomplete is not None and incomplete[0]) else on_confirmed_empty
+            return use(handle, spans)
     except OSError:
         return None
 
 
-def embedded_picture(path: str, ext: str, index: int = 0) -> tuple[int, bytes | None, str | None] | None:
+def embedded_picture(path: str, ext: str, index: int = 0, *,
+                     confirm_empty: bool = False) -> tuple[int, bytes | None, str | None] | object | None:
     """(count, picture, content type) for embedded picture `index` (0 = first in the file).
 
-    The picture is None when the file holds fewer pictures. None when the file holds no picture
-    this reader understands (FFmpeg may still find one).
+    The picture is None when the file holds fewer pictures. None when the file could not be read
+    (or, when confirm_empty=False, holds no picture this reader understands). When confirm_empty=True,
+    returns _EMBEDDED_ABSENT only when the file was read cleanly and confirmed to hold no picture.
     """
     def pick(handle, spans):
         if not 0 <= index < len(spans):
@@ -651,12 +1028,21 @@ def embedded_picture(path: str, ext: str, index: int = 0) -> tuple[int, bytes | 
         if len(data) != spans[index][1] or content_type is None:
             return None
         return len(spans), data, content_type
-    return _with_embedded(path, ext, pick)
+    return _with_embedded(path, ext, pick, on_confirmed_empty=_EMBEDDED_ABSENT if confirm_empty else None)
 
 
 def embedded_picture_count(path: str, ext: str) -> int:
     """How many distinct embedded pictures the file holds (0 when none can be read)."""
     return _with_embedded(path, ext, lambda _handle, spans: len(spans)) or 0
+
+
+def has_embedded_picture(path: str, ext: str = "", *, cancel=None, deadline: float | None = None) -> bool:
+    """Whether the file holds at least one readable embedded JPEG, PNG, or WebP picture.
+
+    Stops at the first verified picture header without hashing or reading full picture payloads.
+    """
+    return bool(_with_embedded(path, ext, lambda _handle, spans: bool(spans),
+                               deduplicate=False, first_only=True, cancel=cancel, deadline=deadline))
 
 
 def extract_embedded_images(path: str, ext: str = "") -> list[tuple[bytes, str]]:
@@ -835,6 +1221,7 @@ class ComputerArt:
         self._active: set[str] = set()
         self._waiting: deque[object] = deque()
         self._failures: OrderedDict[str, float] = OrderedDict()
+        self._no_embedded: OrderedDict[str, None] = OrderedDict()
         self._purge_gen = 0
         self._trim_thread: threading.Thread | None = None
         self._trim_pending = False
@@ -854,8 +1241,11 @@ class ComputerArt:
             raise _no_art()
         entry, folder = result
         if index:
-            # Only the file's own embedded pictures have a number above 0.
-            has_pictures = entry.get("has_cover") and _entry_embedded_ext(entry)
+            # Only the file's own embedded pictures have a number above 0. Allow legacy video rows
+            # whose embedded WebP/cover was served implicitly before a rescan updated has_cover.
+            has_pictures = _entry_embedded_ext(entry) and (
+                entry.get("has_cover") or (entry.get("kind") == "video" and not entry.get("art"))
+            )
             sources = ((entry, "cover", entry["rel"], False),) if has_pictures else ()
         elif folder_depth is None:
             sources = ((entry, source, rel, False) for source, rel in _file_sources(entry))
@@ -918,57 +1308,100 @@ class ComputerArt:
             if source == "sidecar":
                 sidecars.add(rel)
             embedded = source == "cover" and _entry_embedded_ext(entry) is not None
+            implicit_embedded = (
+                source == "frame" and not entry.get("has_cover") and not entry.get("art")
+                and _entry_embedded_ext(entry) is not None
+            )
             stamp = _stamp(path)
             key = None
+            cover_key = None
+            cached_frame = None
+            skip_implicit = False
             if stamp is not None:
+                if implicit_embedded:
+                    cover_key = self._fingerprint(
+                        entry, "cover", rel, path, large, folder_scope, stamp=stamp, index=0
+                    )[0]
+                    found_cover = self._cached_any(cover_key)
+                    if found_cover is not None:
+                        count = None
+                        if want_count:
+                            count = embedded_picture_count(path, entry.get("ext") or "")
+                            if count:
+                                self._remember_count(cover_key, count, purge_gen)
+                            else:
+                                count = self._stored_count(cover_key)
+                        return _answer(*found_cover, counted(count))
+                    skip_implicit = self._has_no_embedded_marker(cover_key) or self._failed(cover_key)
                 key = self._fingerprint(entry, source, rel, path, large, folder_scope, stamp=stamp, index=index)[0]
                 found = self._cached_any(key)
                 if found is not None:
-                    if source == "sidecar":
-                        self._point(entry, rel, large, key + _CACHE_SUFFIX[found[1]], stamp, purge_gen)
-                    count = None
-                    if want_count and embedded:
-                        # Count from the file when it is here, and remember it for a later visit.
-                        count = embedded_picture_count(path, entry.get("ext") or "")
-                        if count and key is not None:
-                            self._remember_count(key, count, purge_gen)
-                        elif key is not None:
-                            count = self._stored_count(key)
-                    return _answer(*found, counted(count))
+                    if implicit_embedded and not skip_implicit:
+                        # An upgraded legacy video may already have a cached frame from before WebP
+                        # detection existed: check once for an embedded cover before serving the frame.
+                        cached_frame = found
+                    else:
+                        if source == "sidecar":
+                            self._point(entry, rel, large, key + _CACHE_SUFFIX[found[1]], stamp, purge_gen)
+                        count = None
+                        if want_count and embedded:
+                            # Count from the file when it is here, and remember it for a later visit.
+                            count = embedded_picture_count(path, entry.get("ext") or "")
+                            if count and key is not None:
+                                self._remember_count(key, count, purge_gen)
+                            elif key is not None:
+                                count = self._stored_count(key)
+                        return _answer(*found, counted(count))
             direct_limit = _MAX_IMAGE_BYTES if large else _DIRECT_IMAGE_MAX_BYTES
-            if embedded:
-                picked = embedded_picture(path, entry.get("ext") or "", index)
-                if picked is None and index:
+            if embedded or (implicit_embedded and not skip_implicit):
+                art_key = cover_key if implicit_embedded else key
+                picked = embedded_picture(
+                    path, entry.get("ext") or "", 0 if implicit_embedded else index,
+                    confirm_empty=implicit_embedded,
+                )
+                if picked is _EMBEDDED_ABSENT:
+                    if implicit_embedded and art_key is not None and _stamp(path) == stamp:
+                        self._remember_no_embedded(art_key, purge_gen)
+                    picked = None
+                elif picked is None and index:
                     raise _no_art()
                 if picked is not None:
                     count, data, content_type = picked
                     if data is None:
-                        raise _no_art()
-                    # Same checks as a sidecar: still image, pixel cap, and this view's size.
-                    # A picture that fails is shrunk from these bytes, never swapped for a later one.
-                    png_limit = direct_limit if large else _DIRECT_PNG_MAX_BYTES
-                    if _direct_image_type(data, limit=direct_limit, png_limit=png_limit) != content_type:
-                        if not checked_ffmpeg:
-                            executable = self._ffmpeg()
-                            checked_ffmpeg = True
-                        shrunk = None
-                        if executable and key is not None and content_type in _CACHE_SUFFIX:
-                            shrunk = self._shrink(executable, entry, data, content_type, key, large,
-                                                  client_gone, purge_gen)
-                        if shrunk is not None:
-                            self._remember_count(key, count, purge_gen)
-                            return _answer(shrunk, "image/jpeg", counted(count))
-                        if _direct_image_type(data, limit=_MAX_IMAGE_BYTES, png_limit=_MAX_IMAGE_BYTES) != content_type:
-                            # Not a still image we can hand out. A numbered request has no other
-                            # picture to offer; picture 0 may still fall through to a sidecar.
-                            if index:
-                                raise _no_art()
-                            continue
-                    if key is not None and _stamp(path) == stamp:
-                        self._store(key + _CACHE_SUFFIX[content_type], data, purge_gen)
-                    if key is not None:
-                        self._remember_count(key, count, purge_gen)
-                    return _answer(data, content_type, counted(count))
+                        if index:
+                            raise _no_art()
+                    else:
+                        # Same checks as a sidecar: still image, pixel cap, and this view's size.
+                        # A picture that fails is shrunk from these bytes, never swapped for a later one.
+                        # Implicit embedded covers use cover_key so a shrink failure never poisons frame fallback.
+                        png_limit = direct_limit if large else _DIRECT_PNG_MAX_BYTES
+                        if _direct_image_type(data, limit=direct_limit, png_limit=png_limit) != content_type:
+                            if not checked_ffmpeg:
+                                executable = self._ffmpeg()
+                                checked_ffmpeg = True
+                            shrunk = None
+                            if executable and art_key is not None and content_type in _CACHE_SUFFIX:
+                                shrunk = self._shrink(executable, entry, data, content_type, art_key, large,
+                                                      client_gone, purge_gen)
+                            if shrunk is not None:
+                                self._remember_count(art_key, count, purge_gen)
+                                return _answer(shrunk, "image/jpeg", counted(count))
+                            if _direct_image_type(data, limit=_MAX_IMAGE_BYTES, png_limit=_MAX_IMAGE_BYTES) != content_type:
+                                # Not a still image we can hand out. A numbered request has no other
+                                # picture to offer; picture 0 may still fall through to a sidecar or frame.
+                                if index:
+                                    raise _no_art()
+                                if embedded:
+                                    continue
+                                data = None
+                        if data is not None:
+                            if art_key is not None and _stamp(path) == stamp:
+                                self._store(art_key + _CACHE_SUFFIX[content_type], data, purge_gen)
+                            if art_key is not None:
+                                self._remember_count(art_key, count, purge_gen)
+                            return _answer(data, content_type, counted(count))
+            if cached_frame is not None:
+                return _answer(*cached_frame, counted())
             elif source == "sidecar" and self._runner is _run_ffmpeg:
                 try:
                     data = _image_bytes(path, limit=direct_limit)
@@ -1017,6 +1450,7 @@ class ComputerArt:
         with self._condition:
             self._purge_gen += 1
             self._failures.clear()
+            self._no_embedded.clear()
         removed = 0
         if remove_files:
             try:
@@ -1106,6 +1540,11 @@ class ComputerArt:
                         if found is not None:
                             return found[0], found[1], None
             return None
+        if (source == "frame" and index == 0 and not entry.get("has_cover") and not entry.get("art")
+                and _entry_embedded_ext(entry)):
+            cached_cover = self._offline(entry, "cover", rel, large, folder_scope, index=0)
+            if cached_cover is not None:
+                return cached_cover
         # The index already holds the size and time the cache key was made from.
         stamp = (entry.get("size"), entry.get("mtime"))
         if not all(type(value) is int for value in stamp):
@@ -1211,6 +1650,22 @@ class ComputerArt:
         if type(count) is not int or not 1 <= count <= _MAX_EMBEDDED_IMAGES:
             return None
         return count
+
+    def _has_no_embedded_marker(self, key: str) -> bool:
+        with self._condition:
+            if key not in self._no_embedded:
+                return False
+            self._no_embedded.move_to_end(key)
+            return True
+
+    def _remember_no_embedded(self, key: str, purge_gen: int) -> None:
+        with self._condition:
+            if self._purge_gen != purge_gen or self._cancel.is_set():
+                return
+            self._no_embedded[key] = None
+            self._no_embedded.move_to_end(key)
+            while len(self._no_embedded) > _NO_EMBEDDED_LIMIT:
+                self._no_embedded.popitem(last=False)
 
     def _remember_count(self, key: str, count: int, purge_gen: int) -> None:
         """Keep how many embedded pictures the file had next to the cached cover."""

@@ -362,3 +362,31 @@ class FastAudioTagsTests(unittest.TestCase):
         path = self.file("Hybrid.flac", data)
         # Leading ID3 APIC + Vorbis comments must fall back to None (ffprobe) so embedded cover is never dropped.
         self.assertIsNone(read_tags(path, "flac"))
+
+    def test_mp4_and_id3_recognize_embedded_webp_cover(self):
+        import worldmedia_computer_tags as tags_mod
+
+        webp = b"RIFF\x1c\x00\x00\x00WEBPVP8L\x0f\x00\x00\x00\x2f\x01\x40\x00\x00"
+
+        def atom(tag, payload):
+            return pack(">I4s", 8 + len(payload), tag) + payload
+
+        for data_type in (0, 28):
+            with self.subTest(data_type=data_type):
+                trak = atom(b"trak", atom(b"mdia", atom(b"hdlr", b"\x00" * 8 + b"soun")))
+                covr = atom(b"covr", atom(b"data", pack(">II", data_type, 0) + webp))
+                udta = atom(b"udta", atom(b"meta", b"\x00\x00\x00\x00" + atom(b"ilst", covr)))
+                raw = atom(b"ftyp", b"M4A \x00\x00\x00\x00") + atom(b"moov", trak + udta) + atom(b"mdat", b"\x00" * 16)
+                path = self.file(f"CoverType{data_type}.m4a", raw)
+                with open(path, "rb") as handle:
+                    cover, _meta = tags_mod._mp4(tags_mod._MediaFile(handle, None))
+                self.assertTrue(cover)
+
+        apic = (b"APIC", b"\0\0\x03\0" + webp)
+        raw_mp3 = id3(apic)
+        path = self.file("WebpApic.mp3", raw_mp3)
+        with open(path, "rb") as handle:
+            mf = tags_mod._MediaFile(handle, None)
+            end, ver = tags_mod._id3_header(mf, mf.size)
+            _meta, cover = tags_mod._id3_tags(mf, end, ver)
+        self.assertTrue(cover)
