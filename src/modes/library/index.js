@@ -22,6 +22,7 @@
 import { subscribe, getState } from '../../lib/state.js';
 import { registerBrokenNextProvider } from '../../lib/player.js';
 import { subscribeComputerLibrary, getComputerLibrary } from '../../lib/computer-library.js';
+import { COMPUTER_LOCK_EVENT, isComputerMediaLocked } from '../../lib/computer-lock.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import { view, renderedIds, thumbHydration } from './state.js';
 import { buildShell, disconnectShellObservers } from './shell.js';
@@ -63,7 +64,7 @@ const subs = [];
 // tabsShown decides whether the panel offers "Show in Computer".
 const LIBRARY_SETTING_KEYS = new Set([
   'enabledSources', 'showExplicitContent', 'favoritesSort', 'libraryCardSize',
-  'hideFavoriteMoveButtons', 'showTechnicalDetails', 'tabsShown',
+  'hideFavoriteMoveButtons', 'showTechnicalDetails', 'tabsShown', 'computerMediaLock',
 ]);
 
 function tearDown() {
@@ -113,6 +114,7 @@ function tryNext() {
 
 // Use the same selection and window shift as a sidebar click and a favorite move.
 export function locateStation({ item, source, playlistId }) {
+  if (isComputerItem(item) && isComputerMediaLocked(getState().settings)) return;
   const personal = view.personalFilters[source];
   if (playlistId) view.playlistId = playlistId;
   const target = !personal && getState().settings.enabledSources[source] === false ? 'all' : source;
@@ -209,7 +211,21 @@ export function renderLibrary(host, { showInComputer } = {}) {
   reconcileEnabledSources();
   let snapshot = getComputerLibrary();
   view.currentId = getState().currentItem?.id || null;
-  updateComputerHits(snapshot);
+  let computerLocked;
+  function syncComputerAccess() {
+    computerLocked = isComputerMediaLocked(getState().settings);
+    updateComputerHits(snapshot);
+    // A selection can also survive leaving Library and locking in another tab.
+    if (computerLocked && view.detailItemId?.startsWith('computer:')) closeDetail();
+    if (computerLocked && isComputerItem(view.locatedStation)) view.locatedStation = null;
+  }
+  syncComputerAccess();
+  subs.push(subscribe(COMPUTER_LOCK_EVENT, () => {
+    // Saving a new lock already refreshed the grid through settings-change.
+    if (computerLocked === isComputerMediaLocked(getState().settings)) return;
+    syncComputerAccess();
+    renderResults(); renderStatus(); updateSidebarCounts(); updateSentinelStatus();
+  }));
   subs.push(subscribeComputerLibrary((next) => {
     const movesChanged = next.moved !== snapshot.moved;
     const artChanged = next.artGeneration !== snapshot.artGeneration;
@@ -312,6 +328,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
     // alone. Without a list of changed keys the Library rebuilds as before.
     if (Array.isArray(changedKeys) && changedKeys.length > 0
       && !changedKeys.some((key) => LIBRARY_SETTING_KEYS.has(key))) return;
+    if (!changedKeys?.length || changedKeys.includes('computerMediaLock')) syncComputerAccess();
     const nextPreference = settings.showExplicitContent === true;
     const contentChanged = view.contentPreference !== nextPreference;
     const priorPreference = view.contentPreference;

@@ -49,6 +49,7 @@ _CONTROL_FIELDS = {
     "picture": frozenset({"picture"}),
     "volume": frozenset({"value"}),
     "mute": frozenset({"muted"}),
+    "flip_h": frozenset({"flipped"}),
     "speed": frozenset({"speed"}),
     "audio_track": frozenset({"id"}),
     "sub_track": frozenset({"id"}),
@@ -230,6 +231,11 @@ class MpvVideoHost:
         self._panel_factory = panel_factory or create_video_panel
         self.operation_lock = threading.RLock()
         self._lock = threading.RLock()
+        self._active_client: str | None = None
+        self._active_epoch = 0
+        self._active_seq = 0
+        self._retired_clients: set[str] = set()
+        self._command_token = object()
         self._window = None
         self._form = None
         self._panel = None
@@ -335,19 +341,69 @@ class MpvVideoHost:
         self._ui(lambda: self._apply_bounds_on_ui(*parsed))
         return self.status()
 
+    def current_load_gen(self) -> int:
+        return self._player.current_load_gen()
+
+    def _retire_client_locked(self, client_id: str) -> None:
+        if len(self._retired_clients) >= 64:
+            self._retired_clients.pop()
+        self._retired_clients.add(client_id)
+
+    def _is_command_seq_stale_locked(self, client_id: str | None, seq: int | None) -> bool:
+        if client_id is not None and client_id != self._active_client:
+            return client_id in self._retired_clients or int(client_id.partition("-")[0]) < self._active_epoch
+        return seq is not None and seq <= self._active_seq
+
+    def _claim_command_seq_locked(self, client_id: str | None, seq: int | None) -> bool:
+        if self._is_command_seq_stale_locked(client_id, seq):
+            return False
+        if client_id is not None and client_id != self._active_client:
+            epoch = int(client_id.partition("-")[0])
+            if self._active_client is not None:
+                self._retire_client_locked(self._active_client)
+            self._active_client = client_id
+            self._active_epoch = epoch
+            self._active_seq = seq or 0
+        elif seq is not None:
+            self._active_seq = seq
+        # Identity also distinguishes successive commands with omitted headers.
+        self._command_token = object()
+        return True
+
+    def cancel_load(self, seq: int | None = None, *, client_id: str | None = None) -> object | None:
+        with self._lock:
+            if not self._claim_command_seq_locked(client_id, seq):
+                return None
+            self._player.cancel_load()
+            self._accept_bounds = False
+            return self._command_token
+
     def load_computer_file(
         self,
         computer_folders,
         item_id: object,
         *,
+        load_gen: int | None = None,
+        client_id: str | None = None,
+        seq: int | None = None,
         start_seconds: object = 0.0,
         paused: object = False,
         volume: object = None,
         muted: object = None,
+        flip_h: bool | None = None,
         picture: object = None,
         keep_awake: object = None,
         bounds: object = None,
     ) -> dict:
+        with self._lock:
+            # Only unsequenced callers depend on arrival order before operation_lock.
+            # A newer sequence can legitimately overtake a waiting stop.
+            if seq is None and load_gen is not None and load_gen != self.current_load_gen():
+                return {"active": False, "playing": False, "cancelled": True}
+            if self._is_command_seq_stale_locked(client_id, seq):
+                return {"active": False, "playing": False, "cancelled": True}
+            load_gen = self.current_load_gen()
+
         parsed_bounds = None
         if bounds is not None:
             parsed_bounds = self._parse_bounds_mapping(bounds)
@@ -358,6 +414,8 @@ class MpvVideoHost:
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Pause flag is invalid.")
         volume_value = None if volume is None else self._volume_value(volume)
         muted_value = None if muted is None else self._mute_value(muted)
+        if flip_h is not None and not isinstance(flip_h, bool):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Flip flag is invalid.")
         if keep_awake is not None and not isinstance(keep_awake, bool):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Keep-awake flag is invalid.")
         self._validate_picture(picture)
@@ -370,30 +428,53 @@ class MpvVideoHost:
                 "MPV_HOST_UNAVAILABLE",
                 "Embedded mpv is only available in the desktop window.",
             )
-        wid = self._wid
+        with self._lock:
+            wid = self._wid
+            if not wid or self._closing:
+                raise ApiError(HTTPStatus.CONFLICT, "MPV_HOST_UNAVAILABLE", "The video window is closing.")
+            # Validation must not supersede a stop waiting for operation_lock.
+            if seq is None and load_gen != self.current_load_gen():
+                return {"active": False, "playing": False, "cancelled": True}
+            if not self._claim_command_seq_locked(client_id, seq):
+                return {"active": False, "playing": False, "cancelled": True}
+            load_token = self._command_token
+            load_gen = self.current_load_gen()
+
+        def cancelled_status():
+            with self._lock:
+                if load_token is not self._command_token or load_gen != self.current_load_gen():
+                    return {"active": False, "playing": False, "cancelled": True}
+                return None
+
         self._cancel_click_timer()
-        if not wid or self._closing:
-            raise ApiError(HTTPStatus.CONFLICT, "MPV_HOST_UNAVAILABLE", "The video window is closing.")
         self._hide_playback()
+        if cancelled := cancelled_status():
+            return cancelled
         self._call_player(lambda: self._player.ensure_started(wid=wid))
+        if cancelled := cancelled_status():
+            return cancelled
         self._call_player(lambda: self._player.load(
             media,
+            load_gen=load_gen,
             start_seconds=start,
             paused=paused,
             volume=volume_value,
             muted=muted_value,
+            flip_h=flip_h,
             picture=picture,
             keep_awake=keep_awake,
             external_subtitles=subtitles,
         ))
         with self._lock:
+            if cancelled := cancelled_status():
+                return cancelled
             self._item_id = entry_id
             self._accept_bounds = not self._closing
         if parsed_bounds is not None:
             self._ui(lambda: self._apply_bounds_on_ui(*parsed_bounds))
         return self.status()
 
-    def control(self, action: object, **params) -> dict:
+    def control(self, action: object, *, stop_token: object | None = None, **params) -> dict:
         if not isinstance(action, str):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_MPV_ACTION", "Unknown mpv action.")
         name = action.strip().lower()
@@ -409,6 +490,10 @@ class MpvVideoHost:
         elif name == "toggle_pause":
             self._toggle_playback()
         elif name == "stop":
+            with self._lock:
+                # Another load may have won operation_lock after we cancelled.
+                if stop_token is not None and stop_token is not self._command_token:
+                    return self.status()
             self._cancel_click_timer()
             self._hide_playback()
             try:
@@ -427,6 +512,10 @@ class MpvVideoHost:
             if seconds < 0:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Seek position is invalid.")
             self._call_player(lambda: self._player.seek(seconds))
+        elif name == "flip_h":
+            if not isinstance(params.get("flipped"), bool):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Flip flag is invalid.")
+            self._call_player(lambda: self._player.set_flip_h(params["flipped"]))
         elif name == "picture":
             if not isinstance(params.get("picture"), dict):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Picture settings are invalid.")

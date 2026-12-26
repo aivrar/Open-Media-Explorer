@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.98. Learn to install the app, browse ten public sources,
+It covers version 0.2.99. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,20 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.98
+## New in 0.2.16 to 0.2.99
+
+- **Computer Lock Fix, Video Flip & ±10s Skip, Seamless Song Art, Startup Update Check & Inline/Compact Folder Layouts (v0.2.99):**
+  Fixed the Computer PIN/password unlock gate overlay and added a direct
+  **Unlock** button in **Settings -> Content**. Added optional horizontal video
+  flip and `-10s` / `+10s` skip buttons in the bottom player bar (with
+  **Settings -> Playback** toggles) across HTML5, embedded MPV, and Browser
+  playback. Eliminated station-logo flashes between Now Playing Song Art
+  transitions across both **Main cover** and **Beside info** placements. Added
+  an opt-in **Check for updates on open** switch under **Settings -> About**
+  with a clickable topbar update pill. Added **`Inline`**, **`Compact bar`**,
+  and **`Top cards`** subfolder layout options for mixed Computer folders so
+  subfolders sit cleanly inline in Grid/Large thumbnails or on a thin wrapping
+  bar with zero wasted right-hand space.
 
 - **Embedded WebP Cover Art, Reliable Folder Rescans & Tighter Grid Layout (v0.2.98):**
   Added embedded WebP cover detection and extraction across MKV/MKA/WebM,

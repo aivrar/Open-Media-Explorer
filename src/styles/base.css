@@ -497,6 +497,43 @@ html, body {
   gap: var(--topbar-gap);
 }
 
+.topbar-update-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--topbar-control-height);
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.topbar-update-btn[hidden] { display: none; }
+.topbar-update-btn:hover { border-color: var(--accent); }
+.topbar-update-dot,
+#settings-btn.has-update::after {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+#settings-btn.has-update { position: relative; }
+#settings-btn.has-update::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  inset-inline-end: 2px;
+  box-shadow: 0 0 0 1px var(--chrome);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .topbar-update-dot, #settings-btn.has-update::after { border: 2px solid ButtonText; }
+}
+
 /* Keep seven tabs beside the brand and the full Sleep countdown down to
    1081 px. The strip scrolls if the font needs more room. */
 @media (min-width: 1081px) and (max-width: 1240px) {
@@ -1134,6 +1171,17 @@ html, body {
 .player-btn:hover { background: var(--bg-elev-3); }
 .player-btn:active { filter: brightness(0.92); }
 
+.player-skip-btn { width: 34px; height: 38px; flex: none; }
+.player-skip-btn svg { flex: none; }
+.player-skip-btn text { font: 700 10px Arial, sans-serif; }
+.player-skip-btn:disabled { opacity: 0.4; cursor: default; }
+.player-flip-btn { width: 34px; height: 36px; flex: none; }
+.player-flip-btn[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
 /* A station or stream connecting (player.js syncPlaybackUi sets
    #player-bar.is-connecting): a thin ring turns around Play and
    the source line starts "Loading... ". Both wait 250ms, so a stream that
@@ -1740,6 +1788,37 @@ html, body {
 .video-dock video.video-fit-zoom-125 { object-view-box: inset(10%); }
 .video-dock video.video-fit-zoom-133 { object-view-box: inset(12.40602%); }
 
+#video-el.is-flipped-x { scale: -1 1; }
+
+.video-flip-cues {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
+  z-index: 1;
+  pointer-events: none;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.video-flip-cues[hidden], .video-flip-cues:empty, #app.is-mpv .video-flip-cues { display: none; }
+.video-flip-cue-line {
+  max-width: 100%;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: white;
+  background: rgb(0 0 0 / 78%);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: sans-serif;
+  font-weight: 600;
+  text-shadow: 0 1px 2px black;
+}
+
 /* Keep the native controls and confine their scrim to the control row. */
 #video-el::cue {
   color: white;
@@ -1792,7 +1871,7 @@ html, body {
 .video-size-btn .icon-smaller,
 .video-size-btn[aria-pressed="true"] .icon-larger { display: none; }
 .video-size-btn[aria-pressed="true"] .icon-smaller { display: block; }
-.video-dock video[hidden] + .video-size-btn { display: none; }
+.video-dock video[hidden] ~ .video-size-btn { display: none; }
 /* Full screen and Commercial sit beside the size button, over the veil. */
 .video-dock-pos-btn,
 .video-fullscreen-btn,
@@ -2085,6 +2164,14 @@ html, body {
 .player-progress > #player-time { grid-column: 2; grid-row: 1; }
 .player-progress > #player-dur { grid-column: 4; grid-row: 1; }
 
+.player-progress:has(> #player-flip:not([hidden])) {
+  grid-template-columns: auto auto auto minmax(96px, 1fr) auto;
+}
+.player-progress > #player-flip { grid-column: 2; grid-row: 1; }
+.player-progress:has(> #player-flip:not([hidden])) > #player-time { grid-column: 3; }
+.player-progress:has(> #player-flip:not([hidden])) > :is(#player-waveform, #player-seek) { grid-column: 4; }
+.player-progress:has(> #player-flip:not([hidden])) > #player-dur { grid-column: 5; }
+
 .player-waveform {
   grid-column: 3;
   grid-row: 1;
@@ -2218,6 +2305,9 @@ button.duration-toggle:focus-visible {
 }
 .player-time { flex: none; }
 .player-progress:has(#player-seek.is-live) { grid-template-columns: auto auto; }
+.player-progress:has(#player-seek.is-live):has(> #player-flip:not([hidden])) {
+  grid-template-columns: auto auto auto;
+}
 .player-progress:has(#player-seek.is-live) > :is(#player-seek, #player-dur) { display: none; }
 .player-progress:has(#player-seek.is-live) > #player-waveform { display: none; }
 .player-progress:has(#player-seek.is-live) > #player-time {
@@ -3215,6 +3305,11 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   vertical-align: -2px;
 }
 
+/* Keep the Settings dot when there is only room for the icon controls. */
+@media (max-width: 360px) {
+  .topbar-update-btn { display: none; }
+}
+
 /* Scrollbar (WebKit only - KHTMLs use system) */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--slider-track, var(--bg-elev-3)); border-radius: 6px; border: 2px solid var(--bg); }
@@ -3241,6 +3336,8 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 
 @media (max-width: 560px) {
 
+  .topbar-update-label { display: none; }
+  .topbar-update-btn { padding: 0 8px; }
   .sleep-timer label { min-width: 0; }
   .sleep-timer label span { display: none; }
   .mode-btn {
@@ -3281,12 +3378,51 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   .player-action-label { display: none; }
 }
 
+/* The live badge uses two IDs, so match both when hiding compact clocks. */
+.player-bar:is([data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-progress:has(#player-seek.is-live) > #player-time {
+  display: none;
+}
+
+/* Without the meter, flip takes its slot instead of adding an empty track. */
+:is(
+  .player-progress:has(> #player-meter[hidden]),
+  .player-bar:is([data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-progress
+):has(> #player-flip:not([hidden])) {
+  grid-template-columns: auto auto minmax(96px, 1fr) auto;
+  & > #player-flip { grid-column: 1; }
+  & > #player-time { grid-column: 2; }
+  & > :is(#player-waveform, #player-seek) { grid-column: 3; }
+  & > #player-dur { grid-column: 4; }
+  &:has(#player-seek.is-live) { grid-template-columns: auto auto; }
+}
+.player-bar:is([data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-progress:has(> #player-flip:not([hidden])):has(#player-meter) {
+  grid-template-columns: auto minmax(96px, 1fr);
+  & > :is(#player-waveform, #player-seek) { grid-column: 2; }
+  &:has(#player-seek.is-live) { grid-template-columns: auto; }
+}
+
+/* Drop the leading column and gap when neither the meter nor flip is shown. */
+:where(
+  .player-progress:has(> #player-meter[hidden]),
+  .player-bar:is([data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-progress
+):has(> #player-flip[hidden]) {
+  grid-template-columns: auto minmax(96px, 1fr) auto;
+  & > #player-time { grid-column: 1; }
+  & > :is(#player-waveform, #player-seek) { grid-column: 2; }
+  & > #player-dur { grid-column: 3; }
+  &:has(#player-seek.is-live) { grid-template-columns: auto; }
+}
+:where(.player-bar:is([data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"])) .player-progress:has(> #player-flip[hidden]) {
+  grid-template-columns: minmax(96px, 1fr);
+  & > :is(#player-waveform, #player-seek) { grid-column: 1; }
+}
+
 /* With no live progress controls, remove that grid track and its gap. */
-.player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
+.player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(:where(#player-flip[hidden])) {
   grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto;
   grid-template-areas: "meta controls actions volume";
 }
-.player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) .player-progress { display: none; }
+.player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) .player-progress:has(> #player-flip[hidden]) { display: none; }
 
 /* Intrinsic width includes the currently visible capture, part and Picture
    buttons. Only the title track needs an explicit measuring width. */
@@ -3294,7 +3430,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   width: max-content;
   grid-template-columns: var(--player-meta-min) repeat(4, max-content);
 }
-#player-bar[data-measuring]:has(#player-seek.is-live):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
+#player-bar[data-measuring]:has(#player-seek.is-live):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(#player-flip[hidden]) {
   grid-template-columns: var(--player-meta-min) repeat(3, max-content);
 }
 #app.has-player:has(.player-bar[data-fit="stack"]),
@@ -3304,6 +3440,11 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   grid-template-areas: "primary primary primary" "actions progress volume";
   grid-template-rows: 56px 36px;
   gap: 8px;
+}
+#player-bar[data-fit="stack"]:has(#player-seek.is-live):has(#player-flip[hidden]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "primary primary" "actions volume";
+  & .player-progress { display: none; }
 }
 .player-bar[data-fit="stack"] .player-primary { display: flex; }
 .player-bar[data-fit="stack"] .player-actions { overflow-x: auto; }

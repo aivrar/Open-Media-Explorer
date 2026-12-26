@@ -240,7 +240,12 @@ export function dedupeTrackCues(track) {
   return toRemove.size;
 }
 
-export function createStreamCaptions(video, { onChoices = () => {}, onSelect = () => {} } = {}) {
+export function createStreamCaptions(video, { onChoices = () => {}, onSelect = () => {}, isMirrored = () => false } = {}) {
+  const isShowing = entry => entry.track.mode === 'showing' || isMirrored(entry.track);
+  function applyTrackMode(entry, chosen) {
+    const want = entry === chosen ? (isMirrored(entry.track) ? 'hidden' : 'showing') : 'disabled';
+    if (entry.track.mode !== want) entry.track.mode = want;
+  }
   let active = false;
   let hls = null;
   let dash = null;
@@ -320,16 +325,14 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
     try {
       const chosen = entries.find((entry) => entry.id === selectedId) || null;
       for (const entry of entries) {
-        const want = chosen === entry ? 'showing' : 'disabled';
-        if (entry.track.mode !== want) entry.track.mode = want;
+        applyTrackMode(entry, chosen);
       }
       if (hls) {
         if (chosen && chosen.hlsIndex >= 0) {
           hls.subtitleDisplay = true;
           if (hls.subtitleTrack !== chosen.hlsIndex) hls.subtitleTrack = chosen.hlsIndex;
           for (const entry of entries) {
-            const want = chosen === entry ? 'showing' : 'disabled';
-            if (entry.track.mode !== want) entry.track.mode = want;
+            applyTrackMode(entry, chosen);
           }
         } else if (!chosen) {
           hls.subtitleDisplay = false;
@@ -362,7 +365,7 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
       }
       applySelection();
     } else {
-      const showing = entries.filter((entry) => entry.track.mode === 'showing');
+      const showing = entries.filter(isShowing);
       if (showing.length > 1) {
         const winner = pickSingleCaption(showing, selectedId);
         selectedId = winner?.id || '';
@@ -382,7 +385,7 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
     if (!active || applying) return;
     entries = describeCaptionTracks(activeCaptionTracks(), hls?.subtitleTracks);
     watchTracks();
-    const showing = entries.filter((entry) => entry.track.mode === 'showing');
+    const showing = entries.filter(isShowing);
     userPicked = true;
     if (!showing.length) {
       selectedId = '';

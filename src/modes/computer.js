@@ -36,7 +36,7 @@ import {
   COMPUTER_LOCK_EVENT, hasComputerMediaLock, isComputerMediaLocked, lockComputerMediaNow, unlockComputerMedia,
 } from '../lib/computer-lock.js';
 import {
-  addFavorites, getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe, withComputerStars,
+  addFavorites, getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, normalizeComputerFolderLayout, saveSettings, subscribe, withComputerStars,
 } from '../lib/state.js';
 import { mountAlbumGrid, mountAlbumPage } from './computer-albums.js';
 import {
@@ -78,13 +78,14 @@ const bookSorts = [
 const bookViewTypes = { books: 'audiobooks', authors: 'book-authors', genres: 'book-genres', folders: 'folders' };
 const preferences = {
   kind: 'music', music: 'albums', video: 'movies', audiobook: 'books', albumSort: 0, movieSort: 0, bookSort: 0, search: '',
-  videoTitles: 'metadata', fileView: 'list', playlistId: '',
+  videoTitles: 'metadata', fileView: 'list', folderLayout: 'inline', playlistId: '',
   songs: { column: 0, descending: false }, videos: { column: 0, descending: false },
 };
 
 export function resetComputerSessionViewForTests() {
   preferences.kind = 'music';
   preferences.fileView = 'list';
+  preferences.folderLayout = 'inline';
   preferences.playlistId = '';
 }
 const count = (value) => (Number(value) || 0).toLocaleString();
@@ -153,7 +154,8 @@ export function renderComputer(host, deps = {}) {
         <p class="computer-lock-error" data-role="lock-error" role="alert" hidden></p>
       </div>
     `;
-    host.replaceChildren(gate);
+    if (host.replaceChildren) host.replaceChildren(gate);
+    else host.append(gate);
     const form = gate.querySelector('[data-role="lock-form"]');
     const input = gate.querySelector('[data-role="lock-input"]');
     const submit = gate.querySelector('[data-role="lock-submit"]');
@@ -182,7 +184,7 @@ export function renderComputer(host, deps = {}) {
       submit.disabled = true;
       errEl.hidden = true;
       try {
-        const ok = await unlockComputerMedia(secret, appState().settings);
+        const ok = await unlockComputerMedia(secret, () => appState().settings, { shouldCommit: () => gateAlive });
         if (!gateAlive) return;
         if (ok) {
           reopenIfUnlocked();
@@ -200,11 +202,18 @@ export function renderComputer(host, deps = {}) {
         if (gateAlive) submit.disabled = false;
       }
     };
+    const clearError = () => {
+      errEl.hidden = true;
+      errEl.textContent = '';
+    };
+    input.addEventListener('input', clearError);
     form.addEventListener('submit', onSubmit);
     function destroyGate() {
       if (!gateAlive) return;
       gateAlive = false;
+      gate.remove?.();
       if (unmount === destroyGate) unmount = null;
+      input.removeEventListener('input', clearError);
       form.removeEventListener('submit', onSubmit);
       unsubLock?.();
       unsubSettings?.();
@@ -278,6 +287,7 @@ export function renderComputer(host, deps = {}) {
     preferences.audiobook = initialSettings.computerAudiobookView;
   }
   preferences.videoTitles = videoTitleSource(initialSettings);
+  preferences.folderLayout = normalizeComputerFolderLayout(initialSettings.computerFolderLayout);
   preferences.fileView = ['list', 'grid', 'large'].includes(initialSettings.computerFileView)
     ? initialSettings.computerFileView : 'list';
   const playlistWriter = { appState, onError: toast };
@@ -590,7 +600,13 @@ export function renderComputer(host, deps = {}) {
     btn.setAttribute('aria-label', title);
     btn.title = title;
     btn.append(fileViewIcon(mode), element('span', '', label));
-    btn.addEventListener('click', () => setFileView(mode), options);
+    let beforeClick;
+    btn.addEventListener('pointerdown', () => { beforeClick = screenLocation(); }, options);
+    btn.addEventListener('blur', () => { beforeClick = null; }, options);
+    btn.addEventListener('click', () => {
+      setFileView(mode, beforeClick);
+      beforeClick = null;
+    }, options);
     fileViewSwitch.append(btn);
     return [mode, btn];
   });
@@ -602,33 +618,36 @@ export function renderComputer(host, deps = {}) {
     }
   }
 
-  function setFileView(next) {
+  function setFileView(next, location) {
     if (!COMPUTER_FILE_VIEWS.some(([mode]) => mode === next) || preferences.fileView === next) return;
-    const raw = screenLocation() || {};
-    const anchor = raw.part === 'files' || raw.filesAnchor
-      ? {
-        part: 'files',
-        ...(raw.part === 'files' && raw.key != null ? { key: raw.key } : null),
-        ...(raw.filesAnchor?.anchorKey != null ? { anchorKey: raw.filesAnchor.anchorKey, anchorOffset: 0, anchorExact: true } : null),
-      }
-      : raw.part === 'songs' || raw.songsAnchor
-        ? {
-          part: 'songs',
-          ...(raw.part === 'songs' && raw.key != null ? { key: raw.key } : null),
-          ...(raw.songsAnchor?.anchorKey != null ? { anchorKey: raw.songsAnchor.anchorKey, anchorOffset: 0, anchorExact: true } : null),
-        }
-        : raw.key != null || raw.anchorKey != null
-          ? {
-            ...(raw.key != null ? { key: raw.key } : null),
-            ...(raw.anchorKey != null ? { anchorKey: raw.anchorKey, anchorOffset: 0, anchorExact: true } : null),
-          }
-          : null;
+    const raw = location || screenLocation() || {};
+    // Folder focus and the file viewport can belong to separate lists.
+    // Inline cards use a prefixed key that a list of file rows cannot resolve.
+    const part = raw.part === 'files' || raw.filesAnchor ? 'files'
+      : raw.part === 'songs' || raw.songsAnchor ? 'songs' : null;
+    const origin = part === 'files' ? raw.filesAnchor : part === 'songs' ? raw.songsAnchor : raw;
+    const key = !part || raw.part === part ? raw.key : null;
+    let anchorKey = origin?.anchorKey;
+    let folderKey = raw.part === 'folders' && raw.key ? raw.key : null;
+    if (next === 'list' && typeof anchorKey === 'string' && anchorKey.startsWith('folder:')) {
+      if (key == null) folderKey ??= anchorKey;
+      anchorKey = key;
+    }
+    const anchor = folderKey != null
+      ? { part: 'folders', key: folderKey.replace(/^folder:/, ''), filesTop: raw.filesTop }
+      : {
+        ...(part ? { part } : null),
+        ...(key != null ? { key } : null),
+        ...(anchorKey != null ? { anchorKey, anchorOffset: 0, anchorExact: true } : null),
+      };
     const savedLocation = {
       ...(raw.sort !== undefined ? { sort: raw.sort } : null),
       ...(raw.group !== undefined ? { group: raw.group } : null),
       ...(raw.foldersTop != null ? { foldersTop: raw.foldersTop } : null),
+      ...(raw.filesAnchor && !String(raw.filesAnchor.anchorKey).startsWith('folder:')
+        ? { filesAnchor: raw.filesAnchor } : null),
       ...(raw.albumsTop != null ? { albumsTop: raw.albumsTop } : null),
-      ...(anchor || null),
+      ...anchor,
     };
     preferences.fileView = next;
     if (appState === getState) saveSettings({ computerFileView: next });
@@ -2512,6 +2531,12 @@ export function renderComputer(host, deps = {}) {
       case 'folders':
       case 'folder':
         screen = mountFolderBrowser(results, data, item, {
+          folderLayout: preferences.folderLayout,
+          onFolderLayoutChange(next) {
+            preferences.folderLayout = normalizeComputerFolderLayout(next);
+            if (appState === getState) saveSettings({ computerFolderLayout: preferences.folderLayout });
+            syncAlpha();
+          },
           ...options, kind, goToFolder, searchHits, videoTitleSource: kind === 'videos' ? videoTitleOf : undefined,
           play: kind === 'audiobooks' ? playBookFolder : options.play,
           openBook: kind === 'audiobooks' ? (entry, origin) => open('book', computerBookKey(entry), origin) : undefined,
@@ -2598,6 +2623,14 @@ export function renderComputer(host, deps = {}) {
   });
   const unsubscribeStarOrder = onState('computer-stars-order', refreshFavorites);
   const unsubscribeSettings = onState('settings-change', (_settings, keys) => {
+    if (!keys || keys.includes('computerFolderLayout')) {
+      const next = normalizeComputerFolderLayout(_settings?.computerFolderLayout);
+      if (next !== preferences.folderLayout) {
+        preferences.folderLayout = next;
+        screen?.setFolderLayout?.(next);
+        syncAlpha();
+      }
+    }
     if (!keys || keys.includes('computerFoldersExpandLock')) syncExpandLockButton();
     if (!keys || keys.includes('computerSessionPlaylists')) syncLockedComputerPlaylists(appState().settings?.computerSessionPlaylists);
     if ((!keys || keys.includes('computerFavoritesOrder')) && screenType === 'favorites') {

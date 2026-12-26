@@ -33,6 +33,7 @@ import { el, setDescriptionReference } from './utils.js';
 import { artworkInitials, initialsHue } from '../../lib/initials.js';
 import { lastPlayedStationAddress, stationStreamLabel, streamTooltipLine } from '../../lib/played-streams.js';
 import { isComputerItem, shownLicense } from '../../lib/item-model.js';
+import { isComputerMediaLocked } from '../../lib/computer-lock.js';
 import {
   view, renderedIds,
   RENDER_LIMIT_INITIAL, RENDER_LIMIT_STEP, RENDER_WINDOW_MAX,
@@ -111,6 +112,7 @@ function filterContextSignature() {
     view.filters.yearMin,
     view.filters.yearMax,
     settings.showExplicitContent === true,
+    isComputerMediaLocked(settings),
     SOURCES.map((source) => settings.enabledSources[source.id] !== false ? 1 : 0).join(''),
   ]);
 }
@@ -2166,8 +2168,13 @@ export function updateSidebarCounts() {
     const isDisabled = isDirectSource && !enabled.has(id);
     let n = 0;
     if (id === 'all') n = totalAll;
-    else if (id === 'favorites') n = getState().favorites.length;
-    else if (id === 'playlists') n = getPlaylistItems().length;
+    else if (id === 'favorites') {
+      const { favorites } = getState();
+      n = favorites.length;
+      if (isComputerMediaLocked(settings)) {
+        for (const item of favorites) if (isComputerItem(item)) n--;
+      }
+    } else if (id === 'playlists') n = getPlaylistItems().length;
     else if (id === 'computer') n = view.computerHits.length;
     else if (id.startsWith('type:')) n = typeCounts.get(id.slice('type:'.length)) || 0;
     else if (!isDisabled) n = cum.get(id) || 0;

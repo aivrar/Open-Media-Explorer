@@ -117,6 +117,7 @@ export function applyMpvTransport(elements, bar, snapshot, { opening = false, sc
   bar?.classList.toggle('is-connecting', snap.buffering === true);
   const duration = snap.duration;
   const hasDuration = Number.isFinite(duration) && duration > 0;
+  const seekable = hasDuration && snap.seekable !== false;
   const position = scrubbing ? scrubPosition : snap.position;
   const shown = Number.isFinite(position) ? Math.max(0, hasDuration ? Math.min(position, duration) : position) : NaN;
   const text = fmtTime(shown);
@@ -125,14 +126,14 @@ export function applyMpvTransport(elements, bar, snapshot, { opening = false, sc
   if (elements.seek) {
     elements.seek.classList.remove('is-no-length', 'is-live');
     elements.dur?.classList.remove('is-no-length');
-    elements.seek.disabled = !hasDuration;
+    elements.seek.disabled = !seekable;
     elements.seek.min = '0';
     elements.seek.step = 'any';
     if (hasDuration) elements.seek.max = String(duration);
     const value = hasDuration && Number.isFinite(shown) ? String(shown) : '0';
     if ((!scrubbing || !hasDuration) && elements.seek.value !== value) elements.seek.value = value;
   }
-  return { playing, hasDuration, duration, shown };
+  return { playing, hasDuration, seekable, duration, shown };
 }
 
 const PLAYER_BAR_COLLAPSED_KEY = 'worldmedia.playerbar.collapsed';
@@ -281,14 +282,17 @@ export function createPlayerUi(ctx) {
       audio:    $('audio-el'),
       standby:  $('computer-audio-el'),
       video:    $('video-el'),
+      videoFlipCues: $('video-flip-cues'),
       title:    $('player-title'),
       source:   $('player-source'),
       art:      $('player-art'),
       artInitials: $('player-art-initials'),
+      skipBack: $('player-skip-back'),
       play:     $('player-play'),
       iconPlay: $('icon-play'),
       iconPause:$('icon-pause'),
       stop:     $('player-stop'),
+      skipForward: $('player-skip-forward'),
       previousPartSlot: $('player-previous-part-slot'),
       nextPartSlot: $('player-next-part-slot'),
       shuffle: $('player-shuffle'),
@@ -300,6 +304,7 @@ export function createPlayerUi(ctx) {
       seek,
       waveform: $('player-waveform'),
       waveformHoverCard,
+      flip:     $('player-flip'),
       time:     $('player-time'),
       dur,
       vol:      $('player-volume'),

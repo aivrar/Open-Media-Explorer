@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,6 +65,7 @@ from worldmedia_mpv import (
     remove_managed,
     _github_target_allowed,
 )
+from worldmedia_mpv_host import MpvVideoHost
 from worldmedia_mpv_player import (
     OBSERVED_PROPERTIES,
     SUBTITLE_SUFFIXES,
@@ -1815,6 +1817,156 @@ class PlayerTests(unittest.TestCase):
         }
         values.update(kwargs)
         return MpvPlayer(self.base / "mpv.exe", **values)
+
+    def test_stale_webview_commands_never_reach_player_ipc(self):
+        media = self.base / "movie.mkv"
+        media.touch()
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        host = MpvVideoHost(mock.Mock(), player=player)
+        host._wid = 42
+        host.ensure_panel = mock.Mock(return_value=True)
+        host._require_executable = mock.Mock()
+        host._resolve_video = mock.Mock(return_value=("movie", media, []))
+        with mock.patch.object(MpvVideoHost, "embedded_supported", True):
+            host.load_computer_file(None, "movie", client_id="2000-bbb", seq=3)
+            generation = player.current_load_gen()
+            for client, seq in (("2000-bbb", 2), ("1000-aaa", 100)):
+                self.assertIsNone(host.cancel_load(client_id=client, seq=seq))
+                result = host.load_computer_file(None, "movie", client_id=client, seq=seq)
+                self.assertTrue(result["cancelled"])
+                self.assertFalse(result["active"])
+                self.assertFalse(result["playing"])
+                self.assertEqual(host.status()["item_id"], "movie")
+            self.assertEqual(player.current_load_gen(), generation)
+        commands = [msg["command"][0] for msg in self.ipcs[0].commands]
+        self.assertEqual(commands.count("loadfile"), 1)
+        self.assertNotIn("stop", commands)
+
+    def test_cancel_before_loadfile_write_suppresses_ipc(self):
+        media = self.base / "movie.mkv"
+        media.touch()
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        encode = player._encode_command
+
+        def cancel_before_write(command, request_id):
+            if command[0] == "loadfile":
+                player.cancel_load()
+            return encode(command, request_id)
+
+        with mock.patch.object(player, "_encode_command", cancel_before_write):
+            player.load(media)
+        self.assertFalse(any(msg["command"][0] == "loadfile" for msg in self.ipcs[0].commands))
+        self.assertIn(["stop"], [msg["command"] for msg in self.ipcs[0].commands])
+
+    def test_cancel_during_startup_never_dispatches_loadfile(self):
+        media = self.base / "movie.mkv"
+        media.touch()
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        start = player.ensure_started
+
+        def cancel_during_startup(wid):
+            start(wid)
+            player.cancel_load()
+
+        with mock.patch.object(player, "ensure_started", cancel_during_startup):
+            player.load(media)
+        self.assertFalse(any(msg["command"][0] == "loadfile" for msg in self.ipcs[0].commands))
+        self.assertFalse(player._loading)
+
+    def test_cancel_load_wakes_file_wait_and_stops_without_unpausing(self):
+        media = self.base / "movie.mkv"
+        subtitle = self.base / "movie.srt"
+        media.touch()
+        subtitle.touch()
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        player.ensure_started()
+        waiting = threading.Event()
+        wait = player._file_ready.wait
+
+        def wait_for_file(timeout):
+            waiting.set()
+            return wait(timeout)
+
+        # Acknowledge loadfile but withhold file-loaded until cancellation.
+        handle = player._handle_line
+        def handle_line(line):
+            if json.loads(line).get("event") != "file-loaded":
+                handle(line)
+
+        with mock.patch.object(player, "_handle_line", handle_line), \
+                mock.patch.object(player._file_ready, "wait", wait_for_file), ThreadPoolExecutor(1) as pool:
+            loading = pool.submit(player.load, media, external_subtitles=[str(subtitle)])
+            self.assertTrue(waiting.wait(2))
+            player.cancel_load()
+            loading.result(timeout=1)
+        commands = [msg["command"] for msg in self.ipcs[0].commands]
+        load = next(cmd for cmd in commands if cmd[0] == "loadfile")
+        self.assertEqual(load[4]["pause"], "yes")
+        self.assertEqual(commands[commands.index(load) + 1:], [["stop"]])
+        self.assertFalse(player._loading)
+        self.assertFalse(player.state()["active"])
+        player.load(media)
+        self.assertTrue(player.state()["playing"])
+
+    def test_rejected_flip_preserves_confirmed_state_and_seekability_resets(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        self.assertIs(player.state()["seekable"], False)
+        player._handle_line(b'{"event":"property-change","name":"seekable","data":true}')
+        self.assertIs(player.state()["seekable"], True)
+        player._handle_line(b'{"event":"start-file"}')
+        self.assertIs(player.state()["seekable"], False)
+        with mock.patch.object(player, "send_command") as send:
+            for previous in (False, True):
+                send.side_effect = None
+                player.set_flip_h(previous)
+                send.side_effect = MpvPlayerError("Filter rejected.", code="COMMAND_FAILED")
+                with self.assertRaises(MpvPlayerError):
+                    player.set_flip_h(not previous)
+                self.assertIs(player._flip_h, previous)
+                self.assertIs(player.state()["flip_h"], previous)
+
+    def test_flip_filter_is_opt_in_and_cleared_on_stop_or_replacement(self):
+        media = self.base / "movie.mkv"
+        media.touch()
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        player.load(media)
+
+        def filters():
+            return [cmd[2] for message in self.ipcs[0].commands
+                    if (cmd := message["command"])[:2] == ["set_property", "vf"]]
+
+        player.load(media, flip_h=False)
+        player.stop()
+        self.assertEqual(filters(), [])
+        before = len(self.ipcs[0].commands)
+        for invalid in (1, 0, "yes", [], {}):
+            with self.assertRaises(MpvPlayerError) as error:
+                player.set_flip_h(invalid)
+            self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+            with self.assertRaises(MpvPlayerError) as error:
+                player.load(media, flip_h=invalid)
+            self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+        self.assertEqual(len(self.ipcs[0].commands), before)
+        player.load(media, flip_h=True)
+        self.assertEqual(filters(), ["hflip"])
+        player.load(media)
+        self.assertEqual(filters(), ["hflip", ""])
+        player.set_flip_h(True)
+        player.set_flip_h(False)
+        self.assertEqual(filters(), ["hflip", ""] * 2)
+        player.set_flip_h(True)
+        player.load(media, flip_h=False)
+        self.assertEqual(filters(), ["hflip", ""] * 3)
+        player.load(media, flip_h=True)
+        player.stop()
+        player.load(media)
+        self.assertEqual(filters(), ["hflip", ""] * 4)
 
     def test_picture_load_live_fit_changes_and_stop(self):
         media = self.base / "movie.mkv"

@@ -322,7 +322,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                 self.assertAlmostEqual(box['width'], box['height'] * 16 / 9, delta=0.04)
                 self.assertEqual(box['background'], 'rgba(0, 0, 0, 0)')
                 self.assertEqual(box['border'], '0px')
-                count = 2 if mode in ('now-playing', 'tuner') else 3
+                count = 2 if mode == 'tuner' else 3
                 self.assertAlmostEqual(box['controls_w'], 32 * count, delta=0.04)
                 self.assertAlmostEqual(box['controls_h'], 32, delta=0.04)
                 self.assertEqual(box['radii'], ['0px'] * count)
@@ -362,7 +362,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                     box = page.evaluate('measure', mode)
                     self.assertTrue(box['visible'], box)
                     self.assertAlmostEqual(box['width'], box['height'] * ratio, delta=0.06)
-                    self.assertAlmostEqual(box['controls_w'], 96 if mode == 'library' else 64, delta=0.04)
+                    self.assertAlmostEqual(box['controls_w'], 64 if mode == 'tuner' else 96, delta=0.04)
                     if mode == 'tuner':
                         self.assertLessEqual(box['outerHeight'], 130.04)
                         self.assertLessEqual(box['outerWidth'], 240.04)
@@ -548,9 +548,10 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             self.assertEqual(left['width'], centered['width'])
             self.assertEqual(left['height'], centered['height'])
             edit_station()
-            for mode in ('tuner', 'now-playing'):
-                self.assertTrue(page.evaluate('measure', mode)['visible'])
-                self.assertFalse(position.is_visible())
+            self.assertTrue(page.evaluate('measure', 'tuner')['visible'])
+            self.assertFalse(position.is_visible())
+            self.assertTrue(page.evaluate('measure', 'now-playing')['visible'])
+            self.assertTrue(position.is_visible())
             self.assertEqual(page.evaluate('measure', 'library'), left)
 
             page.set_viewport_size({'width': 900, 'height': 800})

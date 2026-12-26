@@ -10,6 +10,7 @@
 
 import { view } from './state.js';
 import { getState } from '../../lib/state.js';
+import { isComputerMediaLocked } from '../../lib/computer-lock.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import { isWebBookmarkItem, webItemUrl } from '../../lib/browser-client.js';
 import { isContentAllowed } from '../../lib/content-rating.js';
@@ -52,13 +53,15 @@ export function favoritesCategoryTest() {
 export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), ignorePersonalTypes = false, ignoreBrowseTypes = false) {
   const onFavorites = view.activeSource === 'favorites';
   const personal = isPersonalSource();
+  const local = isComputerItem(it);
 
+  if (local && isComputerMediaLocked(getState().settings)) return false;
   if (it.__contentHidden !== true && !isContentAllowed(it, getState().settings)) return false;
   if (onFavorites && inCategory && !inCategory(it.id)) return false;
 
   // Disabled sources disappear from the regular Library pool immediately;
   // favorites remain visible so disabling a catalog never hides saved items.
-  if (!onFavorites && !isComputerItem(it) && getState().settings.enabledSources[it.source] === false) return false;
+  if (!onFavorites && !local && getState().settings.enabledSources[it.source] === false) return false;
   if (!onFavorites && it.__snapshotOffline === true) return false;
 
   if (personal) {
@@ -75,7 +78,6 @@ export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), igno
     const haystack = [it.title, it.originalTitle, it.description, webItemUrl(it), ...(it.tags || [])].join(' ').toLocaleLowerCase();
     if (query && !haystack.includes(query)) return false;
   } else {
-    const local = isComputerItem(it);
     const activeQ = ((local ? view.query : view.lastQuery) || '').trim();
     if (local && !activeQ) return false;
     if (activeQ) {

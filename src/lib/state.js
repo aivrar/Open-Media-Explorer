@@ -210,12 +210,21 @@ export function normalizeMeterBands(value) {
   return METER_BAND_COUNTS.includes(n) ? n : 14;
 }
 
+export const COMPUTER_FOLDER_LAYOUTS = ['inline', 'compact', 'cards'];
+
+export function normalizeComputerFolderLayout(value) {
+  return COMPUTER_FOLDER_LAYOUTS.includes(value) ? value : 'inline';
+}
+
 const DEFAULT_SETTINGS = {
+  checkUpdatesOnStartup: false,
   version: SETTINGS_VERSION,
   theme: 'system',
   defaultMode: 'library',
   browserVideoFullscreen: 'in-app',
   keepMonitorAwake: true,
+  showSkipButtons: true,
+  showVideoFlipButton: true,
   sleepTimerTurnOffMonitor: false,
   computerMediaLock: null,
   recordingEnabled: true,
@@ -260,6 +269,7 @@ const DEFAULT_SETTINGS = {
   computerVideoTitles: 'metadata',
   computerAudiobookView: 'books',
   computerFileView: 'list',
+  computerFolderLayout: 'inline',
   // Computer folder list: keep every subfolder open when a folder is shown.
   computerFoldersExpandLock: false,
   ...nightModeSettings({}),
@@ -333,6 +343,8 @@ export function normalizeSettings(value) {
       : DEFAULT_SETTINGS.defaultMode,
     browserVideoFullscreen: source.browserVideoFullscreen === 'whole-screen' ? 'whole-screen' : 'in-app',
     keepMonitorAwake: source.keepMonitorAwake !== false,
+    showSkipButtons: source.showSkipButtons !== false,
+    showVideoFlipButton: source.showVideoFlipButton !== false,
     sleepTimerTurnOffMonitor: source.sleepTimerTurnOffMonitor === true,
     computerMediaLock: normalizeComputerMediaLock(source.computerMediaLock),
     tabsShown: normalizeTabsShown(source.tabsShown),
@@ -385,6 +397,8 @@ export function normalizeSettings(value) {
     computerAudiobookView: ['books', 'authors', 'genres', 'folders'].includes(source.computerAudiobookView)
       ? source.computerAudiobookView
       : DEFAULT_SETTINGS.computerAudiobookView,
+    checkUpdatesOnStartup: source.checkUpdatesOnStartup === true,
+    computerFolderLayout: normalizeComputerFolderLayout(source.computerFolderLayout),
     computerFileView: ['list', 'grid', 'large'].includes(source.computerFileView)
       ? source.computerFileView
       : DEFAULT_SETTINGS.computerFileView,

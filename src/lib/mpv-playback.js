@@ -243,7 +243,40 @@ export function controlMpvPlayback(payload) {
   });
 }
 
+export async function setMpvFlipH(flipped) {
+  if (!sessionActive) return;
+  const token = generation;
+  try {
+    const res = await controlMpv({ action: 'flip_h', flipped: Boolean(flipped) });
+    if (generation === token && typeof res?.flip_h === 'boolean') {
+      // Discard polls begun before this acknowledgement.
+      transportRevision++;
+      patchSnapshot({ flip_h: res.flip_h });
+    }
+    return res;
+  } catch (error) {
+    if (generation === token) notify();
+    throw error;
+  }
+}
+
+function isMpvSeekable() {
+  const duration = Number(snapshot?.duration);
+  return Boolean(sessionActive && snapshot?.seekable !== false && Number.isFinite(duration) && duration > 0);
+}
+
+export function seekMpvByDelta(deltaSeconds) {
+  if (!isMpvSeekable() || !Number.isFinite(deltaSeconds) || deltaSeconds === 0) return false;
+  const position = pendingSeek?.target ?? snapshot?.position;
+  const duration = Number(snapshot?.duration);
+  if (!Number.isFinite(position)) return false;
+  const target = Math.max(0, Math.min(duration, position + deltaSeconds));
+  void seekMpvPlayback(target, { immediate: true });
+  return true;
+}
+
 export function seekMpvByKey(event) {
+  if (!isMpvSeekable()) return;
   const position = pendingSeek?.target ?? snapshot?.position;
   const target = seekKeyTarget(event, position, Number(snapshot?.duration));
   if (target != null) void seekMpvPlayback(target, { immediate: !event.repeat });
@@ -251,9 +284,8 @@ export function seekMpvByKey(event) {
 
 export function noteMpvScrub(seconds, owner) {
   const value = Number(seconds);
-  const duration = snapshot?.duration;
-  if (!sessionActive || !(duration > 0) || !Number.isFinite(duration)
-      || !Number.isFinite(value) || value < 0 || (scrub && scrub.owner !== owner)) return;
+  const duration = Number(snapshot?.duration);
+  if (!isMpvSeekable() || !Number.isFinite(value) || value < 0 || (scrub && scrub.owner !== owner)) return;
   const position = Math.min(value, duration);
   if (scrub?.position === position) return;
   scrub = { owner, position };
@@ -263,9 +295,8 @@ export function noteMpvScrub(seconds, owner) {
 
 export function seekMpvPlayback(seconds, options = {}) {
   const value = Number(seconds);
-  if (!sessionActive || scrub || !Number.isFinite(value) || value < 0) return Promise.resolve();
-  const duration = snapshot?.duration;
-  const target = Number.isFinite(duration) && duration > 0 ? Math.min(value, duration) : value;
+  if (!isMpvSeekable() || scrub || !Number.isFinite(value) || value < 0) return Promise.resolve();
+  const target = Math.min(value, Number(snapshot.duration));
   const seek = { target, acknowledged: null };
   pendingSeek = seek;
   patchSnapshot({ position: target });
@@ -284,7 +315,7 @@ export function endMpvScrub(cancel, owner) {
   if (!scrub || scrub.owner !== owner) return;
   const target = scrub.position;
   scrub = null;
-  if (cancel || !(snapshot?.duration > 0)) {
+  if (cancel || !isMpvSeekable()) {
     bridge?.syncTransport?.();
     emit(MPV_SCRUB_CHANGE);
   } else {
@@ -413,8 +444,12 @@ export async function beginMpvPlayback(spec) {
       ...(picture ? { picture: pictureValues(picture) } : {}),
     };
     const data = await loadMpvVideo(payload);
-    if (token !== generation) return 'superseded';
-    if (spec.still && !spec.still()) {
+    if (token !== generation) {
+      // A released session can still answer after stop. A replacement owns its own load.
+      if (!live && (data?.active === true || data?.playing === true)) void stopMpv().catch(() => {});
+      return 'superseded';
+    }
+    if (data?.cancelled || (spec.still && !spec.still())) {
       sessionActive = false;
       live = false;
       resume = null;
@@ -422,7 +457,8 @@ export async function beginMpvPlayback(spec) {
       bridge?.hideStage?.();
       bridge?.clearTracks?.();
       notify();
-      await stopMpv().catch(() => {});
+      if (data?.active === true || data?.playing === true) void stopMpv().catch(() => {});
+      else if (!data?.cancelled) await stopMpv().catch(() => {});
       return 'superseded';
     }
     sessionActive = true;

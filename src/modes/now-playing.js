@@ -29,7 +29,7 @@ import {
   beginSeekScrub, endSeekScrub,
 } from '../lib/player.js';
 import {
-  endMpvScrub, getMpvScrubPosition, isMpvPlaybackActive, isMpvScrubbing, MPV_SCRUB_CHANGE,
+  endMpvScrub, getMpvScrubPosition, getMpvSnapshot, isMpvPlaybackActive, isMpvScrubbing, MPV_SCRUB_CHANGE,
   noteMpvScrub, subscribeMpvPlayback,
 } from '../lib/mpv-playback.js';
 import { addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark } from '../lib/book-bookmarks.js';
@@ -623,7 +623,9 @@ export function mountNowPlaying(host, options = {}) {
   const songArtBox = make('div', 'np-song-art');
   songArtBox.hidden = true;
   const songArtImg = make('img', 'np-song-art-img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
-  append(songArtBox, songArtImg);
+  const songArtFade = make('img', 'np-art-fade np-song-art-fade', { alt: '', 'aria-hidden': 'true', decoding: 'async', referrerpolicy: 'no-referrer' });
+  songArtFade.hidden = true;
+  append(songArtBox, songArtImg, songArtFade);
   // Says a new song once, politely; the visible line is not a live region,
   // so the tab opening or a title going away is never read out.
   const announcer = make('span', 'sr-only np-announce', { 'aria-live': 'polite', 'aria-atomic': 'true' });
@@ -987,7 +989,18 @@ export function mountNowPlaying(host, options = {}) {
   }
   listen(artFade, 'animationend', clearArtFade);
 
+  let songArtFadeTimer = null;
+  function clearSideFade() {
+    if (songArtFadeTimer !== null) deps.clearTimer(songArtFadeTimer);
+    songArtFadeTimer = null;
+    songArtFade.classList.remove('is-fading');
+    songArtFade.hidden = true;
+    songArtFade.removeAttribute('src');
+  }
+  listen(songArtFade, 'animationend', clearSideFade);
+
   function clearSideSongArt() {
+    clearSideFade();
     songArtBox.classList.remove('is-entering');
     songArtBox.hidden = true;
     songArtImg.removeAttribute('src');
@@ -996,16 +1009,25 @@ export function mountNowPlaying(host, options = {}) {
 
   function showSideSongArt(url) {
     if (!url) return clearSideSongArt();
-    const changed = songArtImg.getAttribute('src') !== url || songArtBox.hidden;
+    const previous = songArtImg.getAttribute('src');
+    const entering = songArtBox.hidden || !previous;
+    if (!entering && previous === url) return;
+    clearSideFade();
+    songArtBox.classList.remove('is-entering');
+    const animate = !reducedMotion();
+    if (!entering && animate) {
+      songArtFade.setAttribute('src', previous);
+      songArtFade.hidden = false;
+      void songArtFade.offsetWidth;
+      songArtFade.classList.add('is-fading');
+      songArtFadeTimer = deps.setTimer(clearSideFade, 360);
+    }
     songArtImg.setAttribute('src', url);
     songArtBox.hidden = false;
     infoHead.classList.add('has-song-art');
-    if (changed && !reducedMotion()) {
-      songArtBox.classList.remove('is-entering');
+    if (entering && animate) {
       void songArtBox.offsetWidth;
       songArtBox.classList.add('is-entering');
-    } else if (reducedMotion()) {
-      songArtBox.classList.remove('is-entering');
     }
   }
 
@@ -1242,20 +1264,42 @@ export function mountNowPlaying(host, options = {}) {
     }
   }
 
-  async function loadSongPicture(query, signal) {
-    const thumbnail = await deps.fetchSongArtwork(query, { signal });
-    if (!thumbnail || signal.aborted) return;
-    // An independent scope keeps the station (shared with the player bar)
-    // out of this lookup and its cancellation.
-    const song = { source: 'song-art', id: JSON.stringify(query), thumbnail };
-    const options = { signal, priority: NOW_PLAYING_ART_PRIORITY };
-    await deps.resolveArtwork(song, options);
-    if (signal.aborted || !isArtworkRelayUrl(song.thumbnail)) return;
-    const image = make('img');
-    await deps.loadImage(image, song.thumbnail, { ...options, requireConnected: false });
-    if (signal.aborted || destroyed) return;
-    picture.songImage = image;
-    applySongPicture({ smooth: true });
+  function clearSongPicture({ smooth = true } = {}) {
+    picture.songImage = null;
+    clearSideSongArt();
+    if (picture.showingSong) {
+      picture.showingSong = false;
+      displayRadioPicture(picture.logo, { smooth });
+    }
+  }
+
+  async function loadSongPicture(owner, query, signal) {
+    const currentLookup = () => !signal.aborted && !destroyed && picture === owner;
+    function fallbackToStation() {
+      if (!currentLookup()) return;
+      if (owner.songAbort?.signal === signal) owner.songAbort = null;
+      clearSongPicture({ smooth: true });
+    }
+
+    try {
+      const thumbnail = await deps.fetchSongArtwork(query, { signal });
+      if (!currentLookup()) return;
+      if (!thumbnail) return fallbackToStation();
+      // Keep the station (shared with the player bar) outside this lookup.
+      const song = { source: 'song-art', id: JSON.stringify(query), thumbnail };
+      const options = { signal, priority: NOW_PLAYING_ART_PRIORITY };
+      await deps.resolveArtwork(song, options);
+      if (!currentLookup()) return;
+      if (!isArtworkRelayUrl(song.thumbnail)) return fallbackToStation();
+      const image = make('img');
+      await deps.loadImage(image, song.thumbnail, { ...options, requireConnected: false });
+      if (!currentLookup()) return;
+      owner.songAbort = null;
+      owner.songImage = image;
+      applySongPicture({ smooth: true });
+    } catch {
+      fallbackToStation();
+    }
   }
 
   function syncSongPicture(item, shown) {
@@ -1270,18 +1314,15 @@ export function mountNowPlaying(host, options = {}) {
       return;
     }
     picture.songAbort?.abort();
+    picture.songAbort = null;
     picture.songKey = key;
-    picture.songImage = null;
-    clearSideSongArt();
-    if (picture.showingSong) {
-      picture.showingSong = false;
-      displayRadioPicture(picture.logo, { smooth: true });
-    }
-    if (!query) return;
-    picture.songAbort = new AbortController();
-    loadSongPicture(query, picture.songAbort.signal).catch(() => {
-      // Network errors and missing covers leave the station picture in place.
-    });
+    if (!query) return clearSongPicture({ smooth: true });
+
+    // Keep this station's previous cover until its replacement has decoded.
+    const owner = picture;
+    const controller = new AbortController();
+    owner.songAbort = controller;
+    void loadSongPicture(owner, query, controller.signal);
   }
 
   function syncPicture(item, force = false) {
@@ -1305,29 +1346,35 @@ export function mountNowPlaying(host, options = {}) {
       picture = { key: '' };
     }
     const shown = item ? shownItem(item, favorite(item), deps.favoriteNames()) : null;
-    const key = pictureKey(item, shown);
-    if (!force && key === picture.key) return syncSongPicture(item, shown);
-    picture.songAbort?.abort();
+    const stationKey = item ? `${item.id}\u0000${songCoverApplies(item)}` : '';
+    const logoKey = pictureKey(item, shown);
+    if (!force && logoKey === picture.key) return syncSongPicture(item, shown);
+
+    // A relay URL can arrive between song announcements. Only the logo
+    // loader belongs to that URL; the song lookup belongs to the station.
     picture.abort?.abort();
-    clearPicture();
-    const mine = { key, abort: null };
-    picture = mine;
+    if (force || !item || !songCoverApplies(item) || picture.stationKey !== stationKey) {
+      picture.songAbort?.abort();
+      clearPicture();
+      picture = { stationKey };
+    }
+    const mine = picture;
+    mine.key = logoKey;
     if (!item) return;
     const controller = new AbortController();
     mine.abort = controller;
     const image = songCoverApplies(item) ? make('img') : artImg;
-    loadPicture(item, shown, controller.signal, image).then((url) => {
+    loadPicture(item, shown, controller.signal, image).catch(() => '').then(url => {
       if (destroyed || picture !== mine || controller.signal.aborted) return;
       mine.abort = null;
-      // The lookup may have filled in the artwork meanwhile: key what was
-      // really loaded, so the next render does not load it a second time.
+      // Key the resolved artwork so the next render can reuse it.
       mine.key = pictureKey(item, shown);
-      if (!url) return;
-      if (image === artImg) return showPicture(url);
-      mine.logo = image;
-      if (!mine.showingSong) displayRadioPicture(image);
-    }, () => {
-      if (picture === mine) mine.abort = null;
+      if (image === artImg) {
+        if (url) showPicture(url);
+        return;
+      }
+      mine.logo = url ? image : null;
+      if (!mine.showingSong) displayRadioPicture(mine.logo);
     });
     syncSongPicture(item, shown);
   }
@@ -2313,7 +2360,8 @@ export function mountNowPlaying(host, options = {}) {
     const position = matched && Number.isFinite(matched.position) && matched.position >= 0
       ? (total > 0 ? Math.min(total, matched.position) : 0)
       : 0;
-    return { position, duration: total, partIndex: part?.index ?? '', mpv };
+    const seekable = matched?.seekable !== false && (!mpv || getMpvSnapshot()?.seekable !== false);
+    return { position, duration: total, partIndex: part?.index ?? '', mpv, seekable };
   }
 
   function ensureWideWaveform() {
@@ -2367,9 +2415,10 @@ export function mountNowPlaying(host, options = {}) {
     }
     const wf = ensureWideWaveform();
     const hasDuration = info.duration > 0;
-    if (!hasDuration || (wfDrag?.mpv && !isMpvPlaybackActive())) resetWideScrub();
+    const canSeek = hasDuration && info.seekable;
+    if (!canSeek || (wfDrag?.mpv && !info.mpv)) resetWideScrub();
     wfDurationSec = info.duration;
-    wfSeek.disabled = !hasDuration;
+    wfSeek.disabled = !canSeek;
     wfSeek.min = '0';
     wfSeek.max = hasDuration ? String(info.duration) : '0';
     wfSeek.step = 'any';
@@ -2380,7 +2429,7 @@ export function mountNowPlaying(host, options = {}) {
     updateDuration(wfDuration, info.duration, pos);
     wf.setItem(item);
     syncWideBookmarks();
-    wf.setState({ enabled: hasDuration, position: pos, total: info.duration });
+    wf.setState({ enabled: canSeek, position: pos, total: info.duration });
     syncChapterPart();
   }
 
@@ -2406,6 +2455,7 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   listen(wfSeek, 'keydown', (event) => {
+    if (wfSeek.disabled) return;
     const live = deps.getPlaybackPosition?.();
     const pos = live && live.itemId === current?.id && Number.isFinite(live.position) ? live.position : undefined;
     seekArrowKey(event, pos);
@@ -2820,6 +2870,7 @@ export function mountNowPlaying(host, options = {}) {
     const onMotion = () => {
       if (destroyed) return;
       if (stopWikiLeaving && reducedMotion()) hideWiki(false);
+      if (reducedMotion()) clearSideFade();
       void syncArtFx();
       detachBackdrop?.refresh?.();
       npOptions.sync();
@@ -2834,6 +2885,7 @@ export function mountNowPlaying(host, options = {}) {
     closeCategoryMenu({ restoreFocus: false });
     clearTick();
     clearArtFade();
+    clearSideSongArt();
     if (copyTimer !== null) deps.clearTimer(copyTimer);
     copyTimer = null;
     picture.songAbort?.abort();
@@ -2858,7 +2910,7 @@ export function mountNowPlaying(host, options = {}) {
     meter,
     parts: {
       empty, layout, surpriseToggle, surpriseArea, infoHead, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
-      songArtBox, songArtImg,
+      songArtBox, songArtImg, songArtFade,
       announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit,
       wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artLocate, artImg, artFade, artInitials, artPrev, artNext, artCounter, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,

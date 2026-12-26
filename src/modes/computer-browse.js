@@ -1,8 +1,10 @@
+import { normalizeComputerFolderLayout } from '../lib/state.js';
 import { mediaFiles } from '../lib/computer-dropped-files.js';
 import { pickPictureFile, pickPlaylistFile } from '../lib/playlist-drop.js';
 import { computerEqControl } from '../lib/eq-computer-controls.js';
 import { containerTarget, folderTarget, groupTarget, itemTarget } from '../lib/eq-computer-pins.js';
 import { releaseEqControl } from '../lib/eq-quick-menu.js';
+import { bindShuffleIndicator } from './computer-shuffle-indicator.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtSource } from '../lib/artwork.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
@@ -19,7 +21,7 @@ import {
 } from '../lib/computer-catalog.js';
 import { bookResumeInfo, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
-import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken } from './computer-albums.js';
+import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken, folderIcon } from './computer-albums.js';
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
 import { AUDIO_COLUMNS, audioTableSort, computerTableSort, mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { isThumbnailFileView, mountComputerFileGrid } from './computer-file-grid.js';
@@ -57,7 +59,7 @@ function closeFolderRename({ restoreFocus = false } = {}) {
   if (restoreFocus) current.anchor?.focus?.();
 }
 
-function openFolderRenamePopover(doc, anchor, folder, onRename) {
+function openFolderRenamePopover(doc, anchor, folder, onRename, page) {
   closeFolderRename();
   if (!doc?.body || !folder?.key || typeof onRename !== 'function') return;
   const panel = element(doc, 'div', 'computer-rename-popover');
@@ -110,9 +112,9 @@ function openFolderRenamePopover(doc, anchor, folder, onRename) {
   panel.addEventListener('click', (event) => event.stopPropagation());
   doc.body.append(panel);
 
-  const rect = anchor?.getBoundingClientRect?.();
-  if (rect && panel.style) {
-    const win = doc.defaultView || globalThis;
+  const win = doc.defaultView || globalThis;
+  function reposition(rect = anchor.getBoundingClientRect?.()) {
+    if (!rect || !panel.style) return;
     const vw = Number(win?.innerWidth) || doc.documentElement?.clientWidth || 1024;
     const vh = Number(win?.innerHeight) || doc.documentElement?.clientHeight || 768;
     const w = panel.offsetWidth || 280;
@@ -128,16 +130,37 @@ function openFolderRenamePopover(doc, anchor, folder, onRename) {
     panel.style.top = `${Math.round(top)}px`;
   }
 
+  reposition();
   const onPointerDown = (event) => {
     const target = event.target;
     if (panel.contains?.(target) || anchor?.contains?.(target)) return;
     closeFolderRename();
   };
   doc.addEventListener?.('pointerdown', onPointerDown, { capture: true });
+  const viewport = anchor.closest?.('.computer-viewport, .computer-folder-strip');
+  let scrollFrame = null;
+  function syncAfterScroll() {
+    scrollFrame = null;
+    if (!anchor.isConnected || !viewport.contains(anchor)) return closeFolderRename();
+    const bounds = viewport.getBoundingClientRect?.();
+    const rect = anchor.getBoundingClientRect?.();
+    if (bounds && rect && (rect.bottom <= bounds.top || rect.top >= bounds.bottom
+      || rect.right <= bounds.left || rect.left >= bounds.right)) return closeFolderRename();
+    reposition(rect);
+  }
+  function onScroll() {
+    if (!anchor.isConnected) return closeFolderRename();
+    // The virtual grid removes offscreen cards in its own animation frame first.
+    if (!win.requestAnimationFrame) return syncAfterScroll();
+    if (scrollFrame == null) scrollFrame = win.requestAnimationFrame(syncAfterScroll);
+  }
+  viewport?.addEventListener('scroll', onScroll, { passive: true });
   activeFolderRename = {
-    panel, anchor,
+    panel, anchor, key: folder.key, page, reposition,
     cleanup() {
       doc.removeEventListener?.('pointerdown', onPointerDown, { capture: true });
+      viewport?.removeEventListener('scroll', onScroll);
+      if (scrollFrame != null) win.cancelAnimationFrame(scrollFrame);
     },
   };
   input.focus?.({ preventScroll: true });
@@ -548,7 +571,7 @@ export function onFolderSpaceDoubleClick(container, goUp) {
     if (event.defaultPrevented || (event.button != null && event.button !== 0)) return;
     const target = event.target;
     if (target !== container && target.closest?.(
-      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid, .computer-file-grid-wrap',
+      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid, .computer-file-grid-wrap, .computer-folder-strip',
     ) !== target) return;
     goUp(event);
   });
@@ -557,6 +580,7 @@ export function onFolderSpaceDoubleClick(container, goUp) {
 export function mountFolderBrowser(host, tree, folder, {
   kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
   openBook, videoTitleSource, onRenameFolder, searchHits, fileView = 'list',
+  folderLayout = 'inline', onFolderLayoutChange,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -586,6 +610,23 @@ export function mountFolderBrowser(host, tree, folder, {
   const foldersMatching = (text) => searchFolders(searchRoots, text, hitsFor(text));
   let searchingFolders = false;
   let lastSearchingFolders = false;
+  let layout = normalizeComputerFolderLayout(folderLayout);
+  let layoutSelect;
+  let headerRename;
+
+  function syncFolderRename(visible) {
+    if (activeFolderRename?.page !== page) return;
+    const { anchor, key } = activeFolderRename;
+    const present = anchor === headerRename
+      ? currentFolder?.key === key : visible.some(directory => directory.key === key);
+    if (!present || !anchor.isConnected || !page.contains(anchor)) return closeFolderRename();
+    for (let node = anchor; node; node = node.parentElement) {
+      if (node.hidden) return closeFolderRename();
+      if (node === page) break;
+    }
+    activeFolderRename.reposition();
+  }
+
   let back;
   let folderStar;
   let playFolder;
@@ -628,15 +669,38 @@ export function mountFolderBrowser(host, tree, folder, {
     shuffleFolder.hidden = isBooks;
     syncShuffle();
     folderStar = computerGroupStar(doc, catalogFolderEntries(currentFolder), currentFolder.title);
-    header.append(back, crumbs, playFolder, shuffleFolder, folderStar.button);
+    header.append(back, crumbs);
+    if (!tileActions) {
+      layoutSelect = element(doc, 'select', 'computer-folder-layout-select');
+      layoutSelect.setAttribute('aria-label', 'Subfolder layout');
+      layoutSelect.title = 'Choose how subfolders appear alongside files';
+      for (const [value, label] of [['inline', 'Inline'], ['compact', 'Compact bar'], ['cards', 'Top cards']]) {
+        const option = element(doc, 'option', '', 'Folders: ' + label);
+        option.value = value;
+        layoutSelect.append(option);
+      }
+      layoutSelect.value = layout;
+      let beforeSelect;
+      layoutSelect.addEventListener('pointerdown', () => {
+        beforeSelect = screen.location();
+      });
+      layoutSelect.addEventListener('blur', () => { beforeSelect = null; });
+      layoutSelect.addEventListener('change', () => {
+        screen.setFolderLayout(layoutSelect.value, beforeSelect ?? screen.location());
+        beforeSelect = null;
+        onFolderLayoutChange?.(layout);
+      });
+      header.append(layoutSelect);
+    }
+    header.append(playFolder, shuffleFolder, folderStar.button);
     computerEqControl(header, header, folderTarget(currentFolder));
     if (onRenameFolder) {
-      const renameBtn = button(doc, 'Rename', (event) => {
+      headerRename = button(doc, 'Rename', (event) => {
         event.stopPropagation();
-        openFolderRenamePopover(doc, renameBtn, currentFolder, onRenameFolder);
+        openFolderRenamePopover(doc, headerRename, currentFolder, onRenameFolder, page);
       });
-      renameBtn.title = 'Set a custom display name for this folder';
-      header.append(renameBtn);
+      headerRename.title = 'Set a custom display name for this folder';
+      header.append(headerRename);
     }
     page.append(header);
   }
@@ -655,7 +719,7 @@ export function mountFolderBrowser(host, tree, folder, {
     syncTitle();
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
-      openFolderRenamePopover(ownerDoc, btn, at.item, onRenameFolder);
+      openFolderRenamePopover(ownerDoc, btn, at.item.isFolder ? at.item.folder : at.item, onRenameFolder, page);
     });
     return btn;
   } : undefined;
@@ -668,21 +732,28 @@ export function mountFolderBrowser(host, tree, folder, {
       ? (!searchingFolders || a.parent?.path === b.parent?.path)
       : !a.parent?.path && !b.parent?.path);
 
+  const describeFolder = directory => ({
+    subtitle: searchingFolders ? directory.parent?.path : undefined,
+    facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
+  });
+
+  function openDirectory(directory, index) {
+    const origin = {
+      part: 'folders', key: directory.key, index, filesTop: table.viewport.scrollTop,
+      foldersTop: strip.hidden ? grid.position() : strip.scrollTop, sort: sort.choice,
+    };
+    const singleBook = isBooks && openBook ? singleBookInFolder(directory) : null;
+    if (singleBook) return openBook(singleBook.entries[0], origin);
+    return open('folder', directory.key, origin);
+  }
+
   const grid = mountComputerCards(page, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
     shuffleScope: folderScope,
     groupStar: catalogFolderEntries,
     eqTarget: folderTarget, cardAction: renameCardAction, sameItem: sameFolder,
-    describe: (directory) => ({
-      subtitle: searchingFolders ? directory.parent?.path : undefined,
-      facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
-    }),
-    onOpen: (directory, index) => {
-      const origin = { ...remember(grid, directory, index, 'folders'), filesTop: table.viewport.scrollTop };
-      const singleBook = isBooks && openBook ? singleBookInFolder(directory) : null;
-      if (singleBook) return openBook(singleBook.entries[0], origin);
-      return open('folder', directory.key, origin);
-    },
+    describe: describeFolder,
+    onOpen: openDirectory,
     ...tileActions,
   });
   if (tileActions) {
@@ -697,6 +768,7 @@ export function mountFolderBrowser(host, tree, folder, {
         });
         lastSearchingFolders = searchingFolders;
         grid.viewport.hidden = !visible.length;
+        syncFolderRename(visible);
         tiles.empty = visible.length ? '' : empty('folders');
       },
       updateData(nextTree, text, location, opts) {
@@ -710,6 +782,97 @@ export function mountFolderBrowser(host, tree, folder, {
     tiles.updateQuery(query, saved, { reuse: false });
     return tiles;
   }
+  const strip = element(doc, 'div', 'computer-folder-strip');
+  strip.setAttribute('role', 'region');
+  strip.setAttribute('aria-label', 'Subfolders');
+  page.append(strip);
+  const chips = new Map();
+  let inlineFolders = [];
+
+  function removeChip(key, entry) {
+    if (entry.renameBtn && activeFolderRename?.anchor === entry.renameBtn) closeFolderRename();
+    entry.indicator.dispose();
+    releaseEqControl(entry.wrap);
+    entry.wrap.remove();
+    chips.delete(key);
+  }
+
+  function createChip(directory) {
+    const wrap = element(doc, 'div', 'computer-folder-chip-wrap');
+    const chip = element(doc, 'button', 'computer-folder-chip');
+    chip.type = 'button';
+    chip.dataset.folderKey = directory.key;
+    const title = element(doc, 'span', 'computer-folder-chip-title');
+    const count = element(doc, 'span', 'computer-folder-chip-count');
+    chip.append(folderIcon(doc, 14), title, count);
+    const actions = element(doc, 'div', 'computer-folder-chip-actions');
+    const star = computerGroupStar(doc, catalogFolderEntries(directory), directory.title);
+    actions.append(star.button);
+    const entry = { wrap, chip, title, count, star, item: directory };
+    entry.eq = computerEqControl(wrap, actions, folderTarget(directory), 'card');
+    entry.renameBtn = renameCardAction?.(entry, doc);
+    if (entry.renameBtn) actions.append(entry.renameBtn);
+    wrap.append(chip, actions);
+    attachCollectionDrag(chip, () => entry.item);
+    chip.addEventListener('click', () => openDirectory(entry.item, entry.index));
+    entry.indicator = bindShuffleIndicator(chip, chip, folderScope, () => entry.item);
+    chips.set(directory.key, entry);
+    return entry;
+  }
+
+  function renderChips(folders, location) {
+    strip.hidden = !folders;
+    const keys = new Set(folders?.map(directory => directory.key));
+    for (const [key, entry] of chips) {
+      if (!keys.has(key)) removeChip(key, entry);
+    }
+    folders?.forEach((directory, index) => {
+      const existing = chips.get(directory.key);
+      const entry = existing || createChip(directory);
+      const { wrap, chip, title, count, renameBtn } = entry;
+      entry.index = index;
+      if (existing) {
+        entry.item = directory;
+        entry.star.update(catalogFolderEntries(directory), directory.title);
+        entry.eq(folderTarget(directory));
+        entry.indicator.sync();
+        renameBtn?.setAttribute('aria-label', 'Rename ' + directory.title);
+      }
+      chip.title = directory.error || directory.path || directory.title;
+      if (title.textContent !== directory.title) title.textContent = directory.title;
+      const facts = describeFolder(directory).facts;
+      if (count.textContent !== facts) count.textContent = facts;
+      const next = strip.children[index];
+      if (next !== wrap) {
+        const focused = wrap.contains(doc.activeElement) ? doc.activeElement : null;
+        strip.insertBefore(wrap, next || null);
+        focused?.focus({ preventScroll: true });
+      }
+    });
+    if (location?.foldersTop != null) strip.scrollTop = location.foldersTop;
+  }
+
+  function focusedChipKey() {
+    if (strip.hidden || !strip.contains(doc.activeElement)) return null;
+    for (const [key, { wrap }] of chips) {
+      if (wrap.contains(doc.activeElement)) return key;
+    }
+    return null;
+  }
+
+  function restoreFolderFocus(key) {
+    if (inlineFolders.length) {
+      if (table.revealFolderKey(key)) table.focusFolderKey(key);
+    } else if (!grid.viewport.hidden) {
+      if (grid.revealTile(key)) grid.focusTile(key);
+    } else {
+      const entry = chips.get(key);
+      if (!entry) return;
+      entry.chip.scrollIntoView?.({ block: 'nearest' });
+      if (!entry.wrap.contains(doc.activeElement)) entry.chip.focus({ preventScroll: true });
+    }
+  }
+
   const useThumbnails = isThumbnailFileView(fileView);
   const onFilePlay = (index, entry, options) => openBook && !isAudioSnippet(entries[index])
     ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
@@ -717,6 +880,9 @@ export function mountFolderBrowser(host, tree, folder, {
   const table = useThumbnails
     ? mountComputerFileGrid(page, {
       label: folder?.title || 'Folder files',
+      folderCoverSource, onOpenFolder: openDirectory, folderCardAction: renameCardAction,
+      folderGroupStar: catalogFolderEntries, folderEqTarget: folderTarget, folderShuffleScope: folderScope,
+      describeFolder, sameFolder,
       viewMode: fileView,
       isVideo,
       videoTitleSource,
@@ -740,27 +906,64 @@ export function mountFolderBrowser(host, tree, folder, {
       onPlay: onFilePlay,
     });
   const screen = {
-    // The folder cards carry the A-Z index; the file table below keeps its own order.
-    alphaList: grid,
+    get alphaList() {
+      if (!grid.viewport.hidden) return grid;
+      if (!inlineFolders.length) return null;
+      return {
+        viewport: table.viewport, listItems: () => inlineFolders,
+        scrollToIndex: table.scrollToIndex, topIndex: table.topIndex,
+      };
+    },
+    setFolderLayout(next, location = screen.location()) {
+      const normalized = normalizeComputerFolderLayout(next);
+      if (normalized === layout) return;
+      layout = normalized;
+      if (layoutSelect) layoutSelect.value = layout;
+      screen.updateQuery(query, location);
+    },
     hasFiles: () => Boolean(entries?.length),
     sortChoice: () => sort.choice,
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
-    captureAnchor: (preferredKey) => (grid.viewport.hidden ? table.captureAnchor?.(preferredKey) : grid.captureAnchor?.(preferredKey)),
+    captureAnchor(preferredKey) {
+      const chipKey = focusedChipKey() ?? (chips.has(preferredKey) ? preferredKey : null);
+      const row = table.focusedRow();
+      const folderKey = chipKey ?? grid.focusedRow()?.key ?? (row?.part === 'folders' ? row.key : null);
+      const preferred = preferredKey != null && inlineFolders.some(folder => folder.key === preferredKey)
+        ? 'folder:' + preferredKey : preferredKey;
+      const filesAnchor = !table.viewport.hidden ? table.captureAnchor?.(preferred) : null;
+      const anchor = grid.viewport.hidden ? filesAnchor : grid.captureAnchor(preferredKey);
+      return {
+        ...anchor, filesAnchor,
+        ...(folderKey != null ? { part: 'folders', key: folderKey } : null),
+      };
+    },
     revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
-    syncShuffle,
-    markFavorites() { folderStar?.sync(); grid.markFavorites(); table.markFavorites(); },
+    syncShuffle() {
+      syncShuffle();
+      grid.syncShuffle();
+      table.syncShuffle?.();
+      for (const entry of chips.values()) entry.indicator.sync();
+    },
+    markFavorites() {
+      folderStar?.sync();
+      for (const { star } of chips.values()) star.sync();
+      grid.markFavorites();
+      table.markFavorites();
+    },
     location() {
       const positions = {
-        foldersTop: grid.position(),
+        foldersTop: strip.hidden ? grid.position() : strip.scrollTop,
         filesTop: table.viewport.scrollTop,
         filesAnchor: !table.viewport.hidden ? (table.captureAnchor?.() || null) : null,
         sort: sort.choice,
       };
       const row = grid.focusedRow();
       if (row) return { ...positions, ...row, part: 'folders' };
+      const key = focusedChipKey();
+      if (key != null) return { ...positions, part: 'folders', key };
       const file = table.focusedRow();
-      return file ? { ...positions, ...file, part: 'files' } : positions;
+      return file ? { ...positions, part: 'files', ...file } : positions;
     },
     updateQuery(text, location, opts) {
       const matches = entrySearch(text, { paths: true });
@@ -782,22 +985,35 @@ export function mountFolderBrowser(host, tree, folder, {
         playFolder.disabled = shuffleFolder.disabled = sort?.choice && matches
           ? !entries.some((entry) => !isAudioSnippet(entry)) : !currentFolder.trackCount;
       }
-      searchingFolders = Boolean(matches) && kind === 'music';
+      searchingFolders = Boolean(matches) && kind === 'music' && !currentFolder;
       const visible = searchingFolders ? foldersMatching(text) : matches ? [] : directories;
-      grid.viewport.hidden = !visible.length;
-      if (table.setHidden) table.setHidden(!entries.length);
-      else table.viewport.hidden = !entries.length;
-      update(grid, visible, {
+      const mixed = Boolean(currentFolder && !searchingFolders && visible.length && entries.length);
+      if (layoutSelect) layoutSelect.hidden = !mixed;
+      const inline = mixed && layout === 'inline' && useThumbnails;
+      const compact = mixed && !inline && layout !== 'cards';
+      const topCards = inline || compact ? [] : visible;
+      grid.viewport.hidden = !topCards.length;
+      if (!useThumbnails) table.viewport.hidden = !entries.length;
+      const folderKey = location?.part === 'folders' ? location.key : null;
+      const gridAnchor = !grid.viewport.hidden && location?.part !== 'files' ? location : null;
+      update(grid, topCards, {
         top: location?.foldersTop ?? location?.top, part: 'folders',
-        ...(location?.part === 'folders' ? location : location?.anchorKey != null ? {
-          anchorKey: location.anchorKey, anchorOffset: location.anchorOffset, anchorExact: location.anchorExact,
-        } : null),
+        anchorKey: gridAnchor?.anchorKey, anchorOffset: gridAnchor?.anchorOffset, anchorExact: gridAnchor?.anchorExact,
       }, { part: 'folders', reuse: opts?.reuse ?? true });
-      lastSearchingFolders = searchingFolders;
+      renderChips(compact ? visible : null, location);
+      inlineFolders = inline ? visible : [];
+      const fileAnchor = location?.filesAnchor ?? (location?.part === 'files'
+        || (grid.viewport.hidden && location?.part !== 'folders') ? location : null);
       update(table, entries, {
         top: location?.filesTop ?? location?.top, part: 'files',
-        ...(location?.part === 'files' && location),
-      }, { part: 'files', table: true, sort: sort?.choice });
+        anchorKey: fileAnchor?.anchorKey, anchorOffset: fileAnchor?.anchorOffset, anchorExact: fileAnchor?.anchorExact,
+        ...(location?.part === 'files' ? { key: location.key, index: location.index } : null),
+      }, { part: 'files', table: true, sort: sort?.choice, leading: inlineFolders });
+      // A different layout may have saved an unrelated pixel offset. Reveal
+      // the actual folder after both virtual windows have finished drawing.
+      if (folderKey != null) restoreFolderFocus(folderKey);
+      syncFolderRename(visible);
+      lastSearchingFolders = searchingFolders;
       screen.empty = grid.viewport.hidden && table.viewport.hidden ? empty(currentFolder || matches ? `${noun}s` : 'folders') : '';
     },
     updateData(nextTree, text, location, opts) {
@@ -810,7 +1026,7 @@ export function mountFolderBrowser(host, tree, folder, {
       searchRoots = currentFolder ? directories : currentTree.roots;
       screen.updateQuery(text, location, opts);
     },
-    destroy() { closeFolderRename(); releaseEqControl(page); grid.destroy(); table.destroy(); page.remove(); },
+    destroy() { closeFolderRename(); renderChips(null); releaseEqControl(page); grid.destroy(); table.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved, { reuse: false });
   return screen;

@@ -95,6 +95,10 @@ def handle_browser_action(handler, server, body: dict) -> dict:
             return server.BROWSER_HOST.stop()
         if action == "mute":
             return server.BROWSER_HOST.set_muted(bool(body.get("muted")))
+        if action == "video_flip":
+            if set(body) != {"action", "flipped"} or not isinstance(body.get("flipped"), bool):
+                raise ValueError("Video flip flag must be a boolean.")
+            return server.BROWSER_HOST.set_video_flip(body["flipped"])
         if action == "volume":
             return server.BROWSER_HOST.set_volume(body.get("volume"), cmd_seq=body.get("seq"))
         if action == "seek":

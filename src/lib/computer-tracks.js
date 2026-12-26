@@ -141,7 +141,7 @@ function retryDelay(signal) {
   });
 }
 
-export function bindComputerTracks(video, getElement, { chooseAudio, showMessage }) {
+export function bindComputerTracks(video, getElement, { chooseAudio, showMessage, isMirrored = () => false }) {
   let id;
   let file;
   let sourceAttached = false;
@@ -175,6 +175,7 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   }
   const subtitleMenu = bindTrackMenu(subtitleButton, getElement('player-subtitles-menu'), chooseSubtitle, video);
   const streamCaptions = createStreamCaptions(video, {
+    isMirrored,
     onChoices(choices) {
       subtitleMenu.setRows(choices);
       if (subtitleButton) {
@@ -308,7 +309,8 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
 
   video.textTracks?.addEventListener('change', () => {
     if (attaching) return;
-    if (trackElement && trackElement.track && trackElement.track.mode !== 'showing') selectSubtitle('', true);
+    const track = trackElement?.track;
+    if (track && track.mode !== 'showing' && !isMirrored(track)) selectSubtitle('', true);
   });
 
   (video.ownerDocument ?? document).addEventListener('keydown', (event) => {

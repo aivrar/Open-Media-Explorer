@@ -721,6 +721,7 @@
 .np-song-star.is-starred svg { fill: currentColor; }
 
 .np-song-art {
+  position: relative;
   flex: 0 0 auto;
   width: clamp(56px, 6.8cqmin, 108px);
   aspect-ratio: 1;
@@ -737,6 +738,7 @@
   height: 100%;
   object-fit: cover;
 }
+.np-song-art-fade { border-radius: inherit; }
 .np-song-art.is-entering {
   animation: np-song-art-in 280ms ease-out;
 }
@@ -746,6 +748,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .np-song-art.is-entering { animation: none; }
+  .np-song-art-fade { display: none; }
 }
 @media (forced-colors: active) {
   .np-song-art { border-color: CanvasText; box-shadow: none; }

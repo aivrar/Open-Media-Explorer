@@ -11,6 +11,7 @@ const DEFAULT_STATE = Object.freeze({
   visible: false,
   fullscreen_mode: 'in-app',
   fullscreen_active: false,
+  video_flipped: false,
   url: '',
   title: '',
   media_title: '',
@@ -29,6 +30,7 @@ const DEFAULT_STATE = Object.freeze({
   media_paused: false,
   media_live: false,
   media_seekable: false,
+  media_has_video: false,
   media_rate: 1,
   media_sample_seq: 0,
   eq_status: 'idle',
@@ -57,6 +59,8 @@ let pollTimer = 0;
 let pollPromise = null;
 let stateSeq = 0;
 let boundsWrite = Promise.resolve();
+let flipWrite = null;
+let confirmedFlip = false;
 let openHandler = null;
 let pendingEqCurve = null;
 let eqSyncTimer = 0;
@@ -74,6 +78,8 @@ let pendingSeekSeconds = null;
 let seekSyncTimer = 0;
 let seekSyncInflight = false;
 let seekSyncDirty = false;
+let seekOptimistic = false;
+let deferredSeekState = null;
 let seekCmdSeq = 0;
 let seekRequestImpl = controlRequest;
 let visibilityBound = false;
@@ -221,8 +227,32 @@ function updateState(next) {
   }
   const previous = state;
   state = { ...DEFAULT_STATE, ...state, ...next };
-  if (
-    state.media_sample_seq !== previous.media_sample_seq
+  // A poll or earlier action can arrive while a newer flip is still queued.
+  if (flipWrite) state.video_flipped = previous.video_flipped;
+  const cancelUnsentSeek = next.ready === false && pendingSeekSeconds !== null;
+  if (state.url !== previous.url) {
+    // A deferred position belongs to the previous page.
+    clearPendingBrowserSeek();
+  } else if (cancelUnsentSeek) {
+    const deferred = clearPendingBrowserSeek();
+    if (deferred && !Object.hasOwn(next, 'media_position')) {
+      state.media_position = deferred.media_position;
+    }
+  }
+  if (seekOptimistic) {
+    // A poll may already contain the page's correction to the outstanding seek.
+    if (Object.hasOwn(next, 'media_position')) {
+      deferredSeekState = {
+        rev: Number.isFinite(next.rev) ? next.rev : -1,
+        afterSendSeq: seekCmdSeq,
+        media_position: next.media_position,
+      };
+    }
+    // Older seek replies and polls must not move the next skip's origin.
+    state.media_position = previous.media_position;
+  } else if (
+    cancelUnsentSeek
+    || state.media_sample_seq !== previous.media_sample_seq
     || state.media_position !== previous.media_position
     || state.media_duration !== previous.media_duration
     || state.media_paused !== previous.media_paused
@@ -330,7 +360,7 @@ export function getBrowserTimeline(nowMs = Date.now()) {
   let position = Number.isFinite(rawPos) && rawPos >= 0 ? rawPos : 0;
   const paused = state.media_paused === true || state.playing_audio !== true;
   const advancing = !paused && state.media_position != null && (seekable || live) && mediaSampleAtMs > 0;
-  if (advancing) {
+  if (advancing && !seekOptimistic) {
     const dtSec = Math.max(0, Math.min(3.0, (nowMs - mediaSampleAtMs) / 1000));
     position += dtSec * rate;
   }
@@ -370,7 +400,7 @@ export async function fetchBrowserState(requestImpl = controlRequest) {
   return task;
 }
 
-export async function browserAction(payload, requestImpl = controlRequest) {
+export async function browserAction(payload, requestImpl = controlRequest, { skipUpdate = false } = {}) {
   stateSeq += 1;
   const send = () => requestImpl('/api/v1/browser/action', { method: 'POST', body: payload });
   let request;
@@ -386,12 +416,39 @@ export async function browserAction(payload, requestImpl = controlRequest) {
   if (payload?.action === 'navigate') {
     pendingNavUntil = Date.now() + PENDING_NAV_POLL_MS;
   }
-  if (data && typeof data === 'object') {
+  if (!skipUpdate && data && typeof data === 'object') {
     if (data.state && typeof data.state === 'object') updateState(data.state);
     else if (Object.hasOwn(data, 'available')) updateState(data);
   }
   if (payload?.action === 'navigate') syncPolling();
   return data;
+}
+
+export function setBrowserVideoFlip(flipped, requestImpl = controlRequest) {
+  const previous = state;
+  const value = Boolean(flipped);
+  if (!flipWrite) confirmedFlip = previous.video_flipped;
+  stateSeq += 1;
+  state = { ...state, video_flipped: value };
+  const send = async () => {
+    const data = await browserAction({ action: 'video_flip', flipped: value }, requestImpl);
+    const reported = (data?.state ?? data)?.video_flipped;
+    confirmedFlip = typeof reported === 'boolean' ? reported : value;
+    return data;
+  };
+  const write = flipWrite ? flipWrite.then(send, send) : send();
+  flipWrite = write;
+  notify(previous);
+  return write.finally(() => {
+    if (flipWrite !== write) return;
+    flipWrite = null;
+    if (state.video_flipped !== confirmedFlip) {
+      const beforeRollback = state;
+      stateSeq += 1;
+      state = { ...state, video_flipped: confirmedFlip };
+      notify(beforeRollback);
+    }
+  });
 }
 
 export function syncBrowserFullscreenMode(mode) {
@@ -501,13 +558,49 @@ export function syncBrowserVolume(pct, requestImpl = controlRequest) {
   }, VOL_SYNC_DELAY_MS);
 }
 
-export function cancelPendingBrowserSeek() {
+function clearPendingBrowserSeek() {
+  const alreadySent = seekSyncInflight && pendingSeekSeconds === null;
+  const deferred = seekOptimistic && !alreadySent ? deferredSeekState : null;
+  if (seekSyncInflight) seekCmdSeq += 1;
   if (seekSyncTimer) {
     clearTimeout(seekSyncTimer);
     seekSyncTimer = 0;
   }
   pendingSeekSeconds = null;
   seekSyncDirty = false;
+  seekOptimistic = false;
+  deferredSeekState = null;
+  return deferred;
+}
+
+function applySeekPosition(position) {
+  const previous = state;
+  state = { ...state, media_position: position };
+  mediaSampleAtMs = position != null ? Date.now() : 0;
+  notify(previous);
+}
+
+export function cancelPendingBrowserSeek() {
+  const deferred = clearPendingBrowserSeek();
+  if (deferred) applySeekPosition(deferred.media_position);
+}
+
+function finishBrowserSeek(response, seq) {
+  seekOptimistic = false;
+  const deferred = deferredSeekState;
+  deferredSeekState = null;
+  const responseRev = Number.isFinite(response?.rev) ? response.rev : -1;
+  const newerPosition = deferred && (responseRev >= 0
+    ? deferred.rev > responseRev
+    : deferred.afterSendSeq >= seq);
+  const staleResponse = responseRev >= 0 && responseRev < lastNativeRev;
+  if (newerPosition || (staleResponse && Object.hasOwn(response, 'media_position'))) {
+    // A newer partial poll can advance the revision without superseding the seek position.
+    applySeekPosition(newerPosition ? deferred.media_position : response.media_position);
+  } else {
+    mediaSampleAtMs = state.media_position != null ? Date.now() : 0;
+    if (response && !staleResponse) updateState(response);
+  }
 }
 
 function flushBrowserSeek() {
@@ -516,18 +609,32 @@ function flushBrowserSeek() {
     return;
   }
   const nextPos = pendingSeekSeconds;
-  if (nextPos === null || !state.ready) return;
+  if (nextPos === null || !state.ready) {
+    cancelPendingBrowserSeek();
+    return;
+  }
   pendingSeekSeconds = null;
   seekSyncDirty = false;
   seekSyncInflight = true;
   seekCmdSeq += 1;
   const seq = seekCmdSeq;
   const req = seekRequestImpl;
-  void browserAction({ action: 'seek', position: nextPos, seq }, req)
-    .catch(() => {})
+  const isLatest = () => seq === seekCmdSeq && !seekSyncDirty && pendingSeekSeconds === null && !seekSyncTimer;
+  void browserAction({ action: 'seek', position: nextPos, seq }, req, { skipUpdate: true })
+    .then(data => {
+      // An earlier seek reply belongs to the previous target, even on hosts
+      // that do not report revisions. Only polls can correct the queued one.
+      if (!isLatest()) return;
+      const response = data?.state && typeof data.state === 'object'
+        ? data.state : (data && Object.hasOwn(data, 'available') ? data : null);
+      finishBrowserSeek(response, seq);
+    })
+    .catch(() => {
+      if (isLatest()) finishBrowserSeek(null, seq);
+    })
     .finally(() => {
       seekSyncInflight = false;
-      if ((seekSyncDirty || pendingSeekSeconds !== null) && !seekSyncTimer && state.ready) {
+      if ((seekSyncDirty || pendingSeekSeconds !== null) && !seekSyncTimer) {
         flushBrowserSeek();
       }
     });
@@ -535,9 +642,10 @@ function flushBrowserSeek() {
 
 export function seekBrowserMedia(seconds, { immediate = false } = {}, requestImpl = controlRequest) {
   const raw = Number(seconds);
-  if (!Number.isFinite(raw) || raw < 0) return;
+  if (!state.ready || !Number.isFinite(raw) || raw < 0) return;
   const dur = Number(state.media_duration);
   const target = Number.isFinite(dur) && dur > 0 ? Math.max(0, Math.min(dur, raw)) : Math.max(0, raw);
+  seekOptimistic = true;
   pendingSeekSeconds = target;
   seekRequestImpl = requestImpl;
   stateSeq += 1;
@@ -545,7 +653,6 @@ export function seekBrowserMedia(seconds, { immediate = false } = {}, requestImp
   state = { ...state, media_position: target };
   mediaSampleAtMs = Date.now();
   notify(previous);
-  if (!state.ready) return;
   if (immediate) {
     if (seekSyncTimer) {
       clearTimeout(seekSyncTimer);

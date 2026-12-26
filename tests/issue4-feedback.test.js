@@ -72,11 +72,11 @@ test('the floating video scales with the window and has a size button', async ()
   assert.match(css, /\.video-dock \{[^}]*width: var\(--video-w\);/);
   // The button must disappear with the video, and the video must not be
   // given a display value that would defeat its `hidden` attribute.
-  assert.match(css, /\.video-dock video\[hidden\] \+ \.video-size-btn \{ display: none; \}/);
+  assert.match(css, /\.video-dock video\[hidden\] ~ \.video-size-btn \{ display: none; \}/);
   assert.doesNotMatch(css.match(/\.video-dock video \{[^}]*\}/)[0], /display:/);
 
   const html = await read('src/index.html');
-  assert.match(html, /<div id="video-dock" class="video-dock">\s*<video id="video-el" hidden[^>]*><\/video>\s*<button id="video-size-btn"/);
+  assert.match(html, /<div id="video-dock" class="video-dock">\s*<video id="video-el" hidden[^>]*><\/video>\s*<div id="video-flip-cues" class="video-flip-cues" aria-live="off" hidden><\/div>\s*<button id="video-size-btn"/);
 
   const player = await read('src/lib/player.js');
   assert.doesNotMatch(player, /style\.width = '320px'/);

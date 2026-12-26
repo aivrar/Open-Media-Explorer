@@ -11,11 +11,43 @@ let cachedStatus = null;
 let lastStatusAt = -Infinity;
 let statusPromise = null;
 let playerWrites = Promise.resolve();
+// A reloaded WebView shares the native host, but starts a new command sequence.
+const MPV_CLIENT_HEADER = 'X-WorldMedia-Mpv-Client';
+let clientEpoch = Math.floor(globalThis.performance?.timeOrigin || Date.now());
+let clientId = createClientId();
+let loadGeneration = 0;
+
+function createClientId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return clientEpoch + '-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function sequencedOptions(options, gen) {
+  return { ...options, headers: {
+    ...options.headers, [MPV_CLIENT_HEADER]: clientId, 'X-WorldMedia-Mpv-Seq': String(gen),
+  } };
+}
 
 // The HTTP server handles requests concurrently. Keep native mutations in
 // selection order, including an old stop followed by a new load.
-function playerRequest(path, body, options) {
-  const result = playerWrites.then(() => controlRequest(path, { ownConnection: true, ...options, method: 'POST', body }));
+function playerRequest(path, body, options, cancelled) {
+  const result = playerWrites.then(async () => {
+    const skipped = { active: false, playing: false, cancelled: true };
+    if (cancelled?.()) return skipped;
+    try {
+      return await controlRequest(path, {
+        ownConnection: true, ...options, method: 'POST', body,
+        beforeSend() {
+          options.beforeSend?.();
+          // Fetching the control session can itself have yielded to a stop.
+          if (cancelled?.()) throw skipped;
+        },
+      });
+    } catch (error) {
+      if (error === skipped) return skipped;
+      throw error;
+    }
+  });
   playerWrites = result.catch(() => {});
   return result;
 }
@@ -153,9 +185,11 @@ export function getMpvPlayerStatus(options = {}) {
   return controlRequest('/api/v1/mpv/player/status', options);
 }
 
-const LOAD_FIELDS = ['item_id', 'start', 'paused', 'volume', 'muted', 'bounds', 'picture'];
+const LOAD_FIELDS = ['item_id', 'start', 'paused', 'volume', 'muted', 'bounds', 'picture', 'flip_h'];
 
 export function loadMpvVideo(payload, options = {}) {
+  loadGeneration += 1;
+  const gen = loadGeneration;
   const body = {};
   for (const key of LOAD_FIELDS) {
     if (payload && payload[key] !== undefined) body[key] = payload[key];
@@ -163,7 +197,8 @@ export function loadMpvVideo(payload, options = {}) {
   seekLane.cancel();
   boundsLane.cancel();
   pictureLane.cancel();
-  return playerRequest('/api/v1/mpv/player/load', body, options);
+  return playerRequest('/api/v1/mpv/player/load', body, sequencedOptions(options, gen),
+    () => gen !== loadGeneration || options.signal?.aborted);
 }
 
 export function controlMpv(payload, options = {}) {
@@ -191,10 +226,16 @@ export function setMpvBounds(bounds, options = {}) {
 }
 
 export function stopMpv(options = {}) {
+  loadGeneration += 1;
   seekLane.cancel();
   boundsLane.cancel();
   pictureLane.cancel();
-  return controlMpv({ action: 'stop' }, options);
+  // Interrupt the current load now. Future writes must wait for both requests.
+  const stop = controlRequest('/api/v1/mpv/player/control', {
+    ...sequencedOptions(options, loadGeneration), ownConnection: true, method: 'POST', body: { action: 'stop' },
+  });
+  playerWrites = Promise.allSettled([playerWrites, stop]);
+  return stop;
 }
 
 export function getCachedMpvStatus() {
@@ -253,6 +294,10 @@ export async function decideEmbeddedMpv(settings) {
 }
 
 export function resetMpvClientForTests() {
+  clientEpoch += 1;
+  clientId = createClientId();
+  loadGeneration = 0;
+  playerWrites = Promise.resolve();
   cachedStatus = null;
   lastStatusAt = -Infinity;
   statusPromise = null;

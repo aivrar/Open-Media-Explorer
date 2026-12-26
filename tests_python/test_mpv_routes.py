@@ -120,7 +120,14 @@ def make_window(width: int = 800, height: int = 600, *, invoke_required: bool = 
 
 
 class FakePlayer:
+    def current_load_gen(self):
+        return self.load_gen
+
+    def cancel_load(self):
+        self.load_gen += 1
+
     def __init__(self) -> None:
+        self.load_gen = 0
         self.started = []
         self.loads = []
         self.commands = []
@@ -185,6 +192,10 @@ class FakePlayer:
     def set_volume(self, value) -> None:
         self.commands.append(("volume", value))
         self._state["volume"] = value
+
+    def set_flip_h(self, flipped) -> None:
+        self.commands.append(("flip_h", flipped))
+        self._state["flip_h"] = flipped
 
     def set_mute(self, muted) -> None:
         self.commands.append(("mute", muted))
@@ -687,6 +698,104 @@ class HostTests(unittest.TestCase):
         self.assertTrue(status["embedded_supported"])
         self.assertTrue(status["visible"])
 
+    def test_stop_interrupts_load_before_operation_lock_and_prevents_showing_panel(self):
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+        started = threading.Event()
+        cancelled = threading.Event()
+        server = SimpleNamespace(MPV_HOST=self.host, COMPUTER_FOLDERS=self.folders)
+        handler = SimpleNamespace(_send_api_success=lambda data: data)
+
+        def load(path, **kwargs):
+            started.set()
+            self.assertTrue(cancelled.wait(2))
+            self.assertNotEqual(kwargs["load_gen"], self.player.load_gen)
+
+        def cancel():
+            self.player.load_gen += 1
+            cancelled.set()
+
+        body = {"item_id": VIDEO_ID, "bounds": {
+            "left": 10, "top": 20, "width": 100, "height": 40, "dpr": 2, "visible": True,
+        }}
+        with mock.patch.object(self.player, "load", load), mock.patch.object(self.player, "cancel_load", cancel), \
+                mock.patch.object(self.host, "_apply_bounds_on_ui") as apply_bounds, ThreadPoolExecutor(1) as pool:
+            loading = pool.submit(worldmedia_routes_mpv.handle_post, handler, server, "/api/v1/mpv/player/load", body)
+            self.assertTrue(started.wait(2))
+            worldmedia_routes_mpv.handle_post(handler, server, "/api/v1/mpv/player/control", {"action": " STOP "})
+            self.assertTrue(loading.result(timeout=1)["cancelled"])
+            apply_bounds.assert_not_called()
+        self.assertIsNone(self.host.status()["item_id"])
+        self.assertFalse(self.host.status()["visible"])
+        self.assertEqual(self.player.commands, [("stop",)])
+
+    def test_newer_load_overtakes_stop_waiting_for_operation_lock(self):
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+        server = SimpleNamespace(MPV_HOST=self.host, COMPUTER_FOLDERS=self.folders)
+        cancelled = threading.Event()
+        cancel = self.player.cancel_load
+
+        def interrupt():
+            cancel()
+            cancelled.set()
+
+        with mock.patch.object(self.player, "cancel_load", interrupt), ThreadPoolExecutor(1) as pool:
+            with self.host.operation_lock:
+                stopping = pool.submit(worldmedia_routes_mpv._control, server, {"action": "stop"},
+                                       client_id="1000-aaa", seq=2)
+                self.assertTrue(cancelled.wait(2))
+                self.host.load_computer_file(self.folders, VIDEO_ID, client_id="1000-aaa", seq=3)
+            self.assertTrue(stopping.result(timeout=2)["playing"])
+        self.assertEqual(self.player.commands, [])
+        self.assertEqual(self.host.status()["item_id"], VIDEO_ID)
+
+    def test_invalid_newer_load_does_not_invalidate_waiting_stop(self):
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+        client = "1000-aaa"
+        self.assertTrue(self.host.load_computer_file(self.folders, VIDEO_ID, client_id=client, seq=1)["playing"])
+        server = SimpleNamespace(MPV_HOST=self.host, COMPUTER_FOLDERS=self.folders)
+        cancelled = threading.Event()
+        cancel = self.player.cancel_load
+
+        def interrupt():
+            cancel()
+            cancelled.set()
+
+        with mock.patch.object(self.player, "cancel_load", interrupt), ThreadPoolExecutor(1) as pool:
+            with self.host.operation_lock:
+                stopping = pool.submit(worldmedia_routes_mpv._control, server, {"action": "stop"},
+                                       client_id=client, seq=2)
+                self.assertTrue(cancelled.wait(2))
+                with self.assertRaises(ApiError) as caught:
+                    self.host.load_computer_file(self.folders, VIDEO_ID, client_id=client, seq=3, start_seconds=-1)
+                self.assertEqual((caught.exception.status, caught.exception.code), (400, "INVALID_ARGUMENT"))
+            self.assertFalse(stopping.result(timeout=2)["playing"])
+        self.assertEqual(self.player.commands, [("stop",)])
+        self.assertIsNone(self.host.status()["item_id"])
+
+    def test_newer_stop_after_validation_cancels_load_while_previous_video_plays(self):
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+        self.assertTrue(self.host.load_computer_file(self.folders, VIDEO_ID, seq=1)["playing"])
+        with mock.patch.object(self.host, "ensure_panel", side_effect=lambda: self.host.cancel_load(seq=3)):
+            result = self.host.load_computer_file(self.folders, VIDEO_ID, seq=2)
+        cancelled = {"active": False, "playing": False, "cancelled": True}
+        self.assertEqual(result, cancelled)
+        self.assertEqual(self.host.load_computer_file(self.folders, VIDEO_ID, seq=2), cancelled)
+        self.assertEqual(len(self.player.loads), 1)
+
+    def test_sequenced_stop_during_startup_prevents_player_load(self):
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+        with mock.patch.object(self.player, "ensure_started", side_effect=lambda wid: self.host.cancel_load(seq=2)):
+            result = self.host.load_computer_file(self.folders, VIDEO_ID, seq=1)
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(self.player.loads, [])
+        self.assertIsNone(self.host.status()["item_id"])
+        self.assertFalse(self.host.status()["visible"])
+
     def test_load_accepts_computerfolders_extended_disk_paths(self):
         from worldmedia_computer_probe import absolute_disk_path
         allowed = self.folders.allowed_path
@@ -1150,6 +1259,8 @@ class RouteTests(unittest.TestCase):
             (json.dumps({"item_id": MISSING_ID}).encode(), 404, "COMPUTER_FILE_GONE"),
             (json.dumps({"item_id": TRAVERSAL_ID}).encode(), 404, "COMPUTER_FILE_GONE"),
             (json.dumps({"item_id": VIDEO_ID, "start": -1}).encode(), 400, "INVALID_ARGUMENT"),
+            (json.dumps({"item_id": VIDEO_ID, "flip_h": 1}).encode(), 400, "INVALID_ARGUMENT"),
+            (json.dumps({"item_id": VIDEO_ID, "flip_h": None}).encode(), 400, "INVALID_ARGUMENT"),
             (json.dumps({"item_id": VIDEO_ID, "bounds": {"left": 0, "top": 0, "width": -5, "height": 10}}).encode(), 400, "INVALID_BOUNDS"),
             (json.dumps({"item_id": VIDEO_ID, "bounds": {"left": 0, "top": 0, "width": 100, "height": 40,
                                                          "controls_w": "64", "controls_h": 32}}).encode(), 400, "INVALID_BOUNDS"),
@@ -1189,6 +1300,7 @@ class RouteTests(unittest.TestCase):
                 "paused": False,
                 "volume": 25,
                 "picture": {"brightness": 125, "fit": "zoom-110"},
+                "flip_h": True,
                 "muted": False,
                 "bounds": {"left": 10, "top": 20, "width": 100, "height": 40, "dpr": 2, "visible": True},
             }).encode(),
@@ -1206,6 +1318,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(kwargs["start_seconds"], 8)
         self.assertEqual(kwargs["volume"], 25)
         self.assertEqual(kwargs["picture"], {"brightness": 125, "fit": "zoom-110"})
+        self.assertIs(kwargs["flip_h"], True)
         self.assertEqual(self.player.started[-1], 42)
         self.assertEqual(rect_tuple(panel), (20, 40, 200, 80))
 
@@ -1262,6 +1375,8 @@ class RouteTests(unittest.TestCase):
             ({"action": "pause"}, ("pause",)),
             ({"action": "toggle_pause"}, ("play",)),
             ({"action": "seek", "seconds": 4.5}, ("seek", 4.5)),
+            ({"action": "flip_h", "flipped": True}, ("flip_h", True)),
+            ({"action": "flip_h", "flipped": False}, ("flip_h", False)),
             ({"action": "picture", "picture": {"hue": -90}}, ("picture", {"hue": -90})),
             ({"action": "volume", "value": 0}, ("volume", 0)),
             ({"action": "volume", "value": 100}, ("volume", 100)),
@@ -1281,6 +1396,8 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(response.status, 200, payload)
                 self.assertEqual(self.player.commands[before:], [expected])
                 self.assertIn("dblclick_seq", payload["data"])
+                if body["action"] == "flip_h":
+                    self.assertIs(payload["data"]["flip_h"], body["flipped"])
         self.player._state["playing"] = True
         self.player._state["paused"] = False
         response, _payload = self.request(
@@ -1308,6 +1425,10 @@ class RouteTests(unittest.TestCase):
             (b'{"action":"volume","value":-1}', "INVALID_ARGUMENT"),
             (b'{"action":"volume","value":101}', "INVALID_ARGUMENT"),
             (b'{"action":"mute","muted":1}', "INVALID_ARGUMENT"),
+            (b'{"action":"flip_h"}', "INVALID_ARGUMENT"),
+            (b'{"action":"flip_h","flipped":0}', "INVALID_ARGUMENT"),
+            (b'{"action":"flip_h","flipped":"true"}', "INVALID_ARGUMENT"),
+            (b'{"action":"flip_h","flipped":true,"extra":1}', "UNEXPECTED_FIELDS"),
             (b'{"action":"speed","speed":0.2}', "INVALID_ARGUMENT"),
             (b'{"action":"speed","speed":null}', "INVALID_ARGUMENT"),
             (b'{"action":"audio_track","id":0}', "INVALID_ARGUMENT"),
@@ -1319,6 +1440,7 @@ class RouteTests(unittest.TestCase):
             (b'{"action":"bounds","left":0,"top":0,"width":100,"height":40,"controls_w":64}', "INVALID_BOUNDS"),
             (b'{"action":"bounds","left":0,"top":0,"width":100,"height":40,"cutout":null}', "UNEXPECTED_FIELDS"),
             (b'{"action":"play","path":"C:\\\\secret.mkv"}', "UNEXPECTED_FIELDS"),
+            (b'{"action":"stop","stop_token":null}', "UNEXPECTED_FIELDS"),
             (b'{"action":"explode"}', "INVALID_MPV_ACTION"),
             (b"{}", "INVALID_MPV_ACTION"),
         )
@@ -1340,6 +1462,70 @@ class RouteTests(unittest.TestCase):
         huge = json.dumps({"action": "play", "pad": "x" * 5000}).encode()
         response, payload = self.request("POST", "/api/v1/mpv/player/control", headers=headers, body=huge)
         self.assert_api_error(response, payload, 413, "BODY_TOO_LARGE")
+
+    def test_load_and_stop_order_across_webview_reloads(self):
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+
+        def post(client, seq, action):
+            headers = self.mutation_headers(**{"X-WorldMedia-Mpv-Client": client, "X-WorldMedia-Mpv-Seq": str(seq)})
+            route, body = ("load", {"item_id": VIDEO_ID}) if action == "load" else ("control", {"action": "stop"})
+            response, payload = self.request("POST", "/api/v1/mpv/player/" + route,
+                                             headers=headers, body=json.dumps(body).encode())
+            self.assertEqual(response.status, 200, payload)
+            return payload["data"]
+
+        old, new = "1000-aaa", "2000-bbb"
+        post(old, 2, "stop")
+        self.assertTrue(post(old, 1, "load")["cancelled"])
+        self.assertEqual(self.player.loads, [])
+        self.assertTrue(post(old, 3, "load")["playing"])
+        self.assertTrue(post(old, 2, "stop")["playing"])
+        self.assertTrue(post(old, 3, "load")["cancelled"])
+        self.assertTrue(post(new, 1, "load")["playing"])
+        # Include a previously unseen old page and a different token with an equal epoch.
+        for client in (old, "1500-ccc"):
+            self.assertTrue(post(client, 100, "stop")["playing"])
+            self.assertTrue(post(client, 101, "load")["cancelled"])
+        self.assertTrue(post("2000-ddd", 1, "load")["playing"])
+        self.assertTrue(post(new, 2, "stop")["playing"])
+        self.assertTrue(post(new, 3, "load")["cancelled"])
+        self.assertEqual(self.player.load_gen, 1)
+        self.assertEqual(self.player.commands, [("stop",)])
+        self.assertEqual(len(self.player.loads), 3)
+        self.assertEqual(self.host.status()["item_id"], VIDEO_ID)
+
+    def test_invalid_command_headers_do_not_cancel_or_load(self):
+        for header, value in (("Client", "1000-nohex"), ("Client", "bad-aaa"), ("Client", "1-" + "a" * 65),
+                              ("Seq", "0"), ("Seq", "-1"), ("Seq", "9007199254740992")):
+            headers = self.mutation_headers(**{"X-WorldMedia-Mpv-" + header: value})
+            for route, body in (("load", {"item_id": VIDEO_ID}), ("control", {"action": "stop"})):
+                with self.subTest(header=header, value=value, route=route):
+                    response, payload = self.request("POST", "/api/v1/mpv/player/" + route,
+                                                     headers=headers, body=json.dumps(body).encode())
+                    self.assert_api_error(response, payload, 400, "INVALID_ARGUMENT")
+        self.assertEqual(self.player.load_gen, 0)
+        self.assertEqual(self.player.commands, [])
+        self.assertEqual(self.player.loads, [])
+
+    def test_stop_delivered_before_older_load_rejects_it_before_startup(self):
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+
+        def post(action, body, seq):
+            headers = self.mutation_headers(**{"X-WorldMedia-Mpv-Seq": str(seq)})
+            response, payload = self.request("POST", "/api/v1/mpv/player/" + action,
+                                             headers=headers, body=json.dumps(body).encode())
+            self.assertEqual(response.status, 200, payload)
+            return payload["data"]
+
+        post("control", {"action": "stop"}, 2)
+        for seq in (1, 2):
+            result = post("load", {"item_id": VIDEO_ID}, seq)
+            self.assertEqual(result, {"active": False, "playing": False, "cancelled": True})
+        self.assertEqual(self.player.started, [])
+        self.assertEqual(self.player.loads, [])
+        self.assertTrue(post("load", {"item_id": VIDEO_ID}, 3)["playing"])
 
     def test_server_shutdown_stops_the_player_and_the_manager(self) -> None:
         self.attach()

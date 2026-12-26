@@ -1,6 +1,9 @@
 import {
   emit, initState, getState, isFavorite, normalizeLibraryCardSize, saveSettings, setMode as setStateMode, subscribe,
 } from './lib/state.js';
+import {
+  getCachedUpdateCheck, hasAvailableUpdate, runStartupUpdateCheck, subscribeUpdateStatus,
+} from './lib/update-status.js';
 import { hasSavedProfile, maybeStartGuidedTour } from './lib/guided-tour.js';
 import { catalogScheduler } from './lib/catalog-scheduler.js';
 import { computerLibrary } from './lib/computer-library.js';
@@ -281,6 +284,31 @@ function bindTopBar() {
   const settingsBtn = document.getElementById('settings-btn');
   settingsBtn.addEventListener('click', () => {
     openDialog('Settings', settingsBtn, loadSettingsModule, ({ openSettings }) => openSettings());
+  });
+  const updateBtn = document.getElementById('update-available-btn');
+  updateBtn?.addEventListener('click', () => {
+    openDialog('Settings', updateBtn, loadSettingsModule, ({ openSettings }) => openSettings({ focusUpdates: true }));
+  });
+  function syncUpdateIndicator(entry) {
+    const available = hasAvailableUpdate(entry);
+    settingsBtn.classList.toggle('has-update', available);
+    if (!updateBtn) return;
+    updateBtn.hidden = !available;
+    if (available) {
+      const latest = entry.result.latest_version;
+      updateBtn.querySelector('.topbar-update-label').textContent = `Update v${latest}`;
+      updateBtn.title = `Update available: v${latest} \u2014 open Settings to install`;
+      updateBtn.setAttribute('aria-label', updateBtn.title);
+    }
+  }
+  subscribeUpdateStatus(syncUpdateIndicator);
+  syncUpdateIndicator(getCachedUpdateCheck());
+  const scheduleUpdateCheck = () => whenIdle(() => {
+    void runStartupUpdateCheck({ isEnabled: () => getState().settings?.checkUpdatesOnStartup === true });
+  });
+  scheduleUpdateCheck();
+  subscribe('settings-change', (settings, changed) => {
+    if (settings.checkUpdatesOnStartup && changed?.includes('checkUpdatesOnStartup')) scheduleUpdateCheck();
   });
   document.getElementById('song-log-btn')?.addEventListener('click', (event) => { openDialog('The song log', event.currentTarget, () => import('./lib/song-log-panel.js'), ({ openSongLog }) => openSongLog()); });
 }

@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.99 (2026-12-26)
+
+**Computer Lock Unlock Fix, Horizontal Video Flip & ±10s Skip, Seamless Song Art Transitions, Opt-in Startup Update Check & Optimized Computer Folder Layouts (Issue #11 & Discussion #9):**
+Fixed the Computer media PIN/password unlock gate leaving its overlay mounted over `.computer-root`, guarded async PBKDF2 unlock commits against concurrent locks/cancels, added a direct **Unlock** button under **Settings -> Content**, and kept locked Computer favorites/counts/details hidden in Library. Added optional **Horizontal Video Flip** (`#player-flip`) and **`-10s` / `+10s` Skip** (`#player-skip-back`, `#player-skip-forward`) controls in the player bar (toggleable in **Settings -> Playback**) working across HTML5 video (with upright mirrored captions), embedded native MPV (`vf=hflip`), and Browser tab video (including shadow DOM and same-origin iframes). Eliminated station-logo flashes between Now Playing Song Art transitions (including late-resolving station logos and **Beside info** crossfades). Added an opt-in **Check for updates on open** switch under **Settings -> About** with a clickable topbar update badge and shared cached release state. Added persistent **`Inline`** (default), **`Compact bar`**, and **`Top cards`** subfolder layouts for mixed Computer folders so subfolders merge inline at the start of Grid/Large thumbnail grids with a clear `Folder` badge or render in a sleek single-line pill strip with zero wasted horizontal space.
+[Release notes](../RELEASE_NOTES_0.2.99.md)
+
 ## v0.2.98 (2026-12-26)
 
 **Embedded WebP Cover Art, Reliable Local Folder Rescans & Tighter Folder Grid Layout (Issue #10 & Discussion #9):**

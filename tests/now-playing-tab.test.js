@@ -1421,7 +1421,7 @@ test('song art Beside info mode retains station art in the main cover and cross-
   assert.equal(artImg.getAttribute('src'), cover2);
   assert.equal(artFade.hidden, false);
   assert.equal(artFade.classList.contains('is-fading'), true);
-  assert.equal(artFade.getAttribute('src'), logo);
+  assert.equal(artFade.getAttribute('src'), cover);
   artFade.dispatchEvent(new Event('animationend'));
   assert.equal(artFade.hidden, true);
 

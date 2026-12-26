@@ -28,10 +28,27 @@ function element(doc, tag, className, text) {
   return node;
 }
 
+export function folderIcon(doc, size) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svgNode = tag => doc.createElementNS?.(ns, tag) || doc.createElement(tag);
+  const icon = svgNode('svg');
+  icon.setAttribute('width', size);
+  icon.setAttribute('height', size);
+  icon.setAttribute('viewBox', '0 0 16 16');
+  icon.setAttribute('aria-hidden', 'true');
+  const path = svgNode('path');
+  path.setAttribute('d', 'M1 4a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v7H1Z');
+  path.setAttribute('fill', 'currentColor');
+  icon.append(path);
+  return icon;
+}
+
 function coverOf(item, { large = false, coverSource } = {}) {
   const blockArt = 'artError' in item ? Boolean(item.artError) : Boolean(item.error);
-  const source = !blockArt && (coverSource ? coverSource(item) : computerArtSource(item.artEntryId, { large }));
-  return { source: source || '', folderArtKey: coverSource ? item.key : undefined };
+  if (blockArt) return { source: '' };
+  const folderSource = coverSource?.(item);
+  if (folderSource != null) return { source: folderSource, folderArtKey: item.folder?.key ?? item.key };
+  return { source: computerArtSource(item.artEntryId, { large }) || '' };
 }
 
 /** Changes when the picture a card shows for `item` has been forgotten. */
@@ -208,16 +225,20 @@ export function mountComputerCards(host, {
       // A reused card keeps its picture; its place in the list can change.
       const at = { index, item };
       const { subtitle, subtitleTooltip, facts, factsTooltip, badges, progress } = describe(item);
-      const disconnected = offline?.(item.entry);
+      const disconnected = !item.isFolder && offline?.(item.entry);
       const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : item.error;
       const picture = disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item;
-      const pictureItem = (value) => offline?.(value.entry)
+      const pictureItem = (value) => !value.isFolder && offline?.(value.entry)
         ? { ...value, error: COMPUTER_OFFLINE_TOOLTIP, artError: 'artError' in value ? value.artError : value.error }
         : value;
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
       if (card.dataset) card.dataset.key = String(item.key ?? '');
-      if (onDragStart) {
+      if (item.isFolder) {
+        card.classList.add('is-folder-card');
+        card.setAttribute('aria-label', ['Open folder ' + item.title, facts].filter(Boolean).join(', '));
+        attachCollectionDrag(card, () => at.item.folder);
+      } else if (onDragStart) {
         card.draggable = true;
         card.addEventListener('dragstart', (event) => onDragStart(event, at.item, at.index));
       } else {
@@ -233,6 +254,12 @@ export function mountComputerCards(host, {
       retainedCovers.delete(item.key);
       cover.update(picture);
       const { tile } = cover;
+      if (item.isFolder && !tile.querySelector?.('.computer-folder-emblem')) {
+        const emblem = element(doc, 'span', 'computer-folder-emblem');
+        emblem.setAttribute('aria-hidden', 'true');
+        emblem.append(folderIcon(doc, 12), element(doc, 'span', '', 'Folder'));
+        tile.append(emblem);
+      }
       let ownsCover = true;
       let indicator;
       const dispose = () => {
@@ -267,7 +294,7 @@ export function mountComputerCards(host, {
       }
       body.append(foot);
       card.append(tile, body);
-      if (shuffleScope) indicator = bindShuffleIndicator(body, card, shuffleScope, () => at.item);
+      if (shuffleScope?.(item)) indicator = bindShuffleIndicator(body, card, shuffleScope, () => at.item);
       mark(card, item);
       if (controls) card.setAttribute('aria-controls', controls);
       card.addEventListener('click', (event) => {
@@ -315,8 +342,8 @@ export function mountComputerCards(host, {
           dispose() { release?.(); dispose?.(); },
         };
       }
-      if (!action && !eqTarget && !groupStar) return { node: card, key: item.key, item, artToken, takeCover, dispose, reindex };
-      const wrapper = element(doc, 'div', 'computer-file-card' + (action ? ' computer-folder-card' : ''));
+      if (!action && !eqTarget && !groupStar) return { node: card, key: item.key, item, artToken, takeCover, dispose, reindex, indicator };
+      const wrapper = element(doc, 'div', 'computer-file-card' + (action || item.isFolder ? ' computer-folder-card' : ''));
       wrapper.append(card);
       if (groupStar) {
         star = computerGroupStar(doc, groupStar(item), item.title);
@@ -326,7 +353,7 @@ export function mountComputerCards(host, {
       if (eqTarget) updateEq = computerEqControl(wrapper, wrapper, eqTarget(item), 'card');
       return {
         node: wrapper, focusNode: card, key: item.key, item, artToken, takeCover, dispose, reindex,
-        star: star?.button, syncStar: star?.sync,
+        star: star?.button, syncStar: star?.sync, indicator,
       };
     },
   });
@@ -356,7 +383,7 @@ export function mountComputerCards(host, {
           const index = indices.get(row.key);
           if (index == null) return -1;
           const nextItem = next[index];
-          const nextPicture = offline?.(nextItem.entry)
+          const nextPicture = !nextItem.isFolder && offline?.(nextItem.entry)
             ? { ...nextItem, error: COMPUTER_OFFLINE_TOOLTIP, artError: 'artError' in nextItem ? nextItem.artError : nextItem.error }
             : nextItem;
           const nextToken = computerCoverToken(nextPicture, { large, coverSource });
@@ -374,6 +401,7 @@ export function mountComputerCards(host, {
         retainedCovers.clear();
       }
     },
+    syncShuffle() { windowed.forEachRow(({ indicator }) => indicator?.sync()); },
     markSelection() { windowed.forEachRow(({ node, focusNode, item }) => mark(focusNode || node, item)); },
     markPlaying() { windowed.forEachRow(({ node, focusNode, item }) => mark(focusNode || node, item)); },
     markFavorites() { windowed.forEachRow(({ syncStar }) => syncStar?.()); },

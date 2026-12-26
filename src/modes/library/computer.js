@@ -1,5 +1,6 @@
 import { computerFileSubtitle, computerMoveDestinations, rankedComputerEntries } from '../../lib/computer-catalog.js';
 import { getComputerLibrary } from '../../lib/computer-library.js';
+import { isComputerMediaLocked } from '../../lib/computer-lock.js';
 import { makeComputerItem, playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder } from '../../lib/computer-play.js';
 import { isPlaceholderFavorite } from '../../lib/station-stream-addresses.js';
 import { isComputerItem } from '../../lib/item-model.js';
@@ -127,7 +128,7 @@ export function createComputerSearch(find = rankedComputerEntries) {
 const search = createComputerSearch();
 
 export function updateComputerHits(snapshot = getComputerLibrary(), findHits = search) {
-  const hits = findHits(view.query || '', snapshot);
+  const hits = isComputerMediaLocked(getState().settings) ? EMPTY : findHits(view.query || '', snapshot);
   if (hits === view.computerHits) return false;
   view.computerHits = hits;
   return true;

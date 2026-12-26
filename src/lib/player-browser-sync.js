@@ -19,7 +19,7 @@ import { createBrowserAudioBridge } from './browser-audio.js';
 import {
   cancelPendingBrowserSeek, cancelPendingBrowserVolumeSync, fetchBrowserAudioPcm, getBrowserState,
   getBrowserTimeline, inferredWebArtworkUrl, isBrowserAudible, makeLiveBrowserItem, pauseBrowserMedia,
-  safeBrowserArtworkUrl, shortStableHash, subscribeBrowserState, syncBrowserEq, syncBrowserVolume,
+  safeBrowserArtworkUrl, setBrowserVideoFlip, shortStableHash, subscribeBrowserState, syncBrowserEq, syncBrowserVolume,
 } from './browser-client.js';
 import { clampVolume } from './volume-stepper.js';
 import { getEffectiveEq, loadEqState } from './eq-store.js';
@@ -360,6 +360,7 @@ export function createPlayerBrowserSync(ctx) {
     stopBrowserTimelineTimer();
     cancelPendingBrowserSeek();
     notifyBrowserBarChange();
+    if (getBrowserState().video_flipped) void setBrowserVideoFlip(false).catch(() => {});
     void pauseBrowserMedia();
     syncIdleOrBrowserBar();
     audioSignal.refresh();
@@ -431,6 +432,8 @@ export function createPlayerBrowserSync(ctx) {
       );
       const timelineChanged = (
         next.media_position !== previous?.media_position
+        || next.video_flipped !== previous?.video_flipped
+        || next.media_has_video !== previous?.media_has_video
         || next.media_duration !== previous?.media_duration
         || next.media_paused !== previous?.media_paused
         || next.media_live !== previous?.media_live

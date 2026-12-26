@@ -265,6 +265,10 @@ class NativeBrowserHost:
         self._media_sample_mono = 0.0
         self._auto_muted = False
         self._user_muted = False
+        self._video_flip = False
+        self._confirmed_video_flip = False
+        self._confirmed_video_flip_gen = 0
+        self._video_flip_gen = 0
         self._mute_fallback_timer: threading.Timer | None = None
         self._mute_gen = 0
         self._meta_refresh_timer: threading.Timer | None = None
@@ -278,6 +282,7 @@ class NativeBrowserHost:
             "visible": False,
             "fullscreen_mode": "in-app",
             "fullscreen_active": False,
+            "video_flipped": False,
             "url": "",
             "title": "",
             "media_title": "",
@@ -296,6 +301,7 @@ class NativeBrowserHost:
             "media_paused": False,
             "media_live": False,
             "media_seekable": False,
+            "media_has_video": False,
             "media_rate": 1.0,
             "media_sample_seq": 0,
             "eq_status": "idle",
@@ -331,6 +337,7 @@ class NativeBrowserHost:
             or self._state["media_paused"] is not False
             or self._state["media_live"] is not False
             or self._state["media_seekable"] is not False
+            or self._state["media_has_video"]
             or self._state["media_rate"] != 1.0
         )
         self._state["media_position"] = None
@@ -338,6 +345,7 @@ class NativeBrowserHost:
         self._state["media_paused"] = False
         self._state["media_live"] = False
         self._state["media_seekable"] = False
+        self._state["media_has_video"] = False
         self._state["media_rate"] = 1.0
         self._media_sample_mono = 0.0
         self._seek_settle_until = 0.0
@@ -706,6 +714,17 @@ class NativeBrowserHost:
         if timer is not None:
             timer.start()
 
+    def _plan_spa_flip_sync_locked(self) -> tuple[bool, bool, int]:
+        # A same-document route change keeps the previous style element.
+        video_flip = self._video_flip
+        prev_needs_unflip = not video_flip and (
+            self._confirmed_video_flip or self._video_flip_gen > self._confirmed_video_flip_gen
+        )
+        self._video_flip_gen += 1
+        if not video_flip and not prev_needs_unflip:
+            self._confirmed_video_flip_gen = self._video_flip_gen
+        return video_flip or prev_needs_unflip, video_flip, self._video_flip_gen
+
     def _sync_core_source_on_ui(self, core) -> bool:
         """Sync URL, title, and YouTube thumbnail from CoreWebView2 when SPA routes change."""
         if core is None:
@@ -728,6 +747,7 @@ class NativeBrowserHost:
                 self._state["artist"] = ""
                 self._state["media_title"] = ""
                 self._reset_media_timeline_locked()
+                push_flip, video_flip, flip_gen = self._plan_spa_flip_sync_locked()
                 changed = True
             elif yt_art and self._state.get("artwork") != yt_art:
                 self._state["artwork"] = yt_art
@@ -740,6 +760,8 @@ class NativeBrowserHost:
                 pass
             if changed or doc_title:
                 self._bump_rev_locked()
+        if changed and push_flip:
+            self._push_video_flip_on_ui(video_flip, gen=flip_gen)
         return changed
 
     def _apply_page_volume_report(self, vol_info: object, cmd_gen: int) -> None:
@@ -797,12 +819,16 @@ class NativeBrowserHost:
             with self._lock:
                 if seek_gen != self._seek_cmd_gen or now < self._seek_settle_until:
                     return
+                if self._state.get("playing_audio") and self._state["media_has_video"]:
+                    self._state["media_has_video"] = False
+                    self._bump_rev_locked()
                 if not self._state.get("playing_audio"):
                     had_data = (
                         self._state["media_position"] is not None
                         or self._state["media_duration"] is not None
                         or self._state["media_live"]
                         or self._state["media_seekable"]
+                        or self._state["media_has_video"]
                     )
                     if had_data:
                         self._reset_media_timeline_locked()
@@ -824,6 +850,7 @@ class NativeBrowserHost:
         dur = _nonneg_float(playback_info.get("duration"))
         paused = bool(playback_info.get("paused", False))
         live = bool(playback_info.get("live", False))
+        has_video = bool(playback_info.get("hasVideo", False))
         seekable = bool(playback_info.get("seekable", False)) and not live and (dur is not None and dur > 0.0)
         raw_rate = _nonneg_float(playback_info.get("rate"))
         rate = max(0.25, min(4.0, raw_rate)) if (raw_rate is not None and raw_rate > 0.0) else 1.0
@@ -845,6 +872,7 @@ class NativeBrowserHost:
             prev_paused = bool(self._state.get("media_paused"))
             prev_live = bool(self._state.get("media_live"))
             prev_seekable = bool(self._state.get("media_seekable"))
+            prev_has_video = self._state["media_has_video"]
             prev_rate = float(self._state.get("media_rate") or 1.0)
 
             self._state["media_position"] = pos
@@ -852,6 +880,7 @@ class NativeBrowserHost:
             self._state["media_paused"] = paused
             self._state["media_live"] = live
             self._state["media_seekable"] = seekable
+            self._state["media_has_video"] = has_video
             self._state["media_rate"] = rate
             self._state["media_sample_seq"] = int(self._state.get("media_sample_seq") or 0) + 1
             self._media_sample_mono = now
@@ -864,6 +893,7 @@ class NativeBrowserHost:
                 or paused != prev_paused
                 or live != prev_live
                 or seekable != prev_seekable
+                or has_video != prev_has_video
                 or abs(rate - prev_rate) >= 0.01
             ):
                 self._bump_rev_locked()
@@ -905,15 +935,17 @@ class NativeBrowserHost:
             with self._lock:
                 self._vol_poll_inflight = False
 
-    def _refresh_media_meta_on_ui(self) -> None:
+    def _refresh_media_meta_on_ui(self, *, done: threading.Event | None = None) -> None:
         if self._core is None or self._sync_scheduler is None or self._disposed or self._closing:
+            if done is not None:
+                done.set()
             return
-        self._sync_core_source_on_ui(self._core)
-        with self._lock:
-            expected_url = str(self._state.get("url") or "")
-            cmd_gen = self._vol_cmd_gen
-            seek_gen = self._seek_cmd_gen
         try:
+            self._sync_core_source_on_ui(self._core)
+            with self._lock:
+                expected_url = str(self._state.get("url") or "")
+                cmd_gen = self._vol_cmd_gen
+                seek_gen = self._seek_cmd_gen
             from System import Action, String
             from System.Threading.Tasks import Task
 
@@ -976,12 +1008,16 @@ class NativeBrowserHost:
                     self._apply_page_playback_report(info.get("playback"), seek_gen)
                 except Exception:
                     pass
+                finally:
+                    if done is not None:
+                        done.set()
 
             self._core.ExecuteScriptAsync(_MEDIA_META_SCRIPT).ContinueWith(
                 Action[Task[String]](on_done), self._sync_scheduler
             )
         except Exception:
-            pass
+            if done is not None:
+                done.set()
 
     def _on_navigation_completed(self, sender, _args) -> None:
         try:
@@ -1001,9 +1037,16 @@ class NativeBrowserHost:
                 self._reset_media_timeline_locked()
                 curve = dict(self._eq_curve)
                 app_vol = self._app_volume
+                self._video_flip_gen += 1
+                flip_gen = self._video_flip_gen
+                self._confirmed_video_flip = False
+                self._confirmed_video_flip_gen = flip_gen
+                video_flip = self._video_flip
                 user_muted = bool(self._state.get("muted")) and not self._auto_muted
                 self._bump_rev_locked()
             self._push_eq_on_ui(curve)
+            if video_flip:
+                self._push_video_flip_on_ui(True, gen=flip_gen)
             if app_vol is not None:
                 self._push_volume_on_ui(app_vol)
             if user_muted:
@@ -1028,7 +1071,13 @@ class NativeBrowserHost:
                 self._state["can_go_forward"] = bool(sender.CanGoForward)
                 if src != prev_url:
                     self._reset_media_timeline_locked()
+                    push_flip, video_flip, flip_gen = self._plan_spa_flip_sync_locked()
+                else:
+                    push_flip = video_flip = self._video_flip
+                    flip_gen = self._video_flip_gen
                 self._bump_rev_locked()
+            if push_flip:
+                self._push_video_flip_on_ui(video_flip, gen=flip_gen)
             self._refresh_media_meta_on_ui()
         except Exception:
             pass
@@ -1422,6 +1471,75 @@ class NativeBrowserHost:
         self._run_on_ui(lambda: self._core.Stop() if self._core else None, wait=False)
         return self.state()
 
+    def _finish_video_flip(self, gen: int, target: bool, applied: bool, *, reconcile: bool) -> None:
+        with self._lock:
+            if applied:
+                # A newer request can still fail after this script changed the page.
+                if gen >= self._confirmed_video_flip_gen:
+                    self._confirmed_video_flip = target
+                    self._confirmed_video_flip_gen = gen
+                return
+            if gen != self._video_flip_gen:
+                return
+            confirmed = self._confirmed_video_flip
+            self._video_flip = confirmed
+            self._state["video_flipped"] = confirmed
+            self._bump_rev_locked()
+        if reconcile:
+            self._push_video_flip_on_ui(confirmed, gen=gen, reconcile=False)
+
+    def _push_video_flip_on_ui(self, flipped: bool, *, gen: int | None = None, reconcile: bool = True) -> None:
+        if self._core is None:
+            return
+        with self._lock:
+            if flipped != self._video_flip:
+                return
+            if gen is None:
+                # A new document supersedes callbacks from the old one.
+                self._video_flip_gen += 1
+                gen = self._video_flip_gen
+            elif gen != self._video_flip_gen:
+                return
+        want = "true" if flipped else "false"
+        script = f"{_BROWSER_EQ_SCRIPT}\nwindow.__wmBrowserMedia ? window.__wmBrowserMedia.setVideoFlip({want}) : '';"
+        try:
+            pending = self._core.ExecuteScriptAsync(script)
+            if self._sync_scheduler is None:
+                return
+            from System import Action, String
+            from System.Threading.Tasks import Task
+
+            def on_done(task):
+                applied = False
+                try:
+                    if not task.IsFaulted and not task.IsCanceled:
+                        result = json.loads(task.Result)
+                        if isinstance(result, str):
+                            result = json.loads(result)
+                        if isinstance(result, dict):
+                            applied = result.get("applied") is True and result.get("flipped") is flipped
+                        else:
+                            applied = result is flipped
+                except Exception:
+                    pass
+                self._finish_video_flip(gen, flipped, applied, reconcile=reconcile)
+
+            pending.ContinueWith(Action[Task[String]](on_done), self._sync_scheduler)
+        except Exception:
+            self._finish_video_flip(gen, flipped, False, reconcile=reconcile)
+
+    def set_video_flip(self, flipped: bool) -> dict:
+        with self._lock:
+            self._video_flip_gen += 1
+            gen = self._video_flip_gen
+            self._video_flip = flipped
+            self._state["video_flipped"] = flipped
+            self._bump_rev_locked()
+        scheduled = self._run_on_ui(lambda: self._push_video_flip_on_ui(flipped, gen=gen), wait=False)
+        if scheduled is False and self._core is not None:
+            self._finish_video_flip(gen, flipped, False, reconcile=False)
+        return self.state()
+
     def _push_volume_on_ui(self, volume: int) -> None:
         if self._core is None:
             return
@@ -1442,15 +1560,68 @@ class NativeBrowserHost:
         except Exception:
             pass
 
-    def _push_seek_on_ui(self, position: float) -> None:
-        if self._core is None:
-            return
-        target = normalize_seek_seconds(position)
-        script = f"{_BROWSER_EQ_SCRIPT}\nwindow.__wmBrowserMedia ? window.__wmBrowserMedia.seekTo({target:.3f}) : '';"
+    def _push_seek_on_ui(self, position: float, *, seek_gen: int | None = None,
+                         prev_pos: float | None = None, done: threading.Event | None = None) -> None:
+        def on_done(task):
+            info = None
+            explicit_null = False
+            try:
+                if task is not None and not task.IsFaulted and not task.IsCanceled:
+                    raw = json.loads(task.Result)
+                    info = json.loads(raw) if isinstance(raw, str) else raw
+                    explicit_null = info is None
+            except Exception:
+                pass
+            reported = info.get("position") if isinstance(info, dict) else None
+            valid = type(reported) in (float, int) and 0 <= reported < float("inf")
+            refresh_pending = False
+            try:
+                with self._lock:
+                    if seek_gen != self._seek_cmd_gen:
+                        return
+                    self._seek_settle_until = 0.0
+                    if not valid:
+                        # A metadata refresh can finish after the caller's timeout.
+                        self._state["media_position"] = prev_pos
+                        self._bump_rev_locked()
+                        clear_timeline = explicit_null and not self._state.get("playing_audio")
+                if valid:
+                    self._apply_page_playback_report(info, seek_gen)
+                else:
+                    if clear_timeline:
+                        self._apply_page_playback_report(None, seek_gen)
+                    self._refresh_media_meta_on_ui(done=done)
+                    refresh_pending = True
+            finally:
+                if not refresh_pending and done is not None:
+                    done.set()
+
+        with self._lock:
+            if seek_gen is None:
+                seek_gen = self._seek_cmd_gen
+            if seek_gen != self._seek_cmd_gen or self._core is None:
+                if done is not None:
+                    done.set()
+                return
         try:
-            self._core.ExecuteScriptAsync(script)
+            target = normalize_seek_seconds(position)
+            # A rejected seek (e.g. an empty seekable range) returns null.
+            # Read the unchanged position in the same UI turn in that case.
+            script = (
+                f"{_BROWSER_EQ_SCRIPT}\nwindow.__wmBrowserMedia ? "
+                f"(window.__wmBrowserMedia.seekTo({target:.3f}) ?? window.__wmBrowserMedia.getPlaybackStateJson()) : '';"
+            )
+            pending = self._core.ExecuteScriptAsync(script)
+            if self._sync_scheduler is None:
+                if done is not None:
+                    done.set()
+                return
+            from System import Action, String
+            from System.Threading.Tasks import Task
+
+            pending.ContinueWith(Action[Task[String]](on_done), self._sync_scheduler)
         except Exception:
-            pass
+            on_done(None)
 
     def seek_media(self, position: object, *, cmd_seq: object = None) -> dict:
         target = normalize_seek_seconds(position)
@@ -1475,12 +1646,25 @@ class NativeBrowserHost:
                 except (TypeError, ValueError):
                     pass
             self._seek_cmd_gen += 1
+            seek_gen = self._seek_cmd_gen
             self._seek_settle_until = now + 0.45
             self._media_sample_mono = now
+            prev_pos = self._state.get("media_position")
             self._state["media_position"] = target
             self._state["media_sample_seq"] = int(self._state.get("media_sample_seq") or 0) + 1
             self._bump_rev_locked()
-        self._run_on_ui(lambda: self._push_seek_on_ui(target), wait=False)
+        done = threading.Event() if self._core is not None and self._sync_scheduler is not None else None
+        scheduled = self._run_on_ui(
+            lambda: self._push_seek_on_ui(target, seek_gen=seek_gen, prev_pos=prev_pos, done=done), wait=False
+        )
+        if self._core is not None and not scheduled:
+            with self._lock:
+                if seek_gen == self._seek_cmd_gen:
+                    self._state["media_position"] = prev_pos
+                    self._seek_settle_until = 0.0
+                    self._bump_rev_locked()
+        if scheduled and done is not None:
+            done.wait(timeout=0.35)
         return self.state()
 
     def set_volume(self, volume: object, *, cmd_seq: object = None) -> dict:

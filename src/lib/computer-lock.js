@@ -17,6 +17,7 @@ const HEX_SALT_RE = /^[0-9a-f]{32}$/;
 const HEX_HASH_RE = /^[0-9a-f]{64}$/;
 
 let unlockedHash = '';
+let lockGeneration = 0;
 
 export function normalizeComputerMediaLock(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -117,27 +118,34 @@ export async function verifyComputerMediaLock(secret, lockValue, { cryptoObj = g
   }
 }
 
-export function markComputerMediaUnlocked(lockValue) {
+export function markComputerMediaUnlocked(lockValue, { silent = false } = {}) {
   const lock = normalizeComputerMediaLock(lockValue);
+  lockGeneration++;
   unlockedHash = lock ? lock.hash : '';
-  emit(COMPUTER_LOCK_EVENT, { locked: false });
+  if (!silent) emit(COMPUTER_LOCK_EVENT, { locked: false });
 }
 
-export async function unlockComputerMedia(secret, settings, { cryptoObj = globalThis.crypto } = {}) {
-  const lock = normalizeComputerMediaLock(settings?.computerMediaLock);
-  if (!lock) return true;
+export async function unlockComputerMedia(secret, settingsOrGetter, { cryptoObj = globalThis.crypto, shouldCommit } = {}) {
+  const initialSettings = typeof settingsOrGetter === 'function' ? settingsOrGetter() : settingsOrGetter;
+  const lock = normalizeComputerMediaLock(initialSettings?.computerMediaLock);
+  if (!lock) return false;
+  const startGen = lockGeneration;
   const ok = await verifyComputerMediaLock(secret, lock, { cryptoObj });
-  if (!ok) return false;
-  unlockedHash = lock.hash;
-  emit(COMPUTER_LOCK_EVENT, { locked: false });
+  if (!ok || lockGeneration !== startGen || (typeof shouldCommit === 'function' && shouldCommit() === false)) return false;
+  const latestSettings = typeof settingsOrGetter === 'function' ? settingsOrGetter() : initialSettings;
+  const latestLock = normalizeComputerMediaLock(latestSettings?.computerMediaLock);
+  if (!latestLock || latestLock.hash !== lock.hash || lockGeneration !== startGen) return false;
+  markComputerMediaUnlocked(latestLock);
   return true;
 }
 
 export function lockComputerMediaNow() {
+  lockGeneration++;
   unlockedHash = '';
   emit(COMPUTER_LOCK_EVENT, { locked: true });
 }
 
 export function resetComputerMediaLockSessionForTests() {
+  lockGeneration++;
   unlockedHash = '';
 }

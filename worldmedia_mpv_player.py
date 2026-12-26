@@ -605,8 +605,10 @@ class MpvPlayer:
         self._lock = threading.RLock()
         self._start_lock = threading.RLock()
         self._picture = {}
+        self._flip_h = False
         self._stopping = threading.Event()
         self._file_ready = threading.Event()
+        self._load_gen = 0
         self._loading = False
         self._process = None
         self._ipc = None
@@ -738,7 +740,8 @@ class MpvPlayer:
             raise MpvPlayerError("mpv is not running.", code="NOT_RUNNING")
         ipc.write(self._encode_command(command, self._take_id()), timeout=timeout)
 
-    def send_command(self, command: list, *, timeout: float = COMMAND_TIMEOUT) -> dict:
+    def send_command(self, command: list, *, timeout: float = COMMAND_TIMEOUT,
+                     load_gen: int | None = None) -> dict:
         if not isinstance(command, list) or not command:
             raise MpvPlayerError("mpv command is invalid.", code="INVALID_ARGUMENT")
         with self._lock:
@@ -751,7 +754,16 @@ class MpvPlayer:
             self._pending[request_id] = (event, holder)
             ipc = self._ipc
         try:
-            ipc.write(self._encode_command(command, request_id), timeout=timeout)
+            payload = self._encode_command(command, request_id)
+            if load_gen is None:
+                ipc.write(payload, timeout=timeout)
+            else:
+                # Serialize loadfile and unpause writes with cancellation, never the reply wait.
+                with self._lock:
+                    if load_gen != self._load_gen:
+                        self._pending.pop(request_id, None)
+                        return {}
+                    ipc.write(payload, timeout=timeout)
         except Exception:
             with self._lock:
                 self._pending.pop(request_id, None)
@@ -824,7 +836,7 @@ class MpvPlayer:
             if event_name == "start-file":
                 for name in ("time-pos", "duration", "chapter-list", "path", "eof-reached", "aid", "sid",
                              "video-params", "video-out-params", "paused-for-cache", "playback-restart",
-                             "end-file-eof"):
+                             "end-file-eof", "seekable"):
                     self._props.pop(name, None)
                 self._props["core-idle"] = True
                 self._audio_tracks = []
@@ -931,6 +943,8 @@ class MpvPlayer:
             "duration": duration if isinstance(duration, float) else None,
             "volume": volume if isinstance(volume, float) else None,
             "muted": self._props.get("mute") is True,
+            "flip_h": self._flip_h,
+            "seekable": self._props.get("seekable") is True,
             "speed": speed if isinstance(speed, float) else 1.0,
             "width": width,
             "height": height,
@@ -1021,20 +1035,35 @@ class MpvPlayer:
                 self.shutdown()
                 raise
 
+    def current_load_gen(self) -> int:
+        with self._lock:
+            return self._load_gen
+
+    def cancel_load(self) -> None:
+        with self._lock:
+            self._load_gen += 1
+            self._file_ready.set()
+
     def load(
         self,
         file_path: str | Path,
         *,
+        load_gen: int | None = None,
         start_seconds: float = 0.0,
         paused: bool = False,
         volume: float | None = None,
         muted: bool | None = None,
+        flip_h: bool | None = None,
         picture: dict | None = None,
         keep_awake: bool | None = None,
         external_subtitles: list[str] | None = None,
     ) -> None:
+        if load_gen is None:
+            load_gen = self.current_load_gen()
         if not isinstance(paused, bool):
             raise MpvPlayerError("Pause flag is invalid.", code="INVALID_ARGUMENT")
+        if flip_h is not None and not isinstance(flip_h, bool):
+            raise MpvPlayerError("Flip flag is invalid.", code="INVALID_ARGUMENT")
         properties = self._picture_properties(picture)
         media = validate_local_file(file_path)
         start = _start_option(start_seconds)
@@ -1045,41 +1074,53 @@ class MpvPlayer:
             for item in external_subtitles:
                 subtitles.append(validate_local_file(item, suffixes=SUBTITLE_SUFFIXES))
         with self._start_lock:
+            if self.current_load_gen() != load_gen:
+                return
             wid = None if self._wid is _UNSET else self._wid
             if not self._is_running():
                 self.ensure_started(wid)
             self._picture.clear()
             self._apply_picture(properties)
+            if flip_h is True or self._flip_h:
+                self.set_flip_h(flip_h is True)
             if volume is not None:
                 self.set_volume(volume)
             if muted is not None:
                 self.set_mute(muted)
             if keep_awake is not None:
                 self.set_keep_awake(keep_awake)
-            options: dict[str, str] = {}
+            # Never allow autoplay between loadfile and the cancellation check.
+            options = {"pause": "yes"}
             if start is not None:
                 options["start"] = start
-            if paused:
-                options["pause"] = "yes"
             with self._lock:
+                if self._load_gen != load_gen:
+                    return
                 self._error = None
                 self._loading = True
                 self._file_ready.clear()
                 self._props.pop("chapter-list", None)
+                self._props["seekable"] = False
                 for name in ("video-params", "video-out-params", "playback-restart", "end-file-eof"):
                     self._props.pop(name, None)
                 self._props["core-idle"] = True
                 self._props["eof-reached"] = False
-            command: list = ["loadfile", str(media), "replace"]
-            if options:
-                command.extend([-1, options])
-            self.send_command(command)
-            if not self._file_ready.wait(COMMAND_TIMEOUT) or self._loading or not self._is_running():
-                raise MpvPlayerError(self._error or "mpv could not load the video.", code="MPV_LOAD_FAILED")
-            if not paused:
-                self.send_command(["set_property", "pause", False])
-            for subtitle in subtitles:
-                self.send_command(["sub-add", str(subtitle), "auto"])
+            try:
+                self.send_command(["loadfile", str(media), "replace", -1, options], load_gen=load_gen)
+                ready = self._file_ready.wait(COMMAND_TIMEOUT)
+                if self.current_load_gen() != load_gen:
+                    return
+                if not ready or self._loading or not self._is_running():
+                    raise MpvPlayerError(self._error or "mpv could not load the video.", code="MPV_LOAD_FAILED")
+                for subtitle in subtitles:
+                    if self.current_load_gen() != load_gen:
+                        return
+                    self.send_command(["sub-add", str(subtitle), "auto"])
+                if not paused and self.current_load_gen() == load_gen:
+                    self.send_command(["set_property", "pause", False], load_gen=load_gen)
+            finally:
+                if self.current_load_gen() != load_gen:
+                    self.stop()
 
     @staticmethod
     def _picture_properties(picture: dict | None) -> dict:
@@ -1099,6 +1140,14 @@ class MpvPlayer:
         with self._start_lock:
             self._apply_picture(properties)
 
+    def set_flip_h(self, flipped: bool) -> None:
+        if not isinstance(flipped, bool):
+            raise MpvPlayerError("Flip flag is invalid.", code="INVALID_ARGUMENT")
+        with self._start_lock:
+            self.send_command(["set_property", "vf", "hflip" if flipped else ""])
+            with self._lock:
+                self._flip_h = flipped
+
     def play(self) -> None:
         self.send_command(["set_property", "pause", False])
 
@@ -1108,9 +1157,13 @@ class MpvPlayer:
     def stop(self) -> None:
         with self._start_lock:
             self.send_command(["stop"])
+            if self._flip_h:
+                self.set_flip_h(False)
             if self._picture:
                 self._apply_picture(mpv_picture_properties())
         with self._lock:
+            self._loading = False
+            self._props["seekable"] = False
             self._props["path"] = None
             self._props["time-pos"] = None
             self._props["duration"] = None

@@ -992,7 +992,7 @@ test('one decorative meter follows the actions in the progress group', async () 
   const html = await read('src/index.html');
   const actions = html.match(/<div class="player-actions"[\s\S]*?\n {8}<\/div>/)[0];
   assert.doesNotMatch(actions, /data-player-meter/);
-  const progress = html.match(/<div class="player-progress">[\s\S]*?<\/div>\s+<span id="player-time"/)[0];
+  const progress = html.match(/<div class="player-progress">[\s\S]*?<\/div>(?=\s+<button id="player-flip")/)[0];
   assert.match(progress, /<div id="player-meter" class="player-meter" data-player-meter aria-hidden="true">\s+<canvas class="player-meter-canvas" width="90" height="36"><\/canvas>/);
   assert.equal((html.match(/data-player-meter/g) || []).length, 1);
   assert.doesNotMatch(progress, /tabindex|role=/);
@@ -1542,7 +1542,7 @@ test('the style cycling is wired in main.js and adds nothing to the player bar m
   const main = await read('src/main.js');
   assert.match(main, /initPlayerMeter\(\{\s+signal: getAudioSignal\(\),[\s\S]*?saveSettings,\s+\}\);/);
   const html = await read('src/index.html');
-  const progress = html.match(/<div class="player-progress">[\s\S]*?<\/div>\s+<span id="player-time"/)[0];
+  const progress = html.match(/<div class="player-progress">[\s\S]*?<\/div>(?=\s+<button id="player-flip")/)[0];
   assert.doesNotMatch(progress, /tabindex|role=|<button/, 'no extra chrome in the bar');
   assert.equal((html.match(/data-player-meter/g) || []).length, 1);
   const css = await read('src/styles/base.css');

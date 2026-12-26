@@ -110,6 +110,7 @@ export function mountComputerFileGrid(host, {
   currentId, technical, loadImage, windowOptions, offline, onOffline = reportOfflineComputerFolder,
   onPlay, sortColumns, onSort, allowDefaultSort = false, defaultSortLabel = 'Default order',
   selectionListId, selectionStarTitle, dragSource, reorderDrop, cardAction, actionVersionOf,
+  folderCoverSource, onOpenFolder, folderCardAction, folderGroupStar, folderEqTarget, folderShuffleScope, describeFolder, sameFolder,
 }) {
   const doc = host.ownerDocument;
   const isLarge = viewMode === 'large';
@@ -117,6 +118,7 @@ export function mountComputerFileGrid(host, {
   const listToken = () => (typeof selectionListId === 'function' ? selectionListId() : selectionListId || defaultListId);
   const wrap = element(doc, 'div', 'computer-file-grid-wrap');
   let rawEntries = [];
+  let folderItems = [];
   let currentSort = null;
   let sortSelect = null;
   let sortDirBtn = null;
@@ -207,7 +209,9 @@ export function mountComputerFileGrid(host, {
     return { keys, itemsByKey };
   }
 
-  function selectCard(event, key) {
+  function selectCard(event, card) {
+    if (card.isFolder) return false;
+    const { key } = card;
     const selection = computerSelection();
     if (!selection) return false;
     const { keys, itemsByKey } = selectableItems();
@@ -241,13 +245,22 @@ export function mountComputerFileGrid(host, {
     offline,
     starTitle: selectionStarTitle,
     describe: (item) => item.desc,
-    fileEntry: (item) => item.entry,
-    cardAction,
-    eqTarget: (item) => (item.entry && !item.entry.missing && ['audio', 'video'].includes(item.entry.kind)
-      ? itemTarget(item.entry, item.title) : null),
-    multiSelected: (item) => Boolean(computerSelection()?.has(item.key, listToken())),
-    playing: (item) => Boolean(currentId?.()) && computerItemId(item.entry) === currentId(),
-    sameItem: sameFileCard,
+    coverSource: (item) => item.isFolder ? folderCoverSource?.(item.folder) : undefined,
+    fileEntry: (item) => item.isFolder ? null : item.entry,
+    shuffleScope: folderShuffleScope && (item => item.isFolder ? folderShuffleScope(item.folder) : null),
+    groupStar: folderGroupStar && (item => item.isFolder ? folderGroupStar(item.folder) : null),
+    cardAction: (at, doc) => at.item.isFolder ? folderCardAction?.(at, doc) : cardAction?.(at, doc),
+    eqTarget: (item) => {
+      if (item.isFolder) return folderEqTarget?.(item.folder);
+      return item.entry && !item.entry.missing && ['audio', 'video'].includes(item.entry.kind)
+        ? itemTarget(item.entry, item.title) : null;
+    },
+    multiSelected: (item) => !item.isFolder && Boolean(computerSelection()?.has(item.key, listToken())),
+    playing: (item) => !item.isFolder && Boolean(currentId?.()) && computerItemId(item.entry) === currentId(),
+    sameItem(a, b) {
+      if (Boolean(a.isFolder) !== Boolean(b.isFolder)) return false;
+      return a.isFolder ? Boolean(sameFolder?.(a.folder, b.folder)) : sameFileCard(a, b);
+    },
     onDragStart(event, item) {
       const entry = item.entry;
       const single = isSelectableEntry(entry) ? dragItemFromEntry(entry, item.key) : null;
@@ -266,8 +279,12 @@ export function mountComputerFileGrid(host, {
       writeComputerDrag(event, { kind: 'tracks', items, count: items.length, ...(source && { source }) });
     },
     onOpen(item, index, event) {
+      if (item.isFolder) {
+        computerSelection()?.clear();
+        return onOpenFolder?.(item.folder, index);
+      }
       if (event && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-        if (selectCard(event, item.key)) {
+        if (selectCard(event, item)) {
           event.preventDefault?.();
           return;
         }
@@ -275,7 +292,8 @@ export function mountComputerFileGrid(host, {
       computerSelection()?.clear();
       const entry = item.entry;
       if (entry.offline || offline?.(entry)) return onOffline?.();
-      return onPlay?.(index, entry, entry.kind === 'video' ? { startAt: 0 } : undefined);
+      const fileIndex = index - folderItems.length;
+      return onPlay?.(fileIndex, entry, entry.kind === 'video' ? { startAt: 0 } : undefined);
     },
     onResume(item, options) {
       computerSelection()?.clear();
@@ -291,37 +309,37 @@ export function mountComputerFileGrid(host, {
   const reorderController = reorderDrop ? new AbortController() : null;
   if (reorderDrop && reorderController) {
     const readDrag = (event) => reorderDrop.read?.(event) || peekComputerDragPayload();
+    const onFolder = event => event.target?.closest?.('.computer-folder-card, .is-folder-card');
     const dropIndexFor = (event) => {
-      const card = event.target?.closest?.('.computer-file-card, .computer-album-card');
-      const key = card?.querySelector?.('.computer-album-card')?.dataset?.key
-        || card?.dataset?.key;
-      const cardsInDom = cards.viewport.querySelectorAll?.('.computer-file-card') || [];
-      let index = -1;
-      if (card) {
-        const wrapper = card.classList?.contains?.('computer-file-card') ? card : card.closest?.('.computer-file-card');
-        const list = [...cardsInDom];
-        const pos = list.indexOf(wrapper);
-        if (pos >= 0) {
-          const titleEl = wrapper.querySelector?.('.computer-card-title');
-          const matched = rawEntries.findIndex((e) => e.id === key);
-          if (matched >= 0) index = matched;
-          else if (titleEl) {
-            const topIdx = Math.max(0, cards.topIndex?.() ?? 0);
-            index = Math.min(rawEntries.length, topIdx + pos);
-          }
-          const rect = wrapper.getBoundingClientRect?.();
-          if (rect && rect.width > 0 && event.clientX > rect.left + rect.width / 2) index += 1;
+      const wrapper = event.target?.closest?.('.computer-file-card');
+      if (!wrapper) return rawEntries.length;
+      const card = wrapper.querySelector?.('.computer-album-card');
+      const key = card?.dataset?.key ?? wrapper.dataset?.key;
+      let index = rawEntries.findIndex(entry => entry.id === key);
+      if (index < 0) {
+        // The virtual row index includes both overscan and leading folders.
+        const row = Number(wrapper.dataset?.index);
+        if (Number.isInteger(row)) index = row - folderItems.length;
+        else {
+          const files = [...cards.viewport.querySelectorAll('.computer-file-card:not(.computer-folder-card)')];
+          const position = files.indexOf(wrapper);
+          if (position < 0) return rawEntries.length;
+          index = Math.max(0, cards.topIndex() - folderItems.length) + position;
         }
       }
-      return index >= 0 ? Math.min(rawEntries.length, index) : rawEntries.length;
+      const rect = wrapper.getBoundingClientRect?.();
+      if (rect?.width > 0 && event.clientX > rect.left + rect.width / 2) index++;
+      return Math.max(0, Math.min(rawEntries.length, index));
     };
     cards.viewport.addEventListener('dragover', (event) => {
+      if (onFolder(event)) return;
       const payload = readDrag(event);
       if (!reorderDrop.accepts?.(payload)) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     }, { signal: reorderController.signal });
     cards.viewport.addEventListener('drop', (event) => {
+      if (onFolder(event)) return;
       const payload = readDrag(event);
       if (!reorderDrop.accepts?.(payload)) return;
       event.preventDefault();
@@ -346,18 +364,27 @@ export function mountComputerFileGrid(host, {
     focus: cards.focus,
     focusTile: cards.focusTile,
     anchorTile: cards.anchorTile,
-    focusedRow: cards.focusedRow,
+    focusFolderKey: key => cards.focusTile('folder:' + key),
+    revealFolderKey: key => cards.revealTile('folder:' + key),
+    focusedRow() {
+      const row = cards.focusedRow();
+      if (!row) return null;
+      const folder = folderItems[row.index];
+      return folder ? { ...row, part: 'folders', key: folder.folderKey }
+        : { ...row, index: row.index - folderItems.length };
+    },
     listItems: () => rawEntries,
     scrollToIndex: cards.scrollToIndex,
     topIndex: cards.topIndex,
     revealEntry(id) {
       const target = rawEntryId(id);
-      if (!target) return false;
+      if (!target || folderItems.some(item => item.key === target)) return false;
       return cards.revealTile(target);
     },
+    syncShuffle: cards.syncShuffle,
     markPlaying: cards.markPlaying,
     markFavorites: cards.markFavorites,
-    update(entries, sort, top, restoreFocus, _leading, _force) {
+    update(entries, sort, top, restoreFocus, leadingFolders = []) {
       const list = Array.isArray(entries) ? entries : [];
       rawEntries = list.map((row) => (row?.entry ? row.entry : row)).filter((entry) => entry && !entry.heading && !entry.header);
       const selection = computerSelection();
@@ -367,13 +394,26 @@ export function mountComputerFileGrid(host, {
       }
       syncSortBar(sort);
       const tech = Boolean(technical?.());
-      const items = rawEntries.map((entry) => fileCardItem(entry, {
+      folderItems = leadingFolders.map(folder => ({
+        isFolder: true,
+        key: 'folder:' + folder.key,
+        folderKey: folder.key,
+        folder,
+        title: folder.title,
+        artEntryId: folder.artEntryId,
+        artError: folder.error || '',
+        error: folder.error || (folder.offline ? 'Folder not connected' : ''),
+        path: folder.path || '',
+        desc: describeFolder?.(folder) || {},
+      }));
+      const fileItems = rawEntries.map((entry) => fileCardItem(entry, {
         isVideo,
         videoTitleSource,
         episodes,
         technical: tech,
         actionVersion: actionVersionOf ? actionVersionOf(entry) : '',
       }));
+      const items = [...folderItems, ...fileItems];
       setHidden(!items.length);
       cards.update(items, top, restoreFocus, { reuse: true });
     },

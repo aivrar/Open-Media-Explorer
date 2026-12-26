@@ -6,10 +6,11 @@ import {
   getState, emit, saveSettings, setShowExplicitContent, setSourceEnabled, clearCache, subscribe,
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
 } from './state.js';
+import { clearCachedUpdateCheck, getCachedUpdateCheck, runSharedUpdateCheck, subscribeUpdateStatus } from './update-status.js';
 import { bindTourReplay } from './guided-tour.js';
 import {
   COMPUTER_LOCK_EVENT, createComputerMediaLock, hasComputerMediaLock, isComputerMediaLocked,
-  lockComputerMediaNow, markComputerMediaUnlocked, validateComputerLockSecret, verifyComputerMediaLock,
+  lockComputerMediaNow, markComputerMediaUnlocked, unlockComputerMedia, validateComputerLockSecret, verifyComputerMediaLock,
 } from './computer-lock.js';
 import { loudnessStatus, manualLoudness } from './loudness-schedule.js';
 import { SOURCES } from './sources.js';
@@ -61,7 +62,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.98';
+const VERSION = '0.2.99';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -296,6 +297,160 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false,
   };
 }
 
+export function bindComputerLockControls(root) {
+  let disposed = false;
+  const lockStatusEl = root.querySelector('[data-computer-lock-status]');
+  const lockSetBtn = root.querySelector('[data-act="computer-lock-set"]');
+  const lockNowBtn = root.querySelector('[data-act="computer-lock-now"]');
+  const lockUnlockBtn = root.querySelector('[data-act="computer-lock-unlock"]');
+  const lockChangeBtn = root.querySelector('[data-act="computer-lock-change"]');
+  const lockRemoveBtn = root.querySelector('[data-act="computer-lock-remove"]');
+  const lockForm = root.querySelector('[data-computer-lock-form]');
+  const lockCurrentInput = lockForm?.querySelector('[data-role="lock-current"]');
+  const lockNextInput = lockForm?.querySelector('[data-role="lock-next"]');
+  const lockConfirmInput = lockForm?.querySelector('[data-role="lock-confirm"]');
+  const lockFeedbackEl = lockForm?.querySelector('[data-role="lock-feedback"]');
+  const lockSaveBtn = lockForm?.querySelector('[data-role="lock-save"]');
+  const lockCancelBtn = lockForm?.querySelector('[data-act="computer-lock-cancel"]');
+  let lockFormMode = '';
+  let formSession = 0;
+  const submitLabels = { set: 'Save lock', change: 'Update lock', remove: 'Remove lock', unlock: 'Unlock' };
+
+  function closeLockForm() {
+    formSession++;
+    if (lockSaveBtn) lockSaveBtn.disabled = false;
+    lockFormMode = '';
+    if (!lockForm) return;
+    lockForm.hidden = true;
+    if (lockCurrentInput) lockCurrentInput.value = '';
+    if (lockNextInput) lockNextInput.value = '';
+    if (lockConfirmInput) lockConfirmInput.value = '';
+    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
+  }
+
+  function openLockForm(mode) {
+    if (!lockForm || lockSaveBtn?.disabled) return;
+    formSession++;
+    lockFormMode = mode;
+    lockForm.hidden = false;
+    if (lockCurrentInput) {
+      lockCurrentInput.value = '';
+      lockCurrentInput.hidden = mode === 'set';
+    }
+    const needNew = mode === 'set' || mode === 'change';
+    if (lockNextInput) {
+      lockNextInput.value = '';
+      lockNextInput.hidden = !needNew;
+    }
+    if (lockConfirmInput) {
+      lockConfirmInput.value = '';
+      lockConfirmInput.hidden = !needNew;
+    }
+    if (lockSaveBtn) lockSaveBtn.textContent = submitLabels[mode];
+    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
+    (mode === 'set' ? lockNextInput : lockCurrentInput)?.focus?.();
+  }
+
+  function syncLockControls(settings = getState().settings) {
+    if (!lockStatusEl) return;
+    const enabled = hasComputerMediaLock(settings);
+    const locked = isComputerMediaLocked(settings);
+    lockStatusEl.textContent = enabled
+      ? (locked ? 'Enabled (Locked). Unlock here or in the Computer tab.' : 'Enabled (Unlocked for this session).')
+      : 'Off. Require a PIN or password to open or play files in the Computer tab.';
+    if (lockSetBtn) lockSetBtn.hidden = enabled;
+    if (lockNowBtn) lockNowBtn.hidden = !enabled || locked;
+    if (lockUnlockBtn) lockUnlockBtn.hidden = !enabled || !locked;
+    if (lockChangeBtn) lockChangeBtn.hidden = !enabled;
+    if (lockRemoveBtn) lockRemoveBtn.hidden = !enabled;
+  }
+
+  lockSetBtn?.addEventListener('click', () => openLockForm('set'));
+  lockUnlockBtn?.addEventListener('click', () => openLockForm('unlock'));
+  lockChangeBtn?.addEventListener('click', () => openLockForm('change'));
+  lockRemoveBtn?.addEventListener('click', () => openLockForm('remove'));
+  lockCancelBtn?.addEventListener('click', closeLockForm);
+  lockNowBtn?.addEventListener('click', () => {
+    closeLockForm();
+    lockComputerMediaNow();
+  });
+  lockForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (disposed || !lockFormMode || !lockSaveBtn || lockSaveBtn.disabled) return;
+    lockSaveBtn.disabled = true;
+    const mode = lockFormMode;
+    const mySession = formSession;
+    const currentLock = getState().settings.computerMediaLock;
+    const originalHash = currentLock?.hash;
+    const stale = () => disposed || mySession !== formSession
+      || originalHash !== getState().settings.computerMediaLock?.hash;
+    if (mode === 'set' && originalHash) {
+      closeLockForm();
+      return;
+    }
+    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
+    try {
+      if (mode !== 'set') {
+        const current = lockCurrentInput?.value || '';
+        const ok = mode === 'unlock'
+          ? await unlockComputerMedia(current, () => getState().settings, {
+            shouldCommit: () => !disposed && lockFormMode === 'unlock' && mySession === formSession,
+          })
+          : await verifyComputerMediaLock(current, currentLock);
+        if (stale()) return;
+        if (!ok) {
+          if (lockFeedbackEl) lockFeedbackEl.textContent = mode === 'unlock'
+            ? 'Incorrect PIN or password.' : 'Current PIN or password is incorrect.';
+          lockCurrentInput?.focus?.();
+          return;
+        }
+        if (mode === 'unlock') {
+          closeLockForm();
+          return;
+        }
+      }
+      let lock = null;
+      if (mode !== 'remove') {
+        const nextSecret = lockNextInput?.value || '';
+        const err = validateComputerLockSecret(nextSecret);
+        if (err) {
+          if (lockFeedbackEl) lockFeedbackEl.textContent = err;
+          lockNextInput?.focus?.();
+          return;
+        }
+        if (nextSecret !== (lockConfirmInput?.value || '')) {
+          if (lockFeedbackEl) lockFeedbackEl.textContent = 'Entries do not match.';
+          lockConfirmInput?.focus?.();
+          return;
+        }
+        lock = await createComputerMediaLock(nextSecret);
+        if (stale()) return;
+      }
+      // Both synchronous notifications must see the new settings and matching session.
+      markComputerMediaUnlocked(lock, { silent: true });
+      saveSettings({ computerMediaLock: lock });
+      emit(COMPUTER_LOCK_EVENT, { locked: false });
+      closeLockForm();
+    } catch (error) {
+      if (!stale() && lockFeedbackEl) lockFeedbackEl.textContent = error?.message || 'Could not save PIN or password.';
+    } finally {
+      if (!disposed && mySession === formSession) lockSaveBtn.disabled = false;
+    }
+  });
+  syncLockControls();
+  const unsubscribeLock = subscribe(COMPUTER_LOCK_EVENT, ({ locked } = {}) => {
+    if (locked && lockFormMode) closeLockForm();
+    syncLockControls();
+  });
+  const unsubscribeLockSettings = subscribe('settings-change', (next) => syncLockControls(next));
+  return () => {
+    disposed = true;
+    formSession++;
+    unsubscribeLock();
+    unsubscribeLockSettings();
+  };
+}
+
 function buildModal() {
   const state = getState();
   const previousFocus = document.activeElement;
@@ -394,6 +549,20 @@ function buildModal() {
           <h3>Playback</h3>
           <div class="row">
             <div>
+              <label for="settings-skip-buttons">10-second skip buttons in player bar</label>
+              <span class="description" id="settings-skip-buttons-hint">Show -10s and +10s jump buttons beside Play and Stop for seekable audio, video, and Browser media.</span>
+            </div>
+            <input id="settings-skip-buttons" type="checkbox" class="switch" data-field="showSkipButtons" aria-describedby="settings-skip-buttons-hint" />
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-video-flip-button">Horizontal video flip button in player bar</label>
+              <span class="description" id="settings-video-flip-button-hint">Show a mirror toggle beside the sound meter to flip video horizontally for local video, IPTV, and Browser video.</span>
+            </div>
+            <input id="settings-video-flip-button" type="checkbox" class="switch" data-field="showVideoFlipButton" aria-describedby="settings-video-flip-button-hint" />
+          </div>
+          <div class="row">
+            <div>
               <label for="settings-browser-fullscreen">Browser video full screen</label>
               <span class="description" id="settings-browser-fullscreen-hint">Fill the Browser tab or the entire monitor. Press Esc to exit.</span>
             </div>
@@ -461,6 +630,7 @@ function buildModal() {
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
               <button class="btn" type="button" data-act="computer-lock-set">Set PIN / password</button>
               <button class="btn" type="button" data-act="computer-lock-now" hidden>Lock now</button>
+              <button class="btn btn-primary" type="button" data-act="computer-lock-unlock" hidden>Unlock</button>
               <button class="btn" type="button" data-act="computer-lock-change" hidden>Change</button>
               <button class="btn" type="button" data-act="computer-lock-remove" hidden>Remove</button>
             </div>
@@ -822,10 +992,10 @@ function buildModal() {
             <span>Get to know Open Media Explorer</span>
             <button class="btn" type="button" data-act="guided-tour">Guided tour</button>
           </div>
-          <div class="row backup-row">
+          <div class="row backup-row" data-settings-updates>
             <div>
               <label>Updates</label>
-              <span class="description">Checks GitHub for a newer release of Open Media Explorer. Only runs when you press this button.</span>
+              <span class="description">Checks GitHub for a newer release of Open Media Explorer. Runs on demand, or automatically when the app opens if enabled below.</span>
               <progress id="setting-update-progress" max="1" value="0" style="width:100%; max-width:360px; margin-top:6px;" hidden></progress>
               <span class="description backup-status" data-update-status role="status" aria-live="polite"></span>
             </div>
@@ -835,6 +1005,13 @@ function buildModal() {
               <button class="btn" id="setting-update-cancel" type="button" hidden>Cancel</button>
               <a class="btn" data-update-link href="https://github.com/aivrar/Open-Media-Explorer/releases/latest" target="_blank" rel="noreferrer" hidden>View release</a>
             </div>
+          </div>
+          <div class="row">
+            <div>
+              <label for="setting-check-updates-startup">Check for updates on open</label>
+              <span class="description">Automatically check GitHub once when Open Media Explorer opens and show a topbar indicator when a newer release is available.</span>
+            </div>
+            <input id="setting-check-updates-startup" class="switch" type="checkbox" role="switch" data-field="checkUpdatesOnStartup" />
           </div>
           <div style="font-size: 13px; color: var(--text-dim); line-height: 1.55;">
             <p style="margin: 0 0 8px;"><strong style="color: var(--text);">World Media</strong> v${VERSION} \u2014 A unified player for free, open media.</p>
@@ -907,6 +1084,10 @@ function buildModal() {
 
   const browserFullscreen = root.querySelector('[data-field="browserVideoFullscreen"]');
   browserFullscreen?.addEventListener('change', () => saveSettings({ browserVideoFullscreen: browserFullscreen.value }));
+  const skipButtons = root.querySelector('input[data-field="showSkipButtons"]');
+  skipButtons?.addEventListener('change', () => saveSettings({ showSkipButtons: skipButtons.checked }));
+  const videoFlipButton = root.querySelector('input[data-field="showVideoFlipButton"]');
+  videoFlipButton?.addEventListener('change', () => saveSettings({ showVideoFlipButton: videoFlipButton.checked }));
   const keepAwakeToggle = root.querySelector('input[data-field="keepMonitorAwake"]');
   keepAwakeToggle?.addEventListener('change', () => saveSettings({ keepMonitorAwake: keepAwakeToggle.checked }));
   const sleepMonitorOffToggle = root.querySelector('input[data-field="sleepTimerTurnOffMonitor"]');
@@ -929,6 +1110,8 @@ function buildModal() {
   function syncPlaybackControls(settings) {
     if (browserFullscreen) browserFullscreen.value = settings.browserVideoFullscreen;
     if (keepAwakeToggle) keepAwakeToggle.checked = settings.keepMonitorAwake !== false;
+    if (skipButtons) skipButtons.checked = settings.showSkipButtons !== false;
+    if (videoFlipButton) videoFlipButton.checked = settings.showVideoFlipButton !== false;
     if (sleepMonitorOffToggle) sleepMonitorOffToggle.checked = settings.sleepTimerTurnOffMonitor === true;
     nightMode.checked = loudnessStatus(settings).enabled;
     nightSchedule.checked = settings.loudnessScheduleEnabled;
@@ -954,129 +1137,7 @@ function buildModal() {
   explicitToggle.checked = state.settings.showExplicitContent === true;
   explicitToggle.addEventListener('change', () => setShowExplicitContent(explicitToggle.checked));
 
-  const lockStatusEl = root.querySelector('[data-computer-lock-status]');
-  const lockSetBtn = root.querySelector('[data-act="computer-lock-set"]');
-  const lockNowBtn = root.querySelector('[data-act="computer-lock-now"]');
-  const lockChangeBtn = root.querySelector('[data-act="computer-lock-change"]');
-  const lockRemoveBtn = root.querySelector('[data-act="computer-lock-remove"]');
-  const lockForm = root.querySelector('[data-computer-lock-form]');
-  const lockCurrentInput = lockForm?.querySelector('[data-role="lock-current"]');
-  const lockNextInput = lockForm?.querySelector('[data-role="lock-next"]');
-  const lockConfirmInput = lockForm?.querySelector('[data-role="lock-confirm"]');
-  const lockFeedbackEl = lockForm?.querySelector('[data-role="lock-feedback"]');
-  const lockSaveBtn = lockForm?.querySelector('[data-role="lock-save"]');
-  const lockCancelBtn = lockForm?.querySelector('[data-act="computer-lock-cancel"]');
-  let lockFormMode = ''; // '' | 'set' | 'change' | 'remove'
-
-  function closeLockForm() {
-    lockFormMode = '';
-    if (!lockForm) return;
-    lockForm.hidden = true;
-    if (lockCurrentInput) lockCurrentInput.value = '';
-    if (lockNextInput) lockNextInput.value = '';
-    if (lockConfirmInput) lockConfirmInput.value = '';
-    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
-  }
-
-  function openLockForm(mode) {
-    if (!lockForm) return;
-    lockFormMode = mode;
-    lockForm.hidden = false;
-    if (lockCurrentInput) {
-      lockCurrentInput.value = '';
-      lockCurrentInput.hidden = mode === 'set';
-    }
-    const needNew = mode === 'set' || mode === 'change';
-    if (lockNextInput) {
-      lockNextInput.value = '';
-      lockNextInput.hidden = !needNew;
-    }
-    if (lockConfirmInput) {
-      lockConfirmInput.value = '';
-      lockConfirmInput.hidden = !needNew;
-    }
-    if (lockSaveBtn) {
-      lockSaveBtn.textContent = mode === 'remove' ? 'Remove lock' : mode === 'change' ? 'Update lock' : 'Save lock';
-    }
-    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
-    (mode === 'set' ? lockNextInput : lockCurrentInput)?.focus?.();
-  }
-
-  function syncLockControls(settings = getState().settings) {
-    if (!lockStatusEl) return;
-    const enabled = hasComputerMediaLock(settings);
-    const locked = isComputerMediaLocked(settings);
-    lockStatusEl.textContent = enabled
-      ? (locked ? 'Enabled (Locked). Enter your PIN or password in the Computer tab to unlock.' : 'Enabled (Unlocked for this session).')
-      : 'Off. Require a PIN or password to open or play files in the Computer tab.';
-    if (lockSetBtn) lockSetBtn.hidden = enabled;
-    if (lockNowBtn) lockNowBtn.hidden = !enabled || locked;
-    if (lockChangeBtn) lockChangeBtn.hidden = !enabled;
-    if (lockRemoveBtn) lockRemoveBtn.hidden = !enabled;
-  }
-
-  lockSetBtn?.addEventListener('click', () => openLockForm('set'));
-  lockChangeBtn?.addEventListener('click', () => openLockForm('change'));
-  lockRemoveBtn?.addEventListener('click', () => openLockForm('remove'));
-  lockCancelBtn?.addEventListener('click', closeLockForm);
-  lockNowBtn?.addEventListener('click', () => {
-    closeLockForm();
-    lockComputerMediaNow();
-    syncLockControls();
-  });
-  lockForm?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (!lockFormMode || !lockSaveBtn || lockSaveBtn.disabled) return;
-    const curSettings = getState().settings;
-    if (lockFeedbackEl) lockFeedbackEl.textContent = '';
-    if (lockFormMode === 'change' || lockFormMode === 'remove') {
-      const currentOk = await verifyComputerMediaLock(lockCurrentInput?.value || '', curSettings.computerMediaLock);
-      if (!currentOk) {
-        if (lockFeedbackEl) lockFeedbackEl.textContent = 'Current PIN or password is incorrect.';
-        lockCurrentInput?.focus?.();
-        return;
-      }
-    }
-    if (lockFormMode === 'remove') {
-      lockSaveBtn.disabled = true;
-      try {
-        saveSettings({ computerMediaLock: null });
-        markComputerMediaUnlocked(null);
-        closeLockForm();
-        syncLockControls();
-      } finally {
-        lockSaveBtn.disabled = false;
-      }
-      return;
-    }
-    const nextSecret = lockNextInput?.value || '';
-    const err = validateComputerLockSecret(nextSecret);
-    if (err) {
-      if (lockFeedbackEl) lockFeedbackEl.textContent = err;
-      lockNextInput?.focus?.();
-      return;
-    }
-    if (nextSecret !== (lockConfirmInput?.value || '')) {
-      if (lockFeedbackEl) lockFeedbackEl.textContent = 'Entries do not match.';
-      lockConfirmInput?.focus?.();
-      return;
-    }
-    lockSaveBtn.disabled = true;
-    try {
-      const lock = await createComputerMediaLock(nextSecret);
-      saveSettings({ computerMediaLock: lock });
-      markComputerMediaUnlocked(lock);
-      closeLockForm();
-      syncLockControls();
-    } catch (error) {
-      if (lockFeedbackEl) lockFeedbackEl.textContent = error?.message || 'Could not save PIN or password.';
-    } finally {
-      lockSaveBtn.disabled = false;
-    }
-  });
-  syncLockControls(state.settings);
-  const unsubscribeLock = subscribe(COMPUTER_LOCK_EVENT, () => syncLockControls());
-  const unsubscribeLockSettings = subscribe('settings-change', (next) => syncLockControls(next));
+  const stopLockControls = bindComputerLockControls(root);
 
   const recorderToggle = root.querySelector('input[data-field="recordingEnabled"]');
   recorderToggle.checked = state.settings.recordingEnabled !== false;
@@ -1347,14 +1408,22 @@ function buildModal() {
   });
   refreshToolStatus();
 
+  const startupToggle = root.querySelector('#setting-check-updates-startup');
+  startupToggle.checked = state.settings.checkUpdatesOnStartup === true;
+  startupToggle.addEventListener('change', () => saveSettings({ checkUpdatesOnStartup: startupToggle.checked }));
+  const unsubscribeStartupToggle = subscribe('settings-change', (settings) => {
+    startupToggle.checked = settings.checkUpdatesOnStartup === true;
+  });
   const updateCheck = bindUpdateCheck({
+    initialCheck: getCachedUpdateCheck()?.result || null,
+    onCheckError: clearCachedUpdateCheck,
+    subscribeCheck: subscribeUpdateStatus,
     button: root.querySelector('[data-act="check-updates"]'),
     status: root.querySelector('[data-update-status]'),
     link: root.querySelector('[data-update-link]'),
     installButton: root.querySelector('#setting-update-install'),
     cancelButton: root.querySelector('#setting-update-cancel'),
     progress: root.querySelector('#setting-update-progress'),
-    check: ({ signal }) => controlRequest('/api/v1/updates/check', { method: 'GET', signal }),
     getStatus: () => controlRequest('/api/v1/updates/status', { method: 'GET' }),
     startDownload: () => controlRequest('/api/v1/updates/download', { method: 'POST', body: {} }),
     cancelDownload: () => controlRequest('/api/v1/updates/cancel', { method: 'POST', body: {} }),
@@ -1510,6 +1579,7 @@ function buildModal() {
     disposed = true;
     stopPackControls();
     stopShaderPacks();
+    unsubscribeStartupToggle();
     updateCheck.destroy();
     precacheControl.destroy();
     window.clearTimeout(ffmpegTimer);
@@ -1518,13 +1588,12 @@ function buildModal() {
     unsubscribeTabControls();
     unsubscribePlayback();
     unsubscribeNight();
-    unsubscribeLock();
-    unsubscribeLockSettings();
+    stopLockControls();
     const app = document.getElementById('app');
     if (app) app.inert = false;
     root.remove();
     document.removeEventListener('keydown', onKeyDown);
-    if (previousFocus?.focus) previousFocus.focus();
+    restoreSettingsFocus(previousFocus);
   }
   bindTourReplay(root, close);
   root.querySelector('[data-act="close"]').addEventListener('click', close);
@@ -2317,6 +2386,24 @@ function formatUpdateMegabytes(downloadedBytes, totalBytes) {
   return `${downloadedMb.toFixed(1)} MB`;
 }
 
+function isNewerReleaseVersion(candidate, baseline) {
+  // Match worldmedia_updates.py, including zero padding and ignored release suffixes.
+  function parts(value) {
+    if (typeof value !== 'string') return null;
+    const match = /^[vV]?(\d+(?:\.\d+){1,3})(?:[-+].*)?$/.exec(value.trim());
+    return match ? match[1].split('.').map(BigInt) : null;
+  }
+  const next = parts(candidate);
+  const current = parts(baseline);
+  if (!next || !current) return false;
+  for (let i = 0; i < Math.max(next.length, current.length); i++) {
+    const a = next[i] ?? 0n;
+    const b = current[i] ?? 0n;
+    if (a !== b) return a > b;
+  }
+  return false;
+}
+
 /** Check GitHub for a newer release and orchestrate optional 1-click staged self-updating. */
 export function bindUpdateCheck({
   button,
@@ -2326,6 +2413,10 @@ export function bindUpdateCheck({
   cancelButton = null,
   progress = null,
   check,
+  initialCheck = null,
+  onCheckResult = null,
+  onCheckError = null,
+  subscribeCheck = null,
   getStatus = null,
   startDownload = null,
   cancelDownload = null,
@@ -2340,6 +2431,7 @@ export function bindUpdateCheck({
     return {
       run: async () => {},
       refresh: async () => {},
+      hydrate: () => {},
       download: async () => {},
       cancelDownload: async () => {},
       apply: async () => {},
@@ -2354,9 +2446,12 @@ export function bindUpdateCheck({
   let applying = false;
   let controller = null;
   let pollTimer = null;
-  let latestVersion = '';
+  let availableVersion = '';
+  let statusVersion = '';
+  let readyVersion = '';
   let canSelfUpdate = false;
-  let installAction = 'download';
+  let awaitingStatus = Boolean(initialCheck && typeof getStatus === 'function');
+  let refreshing = false;
 
   const isClosed = () => destroyed || isDisposed();
 
@@ -2395,16 +2490,17 @@ export function bindUpdateCheck({
 
   function showDownloadButton(version) {
     if (!installButton || !version) return;
-    installAction = 'download';
     installButton.textContent = `Update to v${version}`;
-    installButton.hidden = false;
-    installButton.disabled = false;
+    installButton.hidden = refreshing;
+    installButton.disabled = awaitingStatus || refreshing;
   }
 
-  function showApplyButton(version) {
-    if (!installButton || !version) return;
-    installAction = 'apply';
-    installButton.textContent = `Restart & install v${version}`;
+  function showReady() {
+    const versionLabel = readyVersion === 'latest' ? 'The update' : `v${readyVersion}`;
+    status.textContent = `${versionLabel} is verified and ready. Your favorites and data folder stay untouched.`;
+    status.dataset.state = 'ok';
+    if (!installButton) return;
+    installButton.textContent = `Restart & install v${readyVersion}`;
     installButton.hidden = false;
     installButton.disabled = false;
   }
@@ -2418,13 +2514,16 @@ export function bindUpdateCheck({
     }, pollMs);
   }
 
+  const downloadPhases = ['checking', 'downloading', 'verifying', 'extracting'];
+
   function applyStatus(state) {
     if (isClosed() || !state || typeof state !== 'object') return;
     const phase = String(state.phase || 'idle');
-    const ver = String(state.version || latestVersion || '');
-    if (ver) latestVersion = ver;
+    if (state.version) statusVersion = String(state.version);
+    const ver = statusVersion || availableVersion;
+    readyVersion = '';
 
-    if (state.running || phase === 'checking' || phase === 'downloading' || phase === 'verifying' || phase === 'extracting') {
+    if ((state.running && phase !== 'applying') || downloadPhases.includes(phase)) {
       busy = true;
       button.disabled = true;
       if (installButton) installButton.hidden = true;
@@ -2442,7 +2541,8 @@ export function bindUpdateCheck({
           setProgressIndeterminate();
         }
       } else if (phase === 'verifying') {
-        status.textContent = 'Verifying SHA-256 checksum...';
+        status.textContent = ver && ver !== availableVersion
+          ? `Verifying SHA-256 checksum for v${ver}...` : 'Verifying SHA-256 checksum...';
         setProgressIndeterminate();
       } else if (phase === 'extracting') {
         status.textContent = ver ? `Extracting v${ver}...` : 'Extracting update...';
@@ -2463,12 +2563,11 @@ export function bindUpdateCheck({
       cancelButton.disabled = false;
     }
 
-    if (phase === 'ready' || state.ready) {
+    if (phase === 'ready' || (state.ready && !['applying', 'error', 'cancelled'].includes(phase))) {
       button.disabled = false;
-      const versionLabel = ver ? `v${ver}` : 'The update';
-      status.textContent = `${versionLabel} is verified and ready. Your favorites and data folder stay untouched.`;
-      status.dataset.state = 'ok';
-      showApplyButton(ver || 'latest');
+      statusVersion = ver;
+      readyVersion = ver || 'latest';
+      showReady();
       return;
     }
 
@@ -2486,7 +2585,7 @@ export function bindUpdateCheck({
       button.disabled = false;
       delete status.dataset.state;
       status.textContent = state.message || 'Update download cancelled.';
-      if (latestVersion && canSelfUpdate) showDownloadButton(latestVersion);
+      if (canSelfUpdate) showDownloadButton(availableVersion || statusVersion);
       return;
     }
 
@@ -2494,7 +2593,7 @@ export function bindUpdateCheck({
       button.disabled = false;
       status.textContent = state.error || state.message || 'Automatic update failed.';
       status.dataset.state = 'error';
-      if (latestVersion && canSelfUpdate) showDownloadButton(latestVersion);
+      if (canSelfUpdate) showDownloadButton(availableVersion || statusVersion);
     }
   }
 
@@ -2517,20 +2616,39 @@ export function bindUpdateCheck({
   }
 
   async function refresh() {
-    if (isClosed() || typeof getStatus !== 'function') return;
+    if (isClosed() || refreshing || typeof getStatus !== 'function') return;
+    refreshing = true;
+    if (installButton) installButton.hidden = true;
+    let state;
     try {
-      const state = await getStatus();
-      if (isClosed() || !state) return;
-      if (state.running || state.ready || state.phase === 'ready' || state.phase === 'applying') {
-        applyStatus(state);
-      }
+      state = await getStatus();
     } catch (_) {
       // Initial status sync on Settings open is best-effort.
+    } finally {
+      refreshing = false;
+      awaitingStatus = false;
+    }
+    if (isClosed()) return;
+    if (state && (state.running || state.ready || downloadPhases.includes(state.phase)
+      || ['ready', 'applying', 'error', 'cancelled'].includes(state.phase))) {
+      const modal = button.ownerDocument?.activeElement === button && button.closest?.('[data-settings-modal]');
+      applyStatus(state);
+      if (modal && button.disabled) focusUpdatesSection(modal);
+    } else if (!running && !busy && !applying) {
+      if (state) {
+        readyVersion = '';
+        statusVersion = '';
+      }
+      if (readyVersion) showReady();
+      else if (canSelfUpdate) showDownloadButton(availableVersion || statusVersion);
     }
   }
 
   async function download() {
-    if (isClosed() || running || busy || applying || typeof startDownload !== 'function') return;
+    if (isClosed() || awaitingStatus || refreshing || running || busy || applying || typeof startDownload !== 'function') return;
+    const version = availableVersion || statusVersion;
+    readyVersion = '';
+    statusVersion = '';
     busy = true;
     clearPoll();
     button.disabled = true;
@@ -2541,9 +2659,9 @@ export function bindUpdateCheck({
     }
     setProgressIndeterminate();
     delete status.dataset.state;
-    status.textContent = latestVersion ? `Starting download for v${latestVersion}...` : 'Starting update download...';
+    status.textContent = version ? `Starting download for v${version}...` : 'Starting update download...';
     try {
-      const state = await startDownload();
+      const state = await startDownload(version);
       if (isClosed()) return;
       applyStatus(state);
     } catch (error) {
@@ -2555,7 +2673,7 @@ export function bindUpdateCheck({
       if (cancelButton) cancelButton.hidden = true;
       status.textContent = error?.message || 'Could not start the update download.';
       status.dataset.state = 'error';
-      if (latestVersion && canSelfUpdate) showDownloadButton(latestVersion);
+      if (canSelfUpdate) showDownloadButton(version);
     }
   }
 
@@ -2591,7 +2709,7 @@ export function bindUpdateCheck({
     }
     hideProgress();
     delete status.dataset.state;
-    const ver = latestVersion;
+    const ver = statusVersion || availableVersion;
     status.textContent = ver ? `Restarting to install v${ver}...` : 'Restarting to install update...';
     try {
       if (typeof flushProfile === 'function') {
@@ -2599,6 +2717,7 @@ export function bindUpdateCheck({
       }
       const state = await applyUpdate();
       if (isClosed()) return;
+      readyVersion = '';
       if (state) applyStatus({ ...state, phase: 'applying' });
     } catch (error) {
       if (isClosed()) return;
@@ -2618,65 +2737,86 @@ export function bindUpdateCheck({
 
   function destroy() {
     destroyed = true;
+    unsubscribeCheck?.();
     cancel();
   }
+
+  function applyCheckResult(result) {
+    if (link) link.hidden = true;
+    const current = result?.current_version || VERSION;
+    const latest = typeof result?.latest_version === 'string' ? result.latest_version.trim() : '';
+    availableVersion = result?.update_available ? latest : '';
+    canSelfUpdate = Boolean(availableVersion) && result?.can_self_update === true;
+    if (readyVersion && (!canSelfUpdate || !isNewerReleaseVersion(latest, readyVersion))) {
+      showReady();
+      return;
+    }
+    readyVersion = '';
+    if (availableVersion) {
+      const baseText = `Update available: v${latest} (you have v${current}).`;
+      status.textContent = !canSelfUpdate && result.update_disabled_reason
+        ? `${baseText} ${result.update_disabled_reason}`
+        : baseText;
+      status.dataset.state = 'ok';
+      if (link) {
+        const url = typeof result.release_url === 'string'
+          && result.release_url.startsWith('https://github.com/aivrar/Open-Media-Explorer/releases/')
+          ? result.release_url
+          : 'https://github.com/aivrar/Open-Media-Explorer/releases/latest';
+        link.href = url;
+        link.hidden = false;
+      }
+      if (installButton) {
+        if (canSelfUpdate) {
+          showDownloadButton(latest);
+        } else {
+          installButton.hidden = true;
+        }
+      }
+    } else if (latest) {
+      status.textContent = `You are up to date (v${current}).`;
+      status.dataset.state = 'ok';
+      if (installButton) installButton.hidden = true;
+    } else {
+      if (installButton) installButton.hidden = true;
+      status.textContent = UPDATE_CHECK_FAILED;
+      status.dataset.state = 'error';
+    }
+  }
+
+  function hydrate(result) {
+    if (result && !isClosed() && !running && !busy && !applying && !readyVersion) {
+      applyCheckResult(result);
+    }
+  }
+  if (initialCheck) applyCheckResult(initialCheck);
+  const unsubscribeCheck = subscribeCheck?.(entry => hydrate(entry?.result));
 
   async function run() {
     if (running || busy || applying || isClosed()) return;
     running = true;
     controller = new AbortController();
+    const { signal } = controller;
     button.disabled = true;
     button.textContent = 'Checking...';
-    status.textContent = 'Checking GitHub for the latest release...';
-    delete status.dataset.state;
+    if (!readyVersion) {
+      status.textContent = 'Checking GitHub for the latest release...';
+      delete status.dataset.state;
+      if (installButton) installButton.hidden = true;
+    }
     if (link) link.hidden = true;
-    if (installButton) installButton.hidden = true;
     if (cancelButton) cancelButton.hidden = true;
     hideProgress();
     try {
-      const result = await check({ signal: controller.signal });
-      if (isClosed() || controller?.signal.aborted) return;
-      const current = result?.current_version || VERSION;
-      const latest = result?.latest_version || '';
-      if (result?.update_available && latest) {
-        latestVersion = latest;
-        canSelfUpdate = result.can_self_update === true;
-        const baseText = `Update available: v${latest} (you have v${current}).`;
-        status.textContent = !canSelfUpdate && result.update_disabled_reason
-          ? `${baseText} ${result.update_disabled_reason}`
-          : baseText;
-        status.dataset.state = 'ok';
-        if (link) {
-          const url = typeof result.release_url === 'string'
-            && result.release_url.startsWith('https://github.com/aivrar/Open-Media-Explorer/releases/')
-            ? result.release_url
-            : 'https://github.com/aivrar/Open-Media-Explorer/releases/latest';
-          link.href = url;
-          link.hidden = false;
-        }
-        if (installButton) {
-          if (canSelfUpdate) {
-            showDownloadButton(latest);
-          } else {
-            installButton.hidden = true;
-          }
-        }
-      } else if (latest) {
-        latestVersion = '';
-        canSelfUpdate = false;
-        status.textContent = `You are up to date (v${current}).`;
-        status.dataset.state = 'ok';
-        if (installButton) installButton.hidden = true;
-      } else {
-        latestVersion = '';
-        canSelfUpdate = false;
-        status.textContent = UPDATE_CHECK_FAILED;
-        status.dataset.state = 'error';
-      }
-    } catch (_) {
-      if (isClosed() || controller?.signal.aborted) return;
-      status.textContent = UPDATE_CHECK_FAILED;
-      status.dataset.state = 'error';
+      const result = await runSharedUpdateCheck({ check, signal });
+      if (isClosed() || signal.aborted) return;
+      if (!busy && !applying) applyCheckResult(result);
+      if (result) onCheckResult?.(result);
+      else onCheckError?.();
+    } catch (error) {
+      if (isClosed() || signal.aborted || error?.name === 'AbortError') return;
+      if (!busy && !applying) applyCheckResult(null);
+      onCheckError?.();
     } finally {
       running = false;
       controller = null;
@@ -2689,14 +2829,14 @@ export function bindUpdateCheck({
 
   button.addEventListener('click', () => { void run(); });
   installButton?.addEventListener('click', () => {
-    if (installAction === 'apply') {
+    if (readyVersion) {
       void apply();
     } else {
       void download();
     }
   });
   cancelButton?.addEventListener('click', () => { void stopDownload(); });
-  return { run, refresh, download, cancelDownload: stopDownload, apply, cancel, destroy };
+  return { run, refresh, hydrate, download, cancelDownload: stopDownload, apply, cancel, destroy };
 }
 
 /**
@@ -2847,14 +2987,48 @@ function showProcessorSection() {
   timer = setTimeout(done, 3000);
 }
 
-export function openSettings() {
+function canFocusSetting(node) {
+  if (typeof node?.focus !== 'function' || node.isConnected === false || node.disabled || node.closest?.('[hidden]')) return false;
+  const view = node.ownerDocument?.defaultView;
+  const win = typeof view?.getComputedStyle === 'function' ? view : globalThis;
+  for (let current = node; current; current = current.parentElement) {
+    if (current.hidden) return false;
+    const style = win.getComputedStyle?.(current);
+    if (style?.display === 'none' || style?.visibility === 'hidden') return false;
+    if (current === node.ownerDocument?.body) break;
+  }
+  return true;
+}
+
+export function restoreSettingsFocus(previousFocus) {
+  (canFocusSetting(previousFocus) ? previousFocus : document.getElementById('settings-btn'))?.focus();
+}
+
+function focusUpdatesSection(root) {
+  root.querySelector('[data-settings-updates]')?.scrollIntoView?.({ block: 'center' });
+  for (const selector of [
+    '#setting-update-install', '[data-act="check-updates"]', '#setting-update-cancel',
+    '[data-update-link]', '#setting-check-updates-startup', '[data-act="close"]',
+  ]) {
+    const target = root.querySelector(selector);
+    if (canFocusSetting(target)) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+  }
+}
+
+export function openSettings(options = {}) {
   const host = document.getElementById('modal-host') || document.body;
   const existing = host.querySelector?.('[data-settings-modal]');
-  if (existing) {
-    existing.querySelector?.('[data-act="close"]')?.focus();
-    return;
+  const modal = existing || buildModal();
+  if (!existing) {
+    host.appendChild(modal);
+    modal._activate?.();
   }
-  const modal = buildModal();
-  host.appendChild(modal);
-  modal._activate?.();
+  if (options.focusUpdates) {
+    focusUpdatesSection(modal);
+  } else if (existing) {
+    modal.querySelector?.('[data-act="close"]')?.focus();
+  }
 }

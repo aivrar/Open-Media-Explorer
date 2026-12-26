@@ -412,6 +412,10 @@ test('injected Browser media script syncs HTML5 video and YouTube volume two-way
     class FakeMedia {
       constructor(tag, src) {
         this.tagName = tag;
+        if (tag === 'VIDEO') {
+          this.videoWidth = 1280;
+          this.videoHeight = 720;
+        }
         this.currentSrc = src;
         this.src = src;
         this.volume = 1;
@@ -514,6 +518,7 @@ test('injected Browser media script syncs HTML5 video and YouTube volume two-way
     paused: false,
     live: false,
     seekable: true,
+    hasVideo: true,
     rate: 1,
   });
 
@@ -529,7 +534,7 @@ test('injected Browser media script syncs HTML5 video and YouTube volume two-way
 
   // HTML5 <video> seekTo clamps to duration and reports updated position; Infinity reports live.
   video.currentTime = 15;
-  const sought = media.seekTo(45);
+  const sought = JSON.parse(media.seekTo(45));
   assert.equal(video.currentTime, 45);
   assert.equal(sought.position, 45);
   assert.equal(sought.seekable, true);
@@ -584,9 +589,10 @@ test('injected Browser media script syncs HTML5 video and YouTube volume two-way
     paused: false,
     live: false,
     seekable: true,
+    hasVideo: true,
     rate: 1.25,
   });
-  const ytSought = yt.sandbox.__wmBrowserMedia.seekTo(210);
+  const ytSought = JSON.parse(yt.sandbox.__wmBrowserMedia.seekTo(210));
   assert.deepEqual(ytSeekCalls, [[210, true]]);
   assert.equal(ytSought.position, 210);
 

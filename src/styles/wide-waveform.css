@@ -238,18 +238,34 @@
 #app[data-wide-waveform="true"] .player-progress {
   grid-template-columns: auto;
 }
+#app[data-wide-waveform="true"] #player-bar .player-progress:has(> #player-flip:not([hidden])) {
+  grid-template-columns: auto auto;
+  & > #player-flip { grid-column: 2; }
+}
+#app[data-wide-waveform="true"] #player-bar .player-progress:has(> #player-flip:not([hidden])):has(> #player-meter[hidden]),
+#app[data-wide-waveform="true"] #player-bar:is([data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-progress:has(> #player-flip:not([hidden])):has(> #player-meter) {
+  grid-template-columns: auto;
+  & > #player-flip { grid-column: 1; }
+}
 #app[data-wide-waveform="true"] .player-progress > :is(#player-time, #player-waveform, #player-seek, #player-dur, .waveform-hover-card) {
   display: none;
 }
-#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):not([data-measuring]):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
-  grid-template-columns: minmax(160px, 1fr) auto auto auto;
+/* Remove the outer track as well as the empty progress controls. */
+#app[data-wide-waveform="true"] #player-bar:not(.is-capture-only):not([data-measuring]):not([data-fit="stack"]):has(#player-flip[hidden]):is(:has(#player-meter[hidden]), [data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
+  grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto;
   grid-template-areas: "meta controls actions volume";
+  & .player-progress { display: none; }
 }
-#app[data-wide-waveform="true"] #player-bar[data-measuring]:is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
-  grid-template-columns: 160px repeat(3, max-content);
+#app[data-wide-waveform="true"] #player-bar[data-measuring]:is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(#player-flip[hidden]),
+#app[data-wide-waveform="true"] #player-bar[data-measuring]:not(.is-capture-only):not([data-fit="stack"]):has(#player-flip[hidden]):is(:has(#player-meter[hidden]), [data-fit="meter"]) {
+  grid-template-columns: var(--player-meta-min) repeat(3, max-content);
+  grid-template-areas: "meta controls actions volume";
+  & .player-progress { display: none; }
 }
-#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) .player-progress {
-  display: none;
+#app[data-wide-waveform="true"] #player-bar[data-fit="stack"]:has(#player-flip[hidden]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "primary primary" "actions volume";
+  & .player-progress { display: none; }
 }
 #app[data-wide-waveform="true"] .player-bar[data-fit="stack"] .player-progress {
   grid-template-columns: auto;

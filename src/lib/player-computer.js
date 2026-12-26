@@ -793,7 +793,7 @@ export function createPlayerComputer(ctx) {
       armComputerHlsSeek(shared.computerPlayback);
     }
     if (kind === 'video') shared.computerTracks?.update(id, shared.computerPlayback.trackFile, media);
-    else shared.computerTracks?.reset();
+    else ctx.resetVideoTracks();
     setCurrentItem(item);
     if (prepared || freshEntry || replaceLoudness) setMeta(item);
     else if (item.type === 'audio' || hls || change) setMetaText(item);

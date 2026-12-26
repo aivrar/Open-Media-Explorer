@@ -269,6 +269,22 @@ class BrowserAudioHttpTests(unittest.TestCase):
             r3.read()
             self.assertEqual(r3.status, 204)
 
+            flip_headers = {**headers, "Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
+            for fields in ({"flipped": True}, {}, {"flipped": 0}, {"flipped": "false"},
+                           {"flipped": None}, {"flipped": False, "extra": 1}, {"flipped": False}):
+                with self.subTest(fields=fields):
+                    body = json.dumps({"action": "video_flip", **fields}).encode()
+                    conn.request("POST", "/api/v1/browser/action", body=body, headers=flip_headers)
+                    response = conn.getresponse()
+                    payload = json.loads(response.read())
+                    if len(fields) == 1 and isinstance(fields.get("flipped"), bool):
+                        self.assertEqual(response.status, 200, payload)
+                        self.assertIs(payload["data"]["video_flipped"], fields["flipped"])
+                    else:
+                        self.assertEqual(response.status, 400, payload)
+                        self.assertEqual(payload["error"]["code"], "INVALID_BROWSER_ACTION")
+                        self.assertIs(browser_host.state()["video_flipped"], True)
+
             # EQ action validates and applies curve over authenticated POST.
             eq_body = json.dumps({
                 "action": "eq",
@@ -638,6 +654,252 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
             self.assertEqual(host._eq_curve["bands"], [5.0] * 10)
             host.set_eq({**older, "seq": 8})
             self.assertEqual(host._eq_curve["bands"], [-5.0] * 10)
+
+    def script_callbacks(self):
+        host = NativeBrowserHost(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        self.addCleanup(host.shutdown, timeout=0.2)
+        host._core = mock.Mock()
+        host._run_on_ui = lambda fn, **kwargs: fn() or True
+        host._sync_scheduler = object()
+        callbacks = []
+        host._core.ExecuteScriptAsync.return_value.ContinueWith.side_effect = (
+            lambda fn, scheduler: callbacks.append(fn)
+        )
+        generic = mock.MagicMock()
+        generic.__getitem__.return_value = lambda fn: fn
+        modules = {"System": SimpleNamespace(Action=generic, String=str),
+                   "System.Threading.Tasks": SimpleNamespace(Task=generic)}
+        self.enterContext(mock.patch.dict("sys.modules", modules))
+        return host, callbacks
+
+    def test_seek_returns_page_clamped_position_after_async_acknowledgment(self):
+        host, callbacks = self.script_callbacks()
+        report = {"position": 25.0, "duration": 90, "seekable": True, "paused": True}
+        task = SimpleNamespace(IsFaulted=False, IsCanceled=False, Result=json.dumps(json.dumps(report)))
+        done = threading.Event()
+
+        def deliver_result(timeout):
+            self.assertEqual(timeout, 0.35)
+            callbacks.pop()(task)
+            self.assertTrue(done.is_set())
+            return True
+
+        with mock.patch("worldmedia_browser.threading.Event", return_value=done), \
+                mock.patch.object(done, "wait", side_effect=deliver_result):
+            result = host.seek_media(30.0)
+        self.assertEqual(result["media_position"], 25.0)
+        self.assertTrue(result["media_seekable"])
+
+    def test_null_seek_ack_waits_for_metadata_without_returning_the_target(self):
+        host, callbacks = self.script_callbacks()
+        host._core.Source = "https://example.org/video"
+        host._core.DocumentTitle = "Video"
+        host._state.update(url=host._core.Source, media_position=12.0, media_duration=90.0)
+        done = threading.Event()
+
+        def deliver_result(timeout):
+            callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="null"))
+            self.assertFalse(done.is_set())
+            self.assertIsNone(host.state()["media_position"])
+            callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result='{"playback":null}'))
+            self.assertTrue(done.is_set())
+            return True
+
+        with mock.patch("worldmedia_browser.threading.Event", return_value=done), \
+                mock.patch.object(done, "wait", side_effect=deliver_result):
+            result = host.seek_media(30.0)
+        self.assertIsNone(result["media_position"])
+        self.assertIsNone(result["media_duration"])
+
+    def test_unscheduled_seek_restores_previous_position(self):
+        host, _ = self.script_callbacks()
+        host._state.update(media_position=12.0, media_duration=90.0)
+        host._run_on_ui = mock.Mock(return_value=False)
+        with mock.patch("worldmedia_browser.threading.Event") as event:
+            result = host.seek_media(80)
+            event.return_value.wait.assert_not_called()
+        self.assertEqual(result["media_position"], 12.0)
+        self.assertEqual(host.state()["media_position"], 12.0)
+        self.assertEqual(host._seek_settle_until, 0.0)
+
+    def test_failed_seek_restores_position_even_if_metadata_refresh_times_out(self):
+        host, callbacks = self.script_callbacks()
+        host._state.update(playing_audio=True, media_position=12.0)
+        done = threading.Event()
+
+        def deliver_failure(timeout):
+            callbacks.pop()(SimpleNamespace(IsFaulted=True))
+            self.assertFalse(done.is_set())
+            return False
+
+        with mock.patch("worldmedia_browser.threading.Event", return_value=done), \
+                mock.patch.object(done, "wait", side_effect=deliver_failure):
+            result = host.seek_media(30.0)
+        self.assertEqual(result["media_position"], 12.0)
+        callbacks.pop()(SimpleNamespace(IsFaulted=True))
+        self.assertTrue(done.is_set())
+
+    def test_seek_timeout_still_reconciles_the_late_page_result(self):
+        host, callbacks = self.script_callbacks()
+        done = threading.Event()
+        with mock.patch("worldmedia_browser.threading.Event", return_value=done), \
+                mock.patch.object(done, "wait", return_value=False) as wait:
+            result = host.seek_media(30.0)
+            wait.assert_called_once_with(timeout=0.35)
+        self.assertEqual(result["media_position"], 30.0)
+        self.assertFalse(done.is_set())
+        callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result='{"position":25}'))
+        self.assertTrue(done.is_set())
+        self.assertEqual(host.state()["media_position"], 25.0)
+
+    def test_seek_result_applies_clamped_position_and_ignores_older_callbacks(self):
+        host, callbacks = self.script_callbacks()
+        host._refresh_media_meta_on_ui = mock.Mock()
+        host.seek_media(10)
+        optimistic = host.seek_media(30)
+        callbacks.pop(0)(SimpleNamespace(IsFaulted=True))
+        host._refresh_media_meta_on_ui.assert_not_called()
+        self.assertGreater(host._seek_settle_until, 0)
+        report = {"position": 25.0, "duration": 90, "seekable": True, "paused": True, "hasVideo": True}
+        callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result=json.dumps(json.dumps(report))))
+        self.assertEqual(host._seek_settle_until, 0)
+        self.assertEqual(host.state()["media_position"], 25.0)
+        self.assertGreater(host.state()["rev"], optimistic["rev"])
+        self.assertTrue(host.state()["media_has_video"])
+        for task in (SimpleNamespace(IsFaulted=True), SimpleNamespace(IsFaulted=False, IsCanceled=True),
+                     SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="null")):
+            host.seek_media(35)
+            callbacks.pop()(task)
+            self.assertEqual(host._seek_settle_until, 0)
+            host._refresh_media_meta_on_ui.assert_called_once()
+            host._refresh_media_meta_on_ui.reset_mock()
+
+    def test_navigation_invalidates_failed_unflip_even_when_new_page_needs_no_flip(self):
+        for event in ("_on_navigation_completed", "_on_source_changed"):
+            host, callbacks = self.script_callbacks()
+            host._refresh_media_meta_on_ui = mock.Mock()
+            host.set_video_flip(True)
+            callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="true"))
+            self.assertTrue(host._confirmed_video_flip)
+            host.set_video_flip(False)
+            unflip = callbacks.pop()
+            old_gen = host._video_flip_gen
+            core = SimpleNamespace(Source="https://example.org/new", DocumentTitle="New",
+                                   CanGoBack=True, CanGoForward=False)
+            with mock.patch.object(host, "_push_video_flip_on_ui", wraps=host._push_video_flip_on_ui) as push:
+                getattr(host, event)(core, None)
+                if event == "_on_source_changed":
+                    push.assert_called_once_with(False, gen=old_gen + 1)
+                    callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="false"))
+                else:
+                    push.assert_not_called()
+            unflip(SimpleNamespace(IsFaulted=True))
+            self.assertFalse(host.state()["video_flipped"])
+            self.assertFalse(host._confirmed_video_flip)
+
+    def test_core_source_sync_reissues_pending_unflip_before_source_changed(self):
+        host, callbacks = self.script_callbacks()
+        host._refresh_media_meta_on_ui = mock.Mock()
+        host._state["url"] = "https://example.org/old"
+        host.set_video_flip(True)
+        callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="true"))
+        self.assertTrue(host._confirmed_video_flip)
+        host.set_video_flip(False)
+        old_unflip = callbacks.pop()
+        old_gen = host._video_flip_gen
+        core = SimpleNamespace(Source="https://example.org/new", DocumentTitle="New",
+                               CanGoBack=True, CanGoForward=False)
+        with mock.patch.object(host, "_push_video_flip_on_ui", wraps=host._push_video_flip_on_ui) as push:
+            self.assertTrue(host._sync_core_source_on_ui(core))
+            push.assert_called_once_with(False, gen=old_gen + 1)
+            host._on_source_changed(core, None)
+            push.assert_called_once()
+        callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="false"))
+        old_unflip(SimpleNamespace(IsFaulted=True))
+        self.assertFalse(host.state()["video_flipped"])
+        self.assertFalse(host._confirmed_video_flip)
+
+    def test_flip_success_while_newer_request_is_pending_is_the_rollback_target(self):
+        host, callbacks = self.script_callbacks()
+        host.set_video_flip(True)
+        host.set_video_flip(False)
+        callbacks.pop(0)(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="true"))
+        self.assertFalse(host.state()["video_flipped"])
+        callbacks.pop(0)(SimpleNamespace(IsFaulted=True))
+        self.assertTrue(host.state()["video_flipped"])
+        self.assertTrue(host._confirmed_video_flip)
+        self.assertIn("setVideoFlip(true)", host._core.ExecuteScriptAsync.call_args.args[0])
+        callbacks.pop(0)(SimpleNamespace(IsFaulted=True))
+        self.assertEqual(callbacks, [], "a failed reconciliation must not retry forever")
+
+    def test_video_flip_rolls_back_failed_execution_and_ignores_stale_callbacks(self):
+        host, callbacks = self.script_callbacks()
+        with self.subTest("rollback and out-of-order results"):
+            fault = SimpleNamespace(IsFaulted=True)
+            success = SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="true")
+            initial = host.set_video_flip(True)
+            self.assertTrue(initial["video_flipped"])
+            callbacks.pop()(fault)
+            self.assertFalse(host.state()["video_flipped"])
+            self.assertGreater(host.state()["rev"], initial["rev"])
+            host.set_video_flip(True)
+            callbacks.pop()(success)
+            for failure in (fault, SimpleNamespace(IsFaulted=False, IsCanceled=True),
+                            SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="null")):
+                host.set_video_flip(False)
+                callbacks.pop()(failure)
+                self.assertTrue(host.state()["video_flipped"])
+            host.set_video_flip(False)
+            host.set_video_flip(True)
+            callbacks.pop()(success)
+            callbacks.pop()(SimpleNamespace(IsFaulted=False, IsCanceled=False, Result="false"))
+            host.set_video_flip(False)
+            callbacks.pop()(fault)
+            self.assertTrue(host.state()["video_flipped"])
+
+    def test_playback_video_presence_alone_changes_revision_and_resets(self):
+        host = NativeBrowserHost(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        self.addCleanup(host.shutdown, timeout=0.2)
+        self.assertFalse(host.state()["media_has_video"])
+        for present in (False, True, False, True):
+            before = host.state()["rev"]
+            host._apply_page_playback_report({"position": 2, "hasVideo": present}, host._seek_cmd_gen)
+            self.assertIs(host.state()["media_has_video"], present)
+            self.assertGreater(host.state()["rev"], before)
+        with host._lock:
+            host._reset_media_timeline_locked()
+        self.assertFalse(host.state()["media_has_video"])
+
+    def test_video_flip_injects_script_and_survives_navigation_stop(self):
+        host = NativeBrowserHost(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        self.addCleanup(host.shutdown, timeout=0.2)
+        core = mock.Mock(Source="https://example.org/", DocumentTitle="Video",
+                         CanGoBack=False, CanGoForward=False)
+        host._core = core
+        host._run_on_ui = lambda fn, **kwargs: fn()
+        host._refresh_media_meta_on_ui = mock.Mock()
+        initial = host.state()
+        self.assertIs(initial["video_flipped"], False)
+        state = host.set_video_flip(True)
+        self.assertGreater(state["rev"], initial["rev"])
+        self.assertIs(state["video_flipped"], True)
+        script = core.ExecuteScriptAsync.call_args.args[0]
+        self.assertIn("wm-browser-video-flip", script)
+        self.assertIn("video { scale: -1 1 !important; }", script)
+        self.assertIn("window.__wmBrowserMedia.setVideoFlip(true)", script)
+        self.assertIs(host.stop()["video_flipped"], True)
+        core.Stop.assert_called_once()
+        core.ExecuteScriptAsync.reset_mock()
+        host._on_navigation_completed(core, None)
+        core.ExecuteScriptAsync.assert_any_call(script)
+        core.ExecuteScriptAsync.reset_mock()
+        host._on_source_changed(core, None)
+        core.ExecuteScriptAsync.assert_any_call(script)
+        self.assertIs(host.set_video_flip(False)["video_flipped"], False)
+        self.assertIn("window.__wmBrowserMedia.setVideoFlip(false)", core.ExecuteScriptAsync.call_args.args[0])
+        core.ExecuteScriptAsync.reset_mock()
+        host._on_navigation_completed(core, None)
+        self.assertFalse(any(".setVideoFlip(" in call.args[0] for call in core.ExecuteScriptAsync.call_args_list))
 
     def test_two_way_volume_and_mute_sync_guards_stale_polls_and_reapplies_on_nav(self) -> None:
         self.assertEqual(normalize_volume_pct(0), 0)

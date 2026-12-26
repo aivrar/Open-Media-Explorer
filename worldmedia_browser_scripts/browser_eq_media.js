@@ -140,6 +140,7 @@
   let lastPausedRef = null;
   let appVolPct = null;
   let appMuted = null;
+  let videoFlipped = false;
   let applyingUntil = 0;
   let lastAppliedAt = 0;
   let lastUserInputAt = 0;
@@ -176,6 +177,7 @@
   }
 
   function isPrimerSrc(el) {
+    if (el?.srcObject) return false;
     const src = String(el?.currentSrc || el?.getAttribute?.('src') || (el?.tagName === 'AUDIO' ? el?.src : '') || '').trim();
     if (!src || src.startsWith('data:')) return true;
     if (/1-second-of-silence|silence\.mp3|silent\.mp3|blank\.mp3/i.test(src)) return true;
@@ -324,6 +326,175 @@
     return getVolumeState();
   }
 
+  // CSS does not cross a shadow boundary or an iframe document.
+  function visitMediaRoots(root, visit, seen = new Set()) {
+    if (!root || seen.has(root)) return;
+    seen.add(root);
+    if (root.nodeType !== 1) visit(root);
+    const inspect = (el) => {
+      if (el.shadowRoot) {
+        bindRootMediaEvents(el.shadowRoot);
+        visitMediaRoots(el.shadowRoot, visit, seen);
+      }
+      if (el.tagName !== 'IFRAME') return;
+      if (!watchedFrames.has(el)) {
+        el.addEventListener?.('load', onFrameLoad);
+        watchedFrames.add(el);
+      }
+      let child;
+      try {
+        child = el.contentDocument;
+        if (child) instrumentWindow(el.contentWindow);
+      } catch (_) { return; }
+      if (child) visitMediaRoots(child, visit, seen);
+    };
+    if (root.nodeType === 1) inspect(root);
+    for (const el of root.querySelectorAll('*')) inspect(el);
+  }
+
+  const trackedShadowRoots = new Set();
+  const observedRoots = new WeakSet();
+
+  function visitAllRoots(visit) {
+    const seen = new Set();
+    visitMediaRoots(document, visit, seen);
+    for (const ref of trackedShadowRoots) {
+      const root = ref.deref();
+      if (!root) trackedShadowRoots.delete(ref);
+      else if (root.host?.isConnected !== false) visitMediaRoots(root, visit, seen);
+    }
+  }
+
+  const flipStyleId = 'wm-browser-video-flip';
+  const flipRule = 'video { scale: -1 1 !important; }';
+  const flipRoots = new Set();
+  const watchedFrames = new WeakSet();
+  const instrumentedWindows = new WeakSet();
+  const mediaBoundRoots = new WeakSet();
+  let flipObserver = null;
+
+  function styleFlipRoot(root) {
+    const doc = root.ownerDocument || root;
+    const parent = root === doc ? doc.head || doc.documentElement : root;
+    if (!parent) {
+      doc.addEventListener('DOMContentLoaded', applyVideoFlip, { once: true });
+      return;
+    }
+    flipRoots.add(root);
+    let style = root.getElementById(flipStyleId);
+    if (!style) {
+      style = doc.createElement('style');
+      style.id = flipStyleId;
+      style.textContent = flipRule;
+      parent.appendChild(style);
+    } else if (style.textContent !== flipRule) {
+      style.textContent = flipRule;
+    }
+    if (flipObserver && !observedRoots.has(root)) {
+      flipObserver.observe(root.documentElement || root, { childList: true, subtree: true });
+      observedRoots.add(root);
+    }
+  }
+
+  function bindRootMediaEvents(root) {
+    if (!root || mediaBoundRoots.has(root) || typeof root.addEventListener !== 'function') return;
+    mediaBoundRoots.add(root);
+    for (const type of ['play', 'playing', 'loadedmetadata']) root.addEventListener(type, onMediaEvent, true);
+    root.addEventListener('volumechange', onVolumeChange, true);
+  }
+
+  function instrumentWindow(win) {
+    if (!win) return;
+    try {
+      // A frame's WindowProxy survives navigation, but its document and Element change.
+      if (instrumentedWindows.has(win) && (win === window || mediaBoundRoots.has(win.document))) return;
+      instrumentedWindows.add(win);
+      if (win !== window) bindRootMediaEvents(win.document);
+      const options = { capture: true, passive: true };
+      for (const type of ['pointerdown', 'pointermove', 'pointerup', 'click', 'keydown']) {
+        win.addEventListener?.(type, markUserInput, options);
+      }
+      win.addEventListener?.('pointerdown', resumeCtxIfHooked, options);
+      win.addEventListener?.('keydown', resumeCtxIfHooked, options);
+      const proto = win.Element?.prototype;
+      const original = proto?.attachShadow;
+      if (typeof original !== 'function') return;
+      // attachShadow on an existing host produces no childList mutation.
+      proto.attachShadow = function wmAttachShadow(init) {
+        const root = original.apply(this, arguments);
+        try {
+          if (init?.mode === 'open' && root) {
+            if (typeof WeakRef === 'function') trackedShadowRoots.add(new WeakRef(root));
+            bindRootMediaEvents(root);
+            if (videoFlipped) styleFlipRoot(root);
+          }
+        } catch (_) {} // Never break the site's component construction.
+        return root;
+      };
+    } catch (_) {} // A frame may have navigated across origins.
+  }
+
+  function onFrameLoad() {
+    instrumentWindow(this.contentWindow);
+    if (videoFlipped) applyVideoFlip();
+  }
+
+  function onFlipMutations(records) {
+    if (!videoFlipped) return;
+    // Only inspect affected scopes and newly inserted subtrees on busy pages.
+    const scopes = new Set();
+    for (const record of records) {
+      scopes.add(record.target.getRootNode());
+      for (const node of record.addedNodes) {
+        if (node.nodeType === 1 && node.id !== flipStyleId) {
+          visitMediaRoots(node, styleFlipRoot);
+        }
+      }
+    }
+    for (const root of scopes) {
+      if (flipRoots.has(root)) styleFlipRoot(root);
+    }
+    for (const root of flipRoots) {
+      if (root.host?.isConnected === false || (root !== document && root.nodeType === 9 && !root.defaultView)) {
+        root.getElementById(flipStyleId)?.remove();
+        observedRoots.delete(root);
+        flipRoots.delete(root);
+      }
+    }
+  }
+
+  function applyVideoFlip() {
+    if (!videoFlipped) {
+      flipObserver?.disconnect();
+      flipObserver = null;
+      visitAllRoots(root => flipRoots.add(root));
+      for (const root of flipRoots) {
+        observedRoots.delete(root);
+        root.getElementById(flipStyleId)?.remove();
+      }
+      flipRoots.clear();
+      return;
+    }
+    if (!flipObserver && typeof MutationObserver === 'function') {
+      flipObserver = new MutationObserver(onFlipMutations);
+    }
+    visitAllRoots(styleFlipRoot);
+  }
+
+  function setVideoFlip(flipped) {
+    const previous = videoFlipped;
+    videoFlipped = Boolean(flipped);
+    try {
+      applyVideoFlip();
+      return videoFlipped;
+    } catch (error) {
+      // Undo any scopes styled before the failure and report it to WebView.
+      videoFlipped = previous;
+      try { applyVideoFlip(); } catch (_) {}
+      throw error;
+    }
+  }
+
   function setMuted(muted) {
     const want = Boolean(muted);
     appMuted = want;
@@ -345,13 +516,22 @@
     return getVolumeState();
   }
 
-  function pickPrimaryMedia() {
-    const all = collectLightMedia();
+  function isVisualVideo(el) {
+    return Boolean(el && el.tagName === 'VIDEO' && !el.ended && !isPrimerSrc(el)
+      && Number(el.videoWidth) > 0 && Number(el.videoHeight) > 0);
+  }
+
+  function hasActiveVideo(primary, media) {
+    if (primary) return isVisualVideo(primary);
+    return media.some(el => !el.paused && isVisualVideo(el));
+  }
+
+  function pickPrimaryMedia(all) {
     const isUsable = (el) => Boolean(
       el
       && (el.tagName === 'VIDEO' || el.tagName === 'AUDIO')
       && !isPrimerSrc(el)
-      && !(el.readyState === 0 && !(Number(el.currentTime) > 0))
+      && (Boolean(el.srcObject) || el.readyState !== 0 || Number(el.currentTime) > 0)
     );
     const derefUsable = (ref) => {
       const el = ref && typeof ref.deref === 'function' ? ref.deref() : null;
@@ -403,8 +583,17 @@
     return bestReady;
   }
 
+  function playbackTarget() {
+    const media = collectAllMedia();
+    const el = pickPrimaryMedia(media);
+    const player = getYouTubePlayer();
+    const ytPlayer = !el || isInsideYouTubePlayer(el, player) ? player : null;
+    return { media, el, ytPlayer };
+  }
+
   function getPlaybackState() {
-    const ytPlayer = getYouTubePlayer();
+    const { media, el, ytPlayer } = playbackTarget();
+    const hasVideo = hasActiveVideo(el, media);
     if (
       ytPlayer
       && typeof ytPlayer.getCurrentTime === 'function'
@@ -416,11 +605,7 @@
         const videoData = typeof ytPlayer.getVideoData === 'function' ? ytPlayer.getVideoData() : null;
         const rawState = typeof ytPlayer.getPlayerState === 'function' ? Number(ytPlayer.getPlayerState()) : NaN;
         const playerState = Number.isFinite(rawState) ? rawState : null;
-        let video = null;
-        try {
-          video = typeof ytPlayer.querySelector === 'function' ? ytPlayer.querySelector('video') : null;
-        } catch (_) {}
-        if (!video) video = pickPrimaryMedia();
+        const video = el;
         const unstarted = (playerState === -1 || playerState === 5)
           && !(Number.isFinite(dur) && dur > 0)
           && (!video || video.paused || video.ended);
@@ -446,6 +631,7 @@
               paused,
               live: false,
               seekable: true,
+              hasVideo,
               rate,
             });
           }
@@ -456,6 +642,7 @@
               paused,
               live: true,
               seekable: false,
+              hasVideo,
               rate,
             });
           }
@@ -463,7 +650,6 @@
       } catch (_) {}
     }
 
-    const el = pickPrimaryMedia();
     if (!el) return null;
     const rawDur = Number(el.duration);
     const rawPos = Number(el.currentTime);
@@ -478,7 +664,7 @@
     const paused = Boolean(el.paused || el.ended);
     const rawRate = Number(el.playbackRate);
     const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
-    return bare({ position, duration, paused, live: isLive, seekable, rate });
+    return bare({ position, duration, paused, live: isLive, seekable, hasVideo, rate });
   }
 
   function getPlaybackStateJson() {
@@ -487,23 +673,22 @@
 
   function seekTo(seconds) {
     const raw = Number(seconds);
-    if (!Number.isFinite(raw) || raw < 0) return getPlaybackState();
-    const ytPlayer = getYouTubePlayer();
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    const { el, ytPlayer } = playbackTarget();
     if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
       try {
         const dur = Number(typeof ytPlayer.getDuration === 'function' ? ytPlayer.getDuration() : 0);
         const videoData = typeof ytPlayer.getVideoData === 'function' ? ytPlayer.getVideoData() : null;
         const isLive = Boolean(videoData && videoData.isLive);
-        if (isLive) return getPlaybackState();
+        if (isLive) return null;
         if (Number.isFinite(dur) && dur > 0) {
           const target = Math.max(0, Math.min(dur, raw));
           ytPlayer.seekTo(target, true);
-          return getPlaybackState();
+          return getPlaybackStateJson();
         }
       } catch (_) {}
     }
-    const el = pickPrimaryMedia();
-    if (!el) return null;
+    if (!el || el.seekable?.length === 0 || el.duration === Infinity) return null;
     let minT = 0;
     let maxT = null;
     try {
@@ -518,10 +703,10 @@
       const dur = Number(el.duration);
       if (Number.isFinite(dur) && dur > 0) maxT = dur;
     }
-    if (maxT === null) return getPlaybackState();
+    if (maxT === null) return null;
     const target = Math.max(minT, Math.min(maxT, raw));
     try { el.currentTime = target; } catch (_) {}
-    return getPlaybackState();
+    return getPlaybackStateJson();
   }
 
   function getVolumeState() {
@@ -533,29 +718,11 @@
   }
 
   function collectAllMedia() {
-    const out = new Set();
-    for (const ref of Array.from(trackedRefs)) {
-      const el = ref.deref();
-      if (!el) trackedRefs.delete(ref);
-      else out.add(el);
-    }
-    const seen = new Set();
-    const walk = (root) => {
-      if (!root || seen.has(root)) return;
-      seen.add(root);
-      try {
-        for (const el of root.querySelectorAll('video, audio')) out.add(el);
-        for (const host of root.querySelectorAll('*')) {
-          if (host.shadowRoot) walk(host.shadowRoot);
-        }
-        for (const frame of root.querySelectorAll('iframe')) {
-          try {
-            if (frame.contentDocument) walk(frame.contentDocument);
-          } catch (_) {}
-        }
-      } catch (_) {}
-    };
-    walk(document);
+    const out = new Set(collectLightMedia());
+    visitAllRoots(root => {
+      if (root === document) return;
+      for (const el of root.querySelectorAll('video, audio')) out.add(el);
+    });
     return Array.from(out);
   }
 
@@ -789,15 +956,12 @@
   }
 
   function collectLightMedia() {
-    const out = new Set();
+    const out = new Set(document.querySelectorAll('video, audio'));
     for (const ref of Array.from(trackedRefs)) {
       const el = ref.deref();
       if (!el) trackedRefs.delete(ref);
       else out.add(el);
     }
-    try {
-      for (const el of document.querySelectorAll('video, audio')) out.add(el);
-    } catch (_) {}
     return Array.from(out);
   }
 
@@ -836,7 +1000,8 @@
   }
 
   const onMediaEvent = (event) => {
-    const target = event?.target;
+    if (videoFlipped) applyVideoFlip();
+    const target = (typeof event?.composedPath === 'function' ? event.composedPath()[0] : null) || event?.target;
     if (target && (target.tagName === 'VIDEO' || target.tagName === 'AUDIO')) {
       trackElement(target);
       const href = String(location.href || '');
@@ -871,17 +1036,8 @@
     lastUserInputAt = Date.now();
   };
 
-  window.addEventListener('play', onMediaEvent, true);
-  window.addEventListener('playing', onMediaEvent, true);
-  window.addEventListener('loadedmetadata', onMediaEvent, true);
-  window.addEventListener('volumechange', onVolumeChange, true);
-  window.addEventListener('pointerdown', markUserInput, { capture: true, passive: true });
-  window.addEventListener('pointermove', markUserInput, { capture: true, passive: true });
-  window.addEventListener('pointerup', markUserInput, { capture: true, passive: true });
-  window.addEventListener('click', markUserInput, { capture: true, passive: true });
-  window.addEventListener('keydown', markUserInput, { capture: true, passive: true });
-  window.addEventListener('pointerdown', resumeCtxIfHooked, { capture: true, passive: true });
-  window.addEventListener('keydown', resumeCtxIfHooked, { capture: true, passive: true });
+  bindRootMediaEvents(window);
+  instrumentWindow(window);
 
   Object.defineProperty(window, '__wmBrowserMedia', {
     value: Object.freeze({
@@ -889,6 +1045,7 @@
       resumeLast,
       setVolume,
       setMuted,
+      setVideoFlip,
       getVolumeState,
       getVolumeStateJson,
       getPlaybackState,
