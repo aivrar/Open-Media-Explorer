@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.103 (2026-12-27)
+
+**Zero-Layout-Shift Alert Toast, Horizontal Compact Subfolder Bar, Red Offline Folder Pills, LED Folder Status Bars & Icon-Only View Switcher (Discussion #9):**
+Converted the Computer play-rejection alert into a floating zero-layout-shift overlay toast positioned below the toolbar with a dismiss **`×`** button and dynamic focus-overlap dodging (`.is-bottom`) so **`Back`** and media rows never jump under the cursor. Upgraded **`Folders: Compact bar`** into a single-row horizontal scroll strip with left/right overflow arrows, `deltaMode`-aware mouse-wheel horizontal scrolling, keyboard focus preservation, and restored horizontal scroll on **`Back`**. Unified **`Not connected`** into consistent red pill badges across subfolder chips, folder cards, inline folder tiles, and detail headers across all themes. Added miniature vertical LED status bars inside the **`Folders`** toolbar button (tall solid green bars for connected folders, shorter outlined red bars for offline folders, with accessible screen-reader counts and high-contrast fallbacks), and compacted the **List / Grid / Large** switcher to icon-only buttons with tooltips.
+[Release notes](../RELEASE_NOTES_0.2.103.md)
+
 ## v0.2.102 (2026-12-27)
 
 **Clear Offline & Missing-File Play-Rejection Feedback (Discussion #9):**

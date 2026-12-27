@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.102 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.102/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.102/WorldMediaWindows-0.2.102-portable.zip)
-&middot; [What's new in v0.2.102](docs/RELEASE_NOTES_0.2.102.md)
+[**Download v0.2.103 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.103/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.103/WorldMediaWindows-0.2.103-portable.zip)
+&middot; [What's new in v0.2.103](docs/RELEASE_NOTES_0.2.103.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.102:** **Clear Offline & Missing-File Play-Rejection Feedback (Discussion #9)**
-> (Added a prominent top Computer alert banner with a one-click `Open Folders` button and high-contrast player-bar alert whenever attempting to play disconnected or missing media — even while another item is already playing; flashes the exact clicked row, card, poster, bookmark, or `Play`/`Resume`/`Shuffle` button red alongside the offline `Folders` indicator, adds `Not connected` badges to disconnected detail pages, propagates post-scan backend drive/file refusals cleanly across all Computer views and Session Playlists, and preserves focus across availability and metadata refreshes).
-> See the [v0.2.102 Release Notes](docs/RELEASE_NOTES_0.2.102.md)
+> **New in v0.2.103:** **Zero-Layout-Shift Alert Toast, Horizontal Single-Row Subfolder Strip, Red Offline Folder Pills, LED Folder Status Bars & Icon-Only View Switcher (Discussion #9)**
+> (Floated the play-rejection alert toast below the Computer toolbar with a dismiss button and focus-overlap dodging so `Back` and media rows never shift; upgraded `Folders: Compact bar` from a clipped multi-row box into a single-row horizontal scroll strip with left/right arrows and wheel scrolling; unified `Not connected` into a red pill badge across subfolder chips, folder cards, and detail pages; replaced wide `Folders (...)` text with green/red vertical LED status bars; and compacted the `List`/`Grid`/`Large` file view switcher to icon-only buttons).
+> See the [v0.2.103 Release Notes](docs/RELEASE_NOTES_0.2.103.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

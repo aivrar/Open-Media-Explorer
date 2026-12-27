@@ -19,7 +19,7 @@ import {
   episodeTitle, fileName, folderSearch, groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs,
   movieResolution, pluralCount, searchGroups, sizeText, totalDurationText, totalLengthText,
 } from '../lib/computer-catalog.js';
-import { bookResumeInfo, COMPUTER_MISSING_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
+import { bookResumeInfo, COMPUTER_MISSING_TOOLTIP, COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
 import {
   mountAlbumGrid, mountComputerCards, mountMusicHeroActions, computerCover, computerCoverToken, folderIcon,
@@ -750,6 +750,7 @@ export function mountFolderBrowser(host, tree, folder, {
     const origin = {
       part: 'folders', key: directory.key, index, filesTop: table.viewport.scrollTop,
       foldersTop: strip.hidden ? grid.position() : strip.scrollTop, sort: sort.choice,
+      foldersScrollLeft: strip.scrollLeft,
     };
     const singleBook = isBooks && openBook ? singleBookInFolder(directory) : null;
     if (singleBook) return openBook(singleBook.entries[0], origin);
@@ -791,14 +792,71 @@ export function mountFolderBrowser(host, tree, folder, {
     tiles.updateQuery(query, saved, { reuse: false });
     return tiles;
   }
+  const stripShell = element(doc, 'div', 'computer-folder-strip-shell');
   const strip = element(doc, 'div', 'computer-folder-strip');
   strip.setAttribute('role', 'region');
   strip.setAttribute('aria-label', 'Subfolders');
-  page.append(strip);
+  const stripWindow = windowOptions?.win || doc.defaultView || globalThis;
+  const stripEvents = new AbortController();
+  const prev = stripNav('prev', 'Scroll subfolders left', '\u2039', -1);
+  const next = stripNav('next', 'Scroll subfolders right', '\u203a', 1);
+  stripShell.append(prev, strip, next);
+  page.append(stripShell);
+  strip.addEventListener('scroll', syncStripNav, { signal: stripEvents.signal });
+  strip.addEventListener('wheel', event => {
+    if (event.defaultPrevented || event.ctrlKey || !event.deltaY || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    const limit = strip.scrollWidth - strip.clientWidth;
+    if (limit <= 0) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+    const next = Math.min(limit, Math.max(0, strip.scrollLeft + event.deltaY * unit));
+    if (next === strip.scrollLeft) return;
+    event.preventDefault();
+    strip.scrollLeft = next;
+    syncStripNav();
+  }, { passive: false, signal: stripEvents.signal });
+  const stripObserver = stripWindow.ResizeObserver && new stripWindow.ResizeObserver(syncStripNav);
+  stripObserver?.observe(strip);
+
+  function stripNav(direction, label, icon, sign) {
+    const nav = element(doc, 'button', 'computer-folder-strip-nav is-' + direction, icon);
+    nav.type = 'button';
+    nav.title = label;
+    nav.setAttribute('aria-label', label);
+    nav.addEventListener('click', () => {
+      const left = sign * strip.clientWidth * 0.75;
+      if (strip.scrollBy) {
+        const reduce = stripWindow.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        strip.scrollBy({ left, behavior: reduce ? 'instant' : 'smooth' });
+      } else {
+        strip.scrollLeft += left;
+      }
+      syncStripNav();
+    }, { signal: stripEvents.signal });
+    return nav;
+  }
+
+  function syncStripNav() {
+    const overflow = !strip.hidden && strip.scrollWidth > strip.clientWidth + 1;
+    const canPrev = overflow && strip.scrollLeft > 1;
+    const canNext = overflow && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+    // Disabling or hiding a focused button can immediately clear activeElement.
+    const focused = doc.activeElement;
+    prev.hidden = next.hidden = !overflow;
+    prev.disabled = !canPrev;
+    next.disabled = !canNext;
+    if (focused === prev && !canPrev) {
+      (canNext ? next : strip.querySelector?.('.computer-folder-chip'))?.focus({ preventScroll: true });
+    } else if (focused === next && !canNext) {
+      const last = strip.children[strip.children.length - 1];
+      (canPrev ? prev : last?.querySelector?.('.computer-folder-chip'))?.focus({ preventScroll: true });
+    }
+  }
+
   const chips = new Map();
   let inlineFolders = [];
 
   function removeChip(key, entry) {
+    stripObserver?.unobserve?.(entry.wrap);
     if (entry.renameBtn && activeFolderRename?.anchor === entry.renameBtn) closeFolderRename();
     entry.indicator.dispose();
     releaseEqControl(entry.wrap);
@@ -826,11 +884,17 @@ export function mountFolderBrowser(host, tree, folder, {
     chip.addEventListener('click', () => openDirectory(entry.item, entry.index));
     entry.indicator = bindShuffleIndicator(chip, chip, folderScope, () => entry.item);
     chips.set(directory.key, entry);
+    stripObserver?.observe(wrap);
     return entry;
   }
 
   function renderChips(folders, location) {
-    strip.hidden = !folders;
+    const hide = !folders?.length;
+    if (hide && !stripEvents.signal.aborted && stripShell.contains(doc.activeElement)) {
+      if (back && !back.hidden) back.focus({ preventScroll: true });
+      else if (!table.viewport.hidden) table.focus?.(0);
+    }
+    stripShell.hidden = strip.hidden = hide;
     const keys = new Set(folders?.map(directory => directory.key));
     for (const [key, entry] of chips) {
       if (!keys.has(key)) removeChip(key, entry);
@@ -851,6 +915,11 @@ export function mountFolderBrowser(host, tree, folder, {
       if (title.textContent !== directory.title) title.textContent = directory.title;
       const facts = describeFolder(directory).facts;
       if (count.textContent !== facts) count.textContent = facts;
+      const disconnected = Boolean(directory.offline);
+      wrap.classList.toggle('is-offline', disconnected);
+      count.classList.toggle('computer-offline-badge', disconnected);
+      count.classList.toggle('is-compact', disconnected);
+      count.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : '';
       const next = strip.children[index];
       if (next !== wrap) {
         const focused = wrap.contains(doc.activeElement) ? doc.activeElement : null;
@@ -859,6 +928,8 @@ export function mountFolderBrowser(host, tree, folder, {
       }
     });
     if (location?.foldersTop != null) strip.scrollTop = location.foldersTop;
+    if (location?.foldersScrollLeft != null) strip.scrollLeft = location.foldersScrollLeft;
+    syncStripNav();
   }
 
   function focusedChipKey() {
@@ -877,7 +948,7 @@ export function mountFolderBrowser(host, tree, folder, {
     } else {
       const entry = chips.get(key);
       if (!entry) return;
-      entry.chip.scrollIntoView?.({ block: 'nearest' });
+      entry.chip.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
       if (!entry.wrap.contains(doc.activeElement)) entry.chip.focus({ preventScroll: true });
     }
   }
@@ -956,17 +1027,20 @@ export function mountFolderBrowser(host, tree, folder, {
       grid.syncShuffle();
       table.syncShuffle?.();
       for (const entry of chips.values()) entry.indicator.sync();
+      syncStripNav();
     },
     markFavorites() {
       folderStar?.sync();
       for (const { star } of chips.values()) star.sync();
       grid.markFavorites();
       table.markFavorites();
+      syncStripNav();
     },
     location() {
       const positions = {
         heroAction: detailHeader?.contains(doc.activeElement) ? doc.activeElement.dataset?.heroAction : undefined,
         foldersTop: strip.hidden ? grid.position() : strip.scrollTop,
+        foldersScrollLeft: strip.scrollLeft,
         filesTop: table.viewport.scrollTop,
         filesAnchor: !table.viewport.hidden ? (table.captureAnchor?.() || null) : null,
         sort: sort.choice,
@@ -1039,7 +1113,16 @@ export function mountFolderBrowser(host, tree, folder, {
       searchRoots = currentFolder ? directories : currentTree.roots;
       screen.updateQuery(text, location, opts);
     },
-    destroy() { closeFolderRename(); renderChips(null); releaseEqControl(page); grid.destroy(); table.destroy(); page.remove(); },
+    destroy() {
+      stripEvents.abort();
+      stripObserver?.disconnect();
+      closeFolderRename();
+      renderChips(null);
+      releaseEqControl(page);
+      grid.destroy();
+      table.destroy();
+      page.remove();
+    },
   };
   screen.updateQuery(query, saved, { reuse: false });
   if (restorePageFocus && detailHeader) restoreDetailAction(detailHeader, 'heroAction', saved?.heroAction);

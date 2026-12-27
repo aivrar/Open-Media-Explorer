@@ -89,6 +89,11 @@ export function resetComputerSessionViewForTests() {
   preferences.playlistId = '';
 }
 const count = (value) => (Number(value) || 0).toLocaleString();
+
+function rectOverlap(a, b) {
+  return a && b && Math.max(a.left, b.left) < Math.min(a.right, b.right)
+    && Math.max(a.top, b.top) < Math.min(a.bottom, b.bottom);
+}
 // The exact strings the A-Z index groups by: the ones each view sorts by.
 const sortedTitle = (item) => computerSortName(item.title);
 const sortedArtist = (album) => computerSortName(album.artist);
@@ -431,12 +436,44 @@ export function renderComputer(host, deps = {}) {
   const folders = element('div', 'computer-folders');
   folders.id = 'computer-folder-panel';
   folders.tabIndex = -1;
-  const folderButton = button('Folders', () => {
+  const folderButton = button('', () => {
     foldersOpen = !foldersOpen;
     syncFrame();
     if (foldersOpen) void library.refreshAvailability?.();
   }, 'btn computer-folders-btn');
   folderButton.setAttribute('aria-controls', folders.id);
+  const folderLabel = element('span', 'computer-folders-label', 'Folders');
+  const folderCount = element('span', 'computer-folders-count');
+  const leds = element('span', 'computer-folders-leds');
+  leds.setAttribute('aria-hidden', 'true');
+  folderButton.append(folderLabel, folderCount, leds);
+
+  function syncFolderStatus(total, offlineCount) {
+    if (leds.dataset?.total === String(total) && leds.dataset.offline === String(offlineCount)) return;
+    const onlineCount = total - offlineCount;
+    folderCount.textContent = offlineCount > 0
+      ? (onlineCount ? ` (${count(total)}, ${count(offlineCount)} offline)` : ` (${count(offlineCount)} offline)`)
+      : ` (${count(total)})`;
+    // Minimal DOM hosts may not aggregate text from child spans.
+    if (!folderButton.childNodes) folderButton.textContent = folderLabel.textContent + folderCount.textContent;
+    toggleClass(folderCount, 'sr-only', total > 0);
+    toggleClass(folderButton, 'has-offline', offlineCount > 0);
+    folderButton.title = offlineCount > 0
+      ? `${count(offlineCount)} saved ${offlineCount === 1 ? 'folder is' : 'folders are'} not found. Open Folders and click Locate... to relink without losing cached waveforms, artwork, or bookmarks.`
+      : '';
+    leds.hidden = total === 0;
+    if (leds.dataset) {
+      leds.dataset.total = String(total);
+      leds.dataset.online = String(onlineCount);
+      leds.dataset.offline = String(offlineCount);
+    }
+    const bars = Math.min(16, total);
+    // Mixed sets always show at least one bar of each color.
+    const green = !offlineCount ? bars : !onlineCount ? 0
+      : Math.max(1, Math.min(bars - 1, Math.round(bars * onlineCount / total)));
+    leds.replaceChildren(...Array.from({ length: bars }, (_, index) =>
+      element('span', 'computer-folder-led ' + (index < green ? 'is-online' : 'is-offline'))));
+  }
 
   // With folders saved, the panel floats over the results instead of pushing them down.
   function foldersFloating() {
@@ -566,17 +603,15 @@ export function renderComputer(host, deps = {}) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = doc.createElementNS ? doc.createElementNS(ns, 'svg') : doc.createElement('svg');
     svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('width', '13');
-    svg.setAttribute('height', '13');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('fill', 'currentColor');
+    const offsets = mode === 'grid' ? [1, 6, 11] : [1, 9];
+    const size = mode === 'grid' ? 4 : 6;
     const boxes = mode === 'list'
-      ? [[1.5, 2.5, 13, 2], [1.5, 7, 13, 2], [1.5, 11.5, 13, 2]]
-      : mode === 'grid'
-        ? [[1.5, 1.5, 3.6, 3.6], [6.2, 1.5, 3.6, 3.6], [10.9, 1.5, 3.6, 3.6],
-          [1.5, 6.2, 3.6, 3.6], [6.2, 6.2, 3.6, 3.6], [10.9, 6.2, 3.6, 3.6],
-          [1.5, 10.9, 3.6, 3.6], [6.2, 10.9, 3.6, 3.6], [10.9, 10.9, 3.6, 3.6]]
-        : [[1.5, 1.5, 5.8, 5.8], [8.7, 1.5, 5.8, 5.8], [1.5, 8.7, 5.8, 5.8], [8.7, 8.7, 5.8, 5.8]];
+      ? [2, 7, 12].map(y => [1, y, 14, 2])
+      : offsets.flatMap(y => offsets.map(x => [x, y, size, size]));
     for (const [x, y, w, h] of boxes) {
       const rect = doc.createElementNS ? doc.createElementNS(ns, 'rect') : doc.createElement('rect');
       rect.setAttribute('x', String(x));
@@ -601,14 +636,14 @@ export function renderComputer(host, deps = {}) {
   fileViewSwitch.setAttribute('role', 'group');
   fileViewSwitch.setAttribute('aria-label', 'File view');
   fileViewSwitch.hidden = true;
-  const fileViewButtons = COMPUTER_FILE_VIEWS.map(([mode, label, title]) => {
+  const fileViewButtons = COMPUTER_FILE_VIEWS.map(([mode, , title]) => {
     const btn = element('button', 'computer-file-view-btn');
     btn.type = 'button';
     if (btn.dataset) btn.dataset.fileView = mode;
     btn.setAttribute('data-file-view', mode);
     btn.setAttribute('aria-label', title);
     btn.title = title;
-    btn.append(fileViewIcon(mode), element('span', '', label));
+    btn.append(fileViewIcon(mode));
     let beforeClick;
     btn.addEventListener('pointerdown', () => { beforeClick = screenLocation(); }, options);
     btn.addEventListener('blur', () => { beforeClick = null; }, options);
@@ -653,6 +688,7 @@ export function renderComputer(host, deps = {}) {
       ...(raw.sort !== undefined ? { sort: raw.sort } : null),
       ...(raw.group !== undefined ? { group: raw.group } : null),
       ...(raw.foldersTop != null ? { foldersTop: raw.foldersTop } : null),
+      ...(raw.foldersScrollLeft != null ? { foldersScrollLeft: raw.foldersScrollLeft } : null),
       ...(raw.filesAnchor && !String(raw.filesAnchor.anchorKey).startsWith('folder:')
         ? { filesAnchor: raw.filesAnchor } : null),
       ...(raw.albumsTop != null ? { albumsTop: raw.albumsTop } : null),
@@ -741,8 +777,11 @@ export function renderComputer(host, deps = {}) {
   }, 'btn computer-play-error-action');
   openFoldersBtn.hidden = true;
   openFoldersBtn.setAttribute('aria-controls', folders.id);
-  playError.append(playErrorText, openFoldersBtn);
-  notes.append(ffmpeg, lastError, failure, playError);
+  const dismissAlert = button('\u00d7', clearOfflineMessage, 'btn computer-play-error-close');
+  dismissAlert.setAttribute('aria-label', 'Dismiss alert');
+  dismissAlert.title = 'Dismiss';
+  playError.append(playErrorText, openFoldersBtn, dismissAlert);
+  notes.append(ffmpeg, lastError, failure);
 
   const content = element('div', 'computer-content');
   const summary = element('div', 'computer-summary computer-quiet');
@@ -783,8 +822,13 @@ export function renderComputer(host, deps = {}) {
   });
   const topBar = element('div', 'computer-top-bar');
   topBar.append(chips, toolbar);
-  root.append(topBar, folders, notes, playErrorLive, content);
+  root.append(topBar, folders, notes, playError, playErrorLive, content);
   host.append(root);
+  root.addEventListener('focusin', syncPlayErrorPlacement, options);
+  root.addEventListener('focusout', syncPlayErrorPlacement, options);
+  root.addEventListener('scroll', syncPlayErrorPlacement, { capture: true, passive: true, signal: options.signal });
+  win?.addEventListener?.('resize', syncPlayErrorPlacement, options);
+  const playErrorObserver = win?.ResizeObserver && new win.ResizeObserver(syncPlayErrorPlacement);
 
   const folderPanel = mountComputerFolders(folders, {
     ...folderDeps, doc, initialFolders: panelFolders,
@@ -1747,8 +1791,25 @@ export function renderComputer(host, deps = {}) {
     openFoldersBtn.hidden = playError.hidden || !playErrorDisconnected || !folders.hidden || !snapshot.folders.length;
   }
 
+  function syncPlayErrorPlacement(event) {
+    if (playError.hidden) return;
+    const topOffset = (topBar.offsetTop || 0) + (topBar.offsetHeight || 0);
+    if (topOffset > 0) root.style.setProperty('--computer-toast-top', `${topOffset + 6}px`);
+    // Keep the button under the pointer through focusout and focusin during a click.
+    const active = doc.activeElement;
+    if (active && playError.contains(active)) return;
+    if (event?.type === 'focusout' && playError.contains(event.relatedTarget)) return;
+    playError.classList.remove('is-bottom');
+    if (!active || !root.contains(active) || topBar.contains(active)) return;
+    if (rectOverlap(active.getBoundingClientRect?.(), playError.getBoundingClientRect?.())) {
+      playError.classList.add('is-bottom');
+    }
+  }
+
   function clearOfflineMessage() {
-    if (doc.activeElement === openFoldersBtn && !options.signal.aborted) folderButton.focus();
+    if (!options.signal.aborted && (doc.activeElement === openFoldersBtn || doc.activeElement === dismissAlert)) {
+      folderButton.focus({ preventScroll: true });
+    }
     clearTimeout(offlineMessageTimer);
     offlineMessageTimer = undefined;
     clearTimeout(playErrorLiveTimer);
@@ -1757,6 +1818,8 @@ export function renderComputer(host, deps = {}) {
     playErrorDisconnected = false;
     playErrorText.textContent = '';
     playError.hidden = openFoldersBtn.hidden = true;
+    playErrorObserver?.disconnect();
+    playError.classList.remove('is-bottom');
     clearRejectionFlash();
   }
 
@@ -1778,6 +1841,10 @@ export function renderComputer(host, deps = {}) {
     playErrorText.textContent = message;
     playErrorDisconnected = Boolean(disconnected);
     syncPlayErrorAction();
+    syncPlayErrorPlacement();
+    playErrorObserver?.observe(topBar);
+    playErrorObserver?.observe(notes);
+    playErrorObserver?.observe(playError);
     // Give assistive technology a separate update even on an identical retry.
     playErrorLiveTimer = setTimeout(() => {
       playErrorLiveTimer = undefined;
@@ -1930,17 +1997,7 @@ export function renderComputer(host, deps = {}) {
     syncFoldersObserver(shown);
     if (shown && !foldersShown) placeFolders();
     foldersShown = shown;
-    const offlineCount = offlineFolders.size;
-    folderButton.textContent = offlineCount > 0
-      ? (offlineCount === saved.length
-        ? `Folders (${count(offlineCount)} offline)`
-        : `Folders (${count(saved.length)}, ${count(offlineCount)} offline)`)
-      : `Folders (${count(saved.length)})`;
-    if (offlineCount > 0) folderButton.classList?.add?.('has-offline');
-    else folderButton.classList?.remove?.('has-offline');
-    folderButton.title = offlineCount > 0
-      ? `${count(offlineCount)} saved ${offlineCount === 1 ? 'folder is' : 'folders are'} not found. Open Folders and click Locate... to relink without losing cached waveforms, artwork, or bookmarks.`
-      : '';
+    syncFolderStatus(saved.length, offlineFolders.size);
     const kind = preferences.kind;
     for (const [chip, type, label, total] of [
       [musicChip, 'music', 'Music', music.length],
@@ -2001,6 +2058,7 @@ export function renderComputer(host, deps = {}) {
     lastError.textContent = status?.last_error || '';
     failureText.textContent = error || '';
     failure.hidden = !error;
+    syncPlayErrorPlacement();
   }
 
   function resetScreen(type, { preserveAttempt = false, preserveFeedback = false } = {}) {

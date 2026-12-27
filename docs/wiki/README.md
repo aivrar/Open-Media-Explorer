@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.102. Learn to install the app, browse ten public sources,
+It covers version 0.2.103. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,20 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.102
+## New in 0.2.16 to 0.2.103
+
+- **Zero-Layout-Shift Alert Toast, Horizontal Compact Subfolder Bar, Red Offline Folder Pills, LED Folder Status Bars & Icon-Only View Switcher (v0.2.103):**
+  Floated the Computer play-rejection alert toast cleanly below the toolbar
+  with a dismiss **`×`** button and focus-overlap dodging so **`Back`** and
+  media rows never shift when alerts appear or auto-dismiss. Upgraded
+  **`Folders: Compact bar`** from a clipped multi-row box into a single-row
+  horizontal scroll strip with left/right arrows, wheel scrolling, and preserved
+  scroll position on **`Back`**. Unified **`Not connected`** into a red pill
+  badge across subfolder chips, folder cards, inline folder tiles, and detail
+  headers; replaced wide **`Folders (...)`** text with vertical green/red LED
+  status bars (tall solid green for connected, shorter outlined red for
+  offline); and compacted the **List / Grid / Large** file view switcher to
+  icon-only buttons.
 
 - **Clear Offline & Missing-File Play-Rejection Feedback (v0.2.102):**
   Attempting to play disconnected or missing local media now always displays a

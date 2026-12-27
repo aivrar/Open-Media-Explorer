@@ -11,8 +11,8 @@ import { mountComputerCards } from './computer-albums.js';
 
 export const COMPUTER_FILE_VIEWS = [
   ['list', 'List', 'List view'],
-  ['grid', 'Grid', 'Thumbnails view'],
-  ['large', 'Large', 'Large thumbnails view'],
+  ['grid', 'Grid', 'Grid view'],
+  ['large', 'Large', 'Large grid view'],
 ];
 
 export const isThumbnailFileView = (view) => view === 'grid' || view === 'large';

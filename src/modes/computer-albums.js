@@ -236,6 +236,7 @@ export function mountComputerCards(host, {
       const disconnected = !item.isFolder && offline?.(entry);
       const members = item.tracks || item.entries;
       const gone = missing && (entry ? missing(entry) : members?.length && members.every(missing));
+      const offlineFolder = item.offline || item.folder?.offline || facts === 'Not connected';
       const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : gone ? COMPUTER_MISSING_TOOLTIP : item.error;
       const picture = disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item;
       const pictureItem = (value) => !value.isFolder && offline?.(value.entry)
@@ -256,7 +257,7 @@ export function mountComputerCards(host, {
       }
       card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
       card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' \u00b7 ');
-      card.classList.toggle('has-error', Boolean(error));
+      card.classList.toggle('has-error', Boolean(error || offlineFolder));
       // Not connected still asks for the picture (the app serves its cached copy); only the
       // item's own error keeps the initials tile.
       const artToken = computerCoverToken(picture, { large, coverSource });
@@ -297,6 +298,11 @@ export function mountComputerCards(host, {
       body.append(title, caption);
       const foot = element(doc, 'span', badges ? 'computer-card-facts computer-badges' : 'computer-card-facts', facts);
       if (facts) foot.title = disconnected || gone ? error : factsTooltip || facts;
+      if (offlineFolder) {
+        const badge = offlineBadge(doc);
+        badge.classList.add('is-compact');
+        foot.replaceChildren(badge);
+      }
       for (const badge of badges || []) {
         const label = element(doc, 'span', 'computer-badge', badge);
         label.title = disconnected || gone ? error : badge;
@@ -423,7 +429,8 @@ export function onFolderSpaceDoubleClick(container, goUp) {
     if (event.defaultPrevented || (event.button != null && event.button !== 0)) return;
     const target = event.target;
     if (target !== container && target.closest?.(
-      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid, .computer-file-grid-wrap, .computer-folder-strip, '
+      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid, .computer-file-grid-wrap, '
+      + '.computer-folder-strip, .computer-folder-strip-shell, '
       + '.computer-detail-drop-region, .computer-album-hero, .computer-album-details',
     ) !== target) return;
     goUp(event);
