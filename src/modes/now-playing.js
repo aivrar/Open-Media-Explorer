@@ -2707,7 +2707,7 @@ export function mountNowPlaying(host, options = {}) {
     partText = v.part || '';
     syncBook(item);
     syncShuffleBadge();
-    const focusWasInEmpty = !v.empty && !empty.hidden && empty.contains(doc.activeElement);
+    const focusWasInEmpty = !v.empty && !empty.hidden && empty.contains?.(doc.activeElement);
     root.dataset.state = v.empty ? 'empty' : 'playing';
     empty.hidden = !v.empty;
     layout.hidden = v.empty;
