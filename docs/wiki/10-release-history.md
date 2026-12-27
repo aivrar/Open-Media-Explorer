@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.101 (2026-12-27)
+
+**Double-Click Blank Space Back on Detail Pages & Reliable Video Drag-and-Drop into Favorites and Playlists (Issue #10 & Discussion #9):**
+Extended double-click empty space to move back up the tree across Audiobook pages (including both the empty space right of book details and below short chapter lists), TV Show pages, Audiobook Author/Genre pages, Music Artist/Genre pages, and full-page Album views while keeping headers, controls, covers, titles, and rows excluded. Fixed video drag-and-drop into Favorites and Session Playlists across Movies, Shows, All videos, and Video folders in List, Grid, and Large views by disabling native `<img>` dragging on covers/cards, making the Movie Details poster and title draggable alongside a keyboard-accessible **Add to playlist** button, prioritizing internal drag payloads over browser-synthesized files, preserving `is-drop-target` highlights across status updates, accepting direct Explorer file drops on the open Favorites view with accurate Favorites drop hints, and rendering video filenames/titles and container formats (`MP4`, `MKV`, etc.) cleanly inside Session Playlists.
+[Release notes](../RELEASE_NOTES_0.2.101.md)
+
 ## v0.2.100 (2026-12-26)
 
 **Computer Top-Space Optimization & Tabbed Settings Menu (Discussion #9):**

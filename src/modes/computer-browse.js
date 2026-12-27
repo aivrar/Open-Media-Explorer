@@ -21,7 +21,7 @@ import {
 } from '../lib/computer-catalog.js';
 import { bookResumeInfo, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
-import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken, folderIcon } from './computer-albums.js';
+import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken, folderIcon, onFolderSpaceDoubleClick } from './computer-albums.js';
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
 import { AUDIO_COLUMNS, audioTableSort, computerTableSort, mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { isThumbnailFileView, mountComputerFileGrid } from './computer-file-grid.js';
@@ -190,6 +190,7 @@ function titled(node, title, error) {
 function detailPage(host, item, onBack) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
+  if (typeof onBack === 'function') onFolderSpaceDoubleClick(page, onBack);
   page.setAttribute('aria-label', item.title);
   if (item.error) page.title = item.error;
   const header = element(doc, 'div', 'computer-detail-header');
@@ -567,16 +568,7 @@ export function searchFolders(directories, text, hits) {
   return names.concat(files);
 }
 
-export function onFolderSpaceDoubleClick(container, goUp) {
-  container.addEventListener('dblclick', (event) => {
-    if (event.defaultPrevented || (event.button != null && event.button !== 0)) return;
-    const target = event.target;
-    if (target !== container && target.closest?.(
-      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid, .computer-file-grid-wrap, .computer-folder-strip',
-    ) !== target) return;
-    goUp(event);
-  });
-}
+export { onFolderSpaceDoubleClick };
 
 export function mountFolderBrowser(host, tree, folder, {
   kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
@@ -1967,7 +1959,7 @@ export function mountBookPage(host, book, {
   return screen;
 }
 
-export function mountMovies(host, { play, loadImage, windowOptions, technical, empty, onBack, offline, overview }) {
+export function mountMovies(host, { play, loadImage, windowOptions, technical, empty, onBack, offline, overview, onAddToPlaylist }) {
   const doc = host.ownerDocument;
   const split = element(doc, 'div', 'computer-movies');
   const side = element(doc, 'aside', 'computer-movie-side');
@@ -2011,7 +2003,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     split.classList.toggle('has-details', Boolean(selected));
     cards.markSelection();
     detailsArtToken = detailsCoverToken(selected, overviewData);
-    details = selected ? movieDetails(side, selected, { loadImage, cover, close: onBack, play, offline })
+    details = selected ? movieDetails(side, selected, { loadImage, cover, close: onBack, play, offline, onAddToPlaylist })
       : movieOverview(side, overviewData, { loadImage, pick, play });
   }
 
@@ -2127,7 +2119,7 @@ function movieOverview(host, data, { loadImage, pick, play }) {
   return { recentCards, dispose() { for (const dispose of disposers) dispose(); } };
 }
 
-function movieDetails(host, movie, { loadImage, cover, close, play, offline }) {
+function movieDetails(host, movie, { loadImage, cover, close, play, offline, onAddToPlaylist }) {
   const doc = host.ownerDocument;
   const { entry } = movie;
   const heading = titled(element(doc, 'h2', 'computer-detail-title', movie.title), movie.title, movie.error);
@@ -2140,9 +2132,20 @@ function movieDetails(host, movie, { loadImage, cover, close, play, offline }) {
   cover ??= computerCover(doc, movie, { loadImage, poster: true, large: true, priority: 30 });
   cover.update(movie);
   const { tile } = cover;
+  const unavailable = Boolean(movie.error || offline?.(entry));
+  let detachPosterDrag;
+  if (!unavailable) {
+    detachPosterDrag = attachCollectionDrag(tile, () => movie);
+    attachCollectionDrag(heading, () => movie);
+  }
   const actions = element(doc, 'div', 'computer-album-actions');
   const start = button(doc, 'Play from the beginning', () => play([entry], 0, { startAt: 0 }), true);
   actions.append(start);
+  if (onAddToPlaylist) {
+    const add = button(doc, 'Add to playlist', () => onAddToPlaylist(movie));
+    add.disabled = unavailable;
+    actions.append(add);
+  }
   const release = !offline?.(entry) && bindVideoResume(actions, entry, options => play([entry], 0, options), { focus: start });
   const list = element(doc, 'dl', 'computer-movie-facts');
   function field(name, values) {
@@ -2175,6 +2178,8 @@ function movieDetails(host, movie, { loadImage, cover, close, play, offline }) {
   dropRegion.append(header, actions, tile, length, list);
   host.append(dropRegion);
   return { back, cover, dispose({ keepCover } = {}) {
+    detachPosterDrag?.();
+    tile.draggable = false;
     if (release) release();
     if (!keepCover) cover.dispose();
   } };

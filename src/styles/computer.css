@@ -567,6 +567,10 @@
 .computer-poster img { object-fit: contain; }
 .computer-poster:has(img.loaded) > .placeholder { visibility: hidden; }
 .computer-cover img { transition: none; }
+.computer-cover img, .computer-album-card img, .computer-rail-card img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
 :is(.computer-album-hero, .computer-movie-side, .computer-rail-card) .computer-poster:has(> img.loaded) {
   display: flex;
   align-items: center;
@@ -646,7 +650,8 @@
   border-radius: var(--radius);
 }
 
-.computer-album-details { display: grid; gap: 5px; }
+.computer-album-details { display: grid; justify-items: start; gap: 5px; }
+.computer-album-details > * { max-width: 100%; }
 .computer-album-details h2 {
   overflow-wrap: anywhere;
   margin: 0;
@@ -1421,6 +1426,7 @@ span.computer-book-play-triangle {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  width: 100%;
   max-width: 420px;
 }
 .computer-book-progress-row[hidden] { display: none; }
@@ -1901,6 +1907,7 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   background: var(--bg-elev-1);
 }
 .computer-movie-side .computer-poster { width: min(100%, 184px); margin: 8px 0; border-radius: var(--radius-sm); }
+.computer-movie-side :is(.computer-poster, .computer-detail-title)[draggable="true"] { cursor: grab; }
 .computer-movie-side .computer-album-actions { flex-wrap: wrap; }
 .computer-movie-facts {
   display: grid;

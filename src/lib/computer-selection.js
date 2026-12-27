@@ -256,10 +256,12 @@ export function collectionDragPayload(item) {
 export function attachCollectionDrag(node, getItem) {
   if (!node) return;
   node.draggable = true;
-  node.addEventListener('dragstart', (event) => {
+  function onDragStart(event) {
     event.stopPropagation?.();
     writeComputerDrag(event, collectionDragPayload(typeof getItem === 'function' ? getItem() : getItem));
-  });
+  }
+  node.addEventListener('dragstart', onDragStart);
+  return () => node.removeEventListener('dragstart', onDragStart);
 }
 
 export function dragItemFromEntry(entry, key) {

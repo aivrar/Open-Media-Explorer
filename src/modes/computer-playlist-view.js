@@ -2,7 +2,9 @@
  * The open Computer session playlist: rename, lock, import, export, and the track list.
  */
 
-import { entryDurationText, formatLabel, normalizeCatalogKey, sizeText, totalDurationText, trackNumber } from '../lib/computer-catalog.js';
+import {
+  computerFileFormat, entryDurationText, fileName, formatLabel, normalizeCatalogKey, sizeText, totalDurationText, trackNumber, videoTitle,
+} from '../lib/computer-catalog.js';
 import { pickSmartPlaylist, smartPlaylistMatches, smartPlaylistPool } from '../lib/computer-smart-playlist.js';
 import { computerSelection } from '../lib/computer-selection.js';
 import { computerTableSort, handleListKeydown, mountComputerTable, syncSelectionRemoval } from './computer-table.js';
@@ -349,7 +351,8 @@ export function mountComputerPlaylist(host, hooks) {
       },
     },
     { name: 'Track', heading: '#', ariaLabel: 'Track number', key: (entry) => entry.track ?? '', sortKey: trackNumber, numeric: true },
-    { name: 'Title', key: (entry) => entry.title || '', wrap: true },
+    { name: 'Title', key: (entry) => entry.cueTitle || (entry.kind === 'video'
+      ? videoTitle(entry, { titleSource: hooks.videoTitleSource?.() }) : (entry.title || fileName(entry) || '')), wrap: true },
     { name: 'Artist', key: (entry) => entry.artist || '', wrap: true },
     { name: 'Start', key: (entry) => entry.cueStart, numeric: true, text: (entry) => formatStart(entry.cueStart) },
     {
@@ -365,7 +368,7 @@ export function mountComputerPlaylist(host, hooks) {
         return end > entry.cueStart ? formatStart(end - entry.cueStart) : '';
       },
     },
-    { name: 'Format', key: formatLabel },
+    { name: 'Format', key: (entry) => entry.kind === 'video' ? computerFileFormat(entry) : formatLabel(entry) },
     { name: 'Size', key: entry => entry.size, numeric: true, text: entry => sizeText(entry.size) },
     {
       name: 'Actions',

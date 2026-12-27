@@ -62,10 +62,15 @@ function mediaHint(event) {
     return 'Drop to add local tracks to "' + name + '"';
   }
   if (playlist || types.some(type => /mpegurl|scpls|xspf|json|csv/i.test(type))) return HINT_TEXT;
-  if (mediaFiles(files).length || types.some(type => /^(audio|video)\//i.test(type))) {
-    return name ? 'Drop to add to "' + name + '"' : 'Drop audio or video files to open them in a Computer playlist';
+  const media = mediaFiles(files).length || types.some(type => /^(audio|video)\//i.test(type));
+  if (media && name) return 'Drop to add to "' + name + '"';
+  const unknown = types.some(type => !type || type === 'application/octet-stream');
+  const favoritesTarget = Boolean(event.target?.closest?.('[data-favorites-drop="true"]'));
+  if (favoritesTarget && (media || unknown)) {
+    return 'Drop audio or video files to add to Favorites (uncatalogued files open in a playlist)';
   }
-  return types.some(type => !type || type === 'application/octet-stream')
+  if (media) return 'Drop audio or video files to open them in a Computer playlist';
+  return unknown
     ? 'Drop audio or video to open a Computer playlist, or a playlist file to import it' : HINT_TEXT;
 }
 

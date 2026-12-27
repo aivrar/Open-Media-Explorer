@@ -1,7 +1,8 @@
 import { computerFileFormat, computerFileKind, computerItemId, fileName, isAudioSnippet, isAudiobook, searchEntries, videoTitle } from '../lib/computer-catalog.js';
 import { arrangeComputerFavorites } from '../lib/computer-favorites-order.js';
 import { isComputerShuffleScopeActive, reportOfflineComputerFolder } from '../lib/computer-play.js';
-import { reorderKeyedList, computerSelection } from '../lib/computer-selection.js';
+import { reorderKeyedList, computerSelection, isInternalComputerDrag } from '../lib/computer-selection.js';
+import { carriesFiles } from '../lib/playlist-drop.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
 import { computerTableSort, handleListKeydown, mountComputerTable, SONG_COLUMNS, syncSelectionRemoval } from './computer-table.js';
 import { isThumbnailFileView, mountComputerFileGrid } from './computer-file-grid.js';
@@ -57,7 +58,7 @@ function favoriteDragId(key) {
 
 export function mountComputerFavorites(host, {
   play, onMissing, currentId, technical, loadImage, windowOptions, empty, onEmptyFocus, selectionBar,
-  onOffline = reportOfflineComputerFolder, onReorder, readPayload, fileView = 'list', saved,
+  onOffline = reportOfflineComputerFolder, onReorder, readPayload, onDrop, fileView = 'list', saved,
 }) {
   const doc = host.ownerDocument;
   const actions = doc.createElement('div');
@@ -164,6 +165,24 @@ export function mountComputerFavorites(host, {
 
   function favoritesSource(payload) {
     return payload?.source?.list === 'favorites';
+  }
+
+  // The list and grid own reordering. Only claim external files on the shared results host.
+  function externalDrop(event) {
+    if (isInternalComputerDrag(event.dataTransfer) || readPayload?.(event)?.kind === 'tracks') return;
+    if (!carriesFiles(event.dataTransfer) && !event.dataTransfer?.files?.length) return;
+    if (event.type === 'drop') {
+      onDrop(event);
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  }
+  if (onDrop) {
+    host.setAttribute('data-favorites-drop', 'true');
+    host.addEventListener('dragover', externalDrop);
+    host.addEventListener('drop', externalDrop);
   }
 
   const sort = computerTableSort(columns, () => applyFilter(false, null, true), saved?.sort, { custom: true });
@@ -387,6 +406,9 @@ export function mountComputerFavorites(host, {
       applyFilter(resetScroll, saved, changed);
     },
     destroy() {
+      if (onDrop) host.removeAttribute('data-favorites-drop');
+      host.removeEventListener('dragover', externalDrop);
+      host.removeEventListener('drop', externalDrop);
       table.viewport.removeEventListener('keydown', onFavoriteKeydown);
       closeCategoryMenu({ restoreFocus: false });
       unwatchSelection?.();

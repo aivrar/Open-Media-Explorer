@@ -85,6 +85,7 @@ export function computerCover(doc, item, {
       return;
     }
     const img = doc.createElement('img');
+    img.draggable = false;
     img.alt = '';
     const controller = new AbortController();
     const { signal } = controller;
@@ -409,6 +410,18 @@ export function mountComputerCards(host, {
   };
 }
 
+export function onFolderSpaceDoubleClick(container, goUp) {
+  container.addEventListener('dblclick', (event) => {
+    if (event.defaultPrevented || (event.button != null && event.button !== 0)) return;
+    const target = event.target;
+    if (target !== container && target.closest?.(
+      '.computer-album-page, .computer-viewport, .computer-grid-space, .computer-album-grid, .computer-file-grid-wrap, .computer-folder-strip, '
+      + '.computer-detail-drop-region, .computer-album-hero, .computer-album-details',
+    ) !== target) return;
+    goUp(event);
+  });
+}
+
 export function mountAlbumPage(host, album, {
   onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, saved, query = '', empty, offline, onOffline, fileView = 'list', mountFileGrid,
 }) {
@@ -417,7 +430,10 @@ export function mountAlbumPage(host, album, {
   page.setAttribute('aria-label', album.title);
   const back = element(doc, 'button', 'btn computer-album-back', 'Back');
   back.type = 'button';
-  if (onBack) back.addEventListener('click', onBack);
+  if (typeof onBack === 'function') {
+    back.addEventListener('click', onBack);
+    onFolderSpaceDoubleClick(page, onBack);
+  }
   const hero = element(doc, 'div', 'computer-album-hero');
   const cover = heroCover ?? computerCover(doc, album, { priority: 30, loadImage });
   cover.update(album);

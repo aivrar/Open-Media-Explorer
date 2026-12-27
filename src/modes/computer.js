@@ -28,7 +28,7 @@ import {
   resolveComputerPlaylistEntries, setComputerSessionPlaylistLocked, subscribeComputerSessionPlaylists, syncLockedComputerPlaylists,
 } from '../lib/computer-session-playlists.js';
 import {
-  bindComputerSelection, blockComputerDragOnField, clearComputerDragPayload, createComputerSelection,
+  bindComputerSelection, blockComputerDragOnField, clearComputerDragPayload, collectionDragPayload, createComputerSelection,
   isInternalComputerDrag, peekComputerDragPayload, readComputerDragPayload,
 } from '../lib/computer-selection.js';
 import { getCurrentPlaybackPosition, seekToPosition, stop as stopPlayback } from '../lib/player.js';
@@ -374,6 +374,7 @@ export function renderComputer(host, deps = {}) {
   let resetDropTarget = null;
   const droppedTracks = new WeakMap();
   bindDrop(addPlaylist, (event) => { void receiveDrop(event, null); });
+  favoritesChip.setAttribute('data-favorites-drop', 'true');
   bindDrop(favoritesChip, (event) => { void receiveFavoritesDrop(event); });
 
   const toolbar = element('div', 'computer-toolbar');
@@ -982,8 +983,7 @@ export function renderComputer(host, deps = {}) {
     return catalog.overviewWithFolders;
   }
 
-  // Movies, Shows, All videos and video folders all show the new titles at once,
-  // and the user stays at the same place in the list.
+  // Refresh video titles in place, including in an open playlist.
   function setVideoTitles(value) {
     const next = videoTitleViews.some(([choice]) => choice === value) ? value : 'metadata';
     if (videoTitles.value !== next) videoTitles.value = next;
@@ -994,7 +994,7 @@ export function renderComputer(host, deps = {}) {
     delete catalog.shows;
     sortedLists = new WeakMap();
     groupIndices = new WeakMap();
-    if (preferences.kind === 'videos') render(false, screenLocation(), true);
+    if (preferences.kind === 'videos' || preferences.kind === 'playlist') render(false, screenLocation(), true);
   }
   function currentId() { return appState().currentItem?.id; }
 
@@ -1044,6 +1044,8 @@ export function renderComputer(host, deps = {}) {
 
   function createPlaylistPill(id) {
     const pill = element('button');
+    pill.className = 'chip computer-playlist-pill';
+    pill.classList?.add?.('chip', 'computer-playlist-pill');
     pill.type = 'button';
     pill.setAttribute('data-playlist-id', id);
     if (pill.dataset) pill.dataset.playlistId = id;
@@ -1070,11 +1072,8 @@ export function renderComputer(host, deps = {}) {
       const active = preferences.kind === 'playlist' && preferences.playlistId === playlist.id;
       const pill = existing.get(playlist.id) || createPlaylistPill(playlist.id);
       existing.delete(playlist.id);
-      const names = ['chip', 'computer-playlist-pill'];
-      if (active) names.push('is-active');
-      if (playlist.locked) names.push('is-locked');
-      pill.className = names.join(' ');
-      for (const name of names) pill.classList?.add?.(name);
+      toggleClass(pill, 'is-active', active);
+      toggleClass(pill, 'is-locked', Boolean(playlist.locked));
       pill.setAttribute('aria-pressed', String(active));
       const noun = playlist.items.length === 1 ? 'track' : 'tracks';
       pill.setAttribute('aria-label', `${playlist.name}, ${playlist.items.length} ${noun}${playlist.locked ? ', saved' : ''}`);
@@ -1097,14 +1096,16 @@ export function renderComputer(host, deps = {}) {
       || Array.from(event.dataTransfer?.types || []).includes('Files') || event.dataTransfer?.files?.length > 0;
   }
 
+  function toggleClass(node, name, on) {
+    node.classList?.toggle?.(name, on);
+    const names = String(node.className || '').split(' ').filter((part) => part && part !== name);
+    if (on) names.push(name);
+    node.className = names.join(' ');
+  }
+
   function bindDrop(node, handler, accepts = computerDropAccepted) {
     let depth = 0;
-    const mark = (on) => {
-      node.classList?.toggle?.('is-drop-target', on);
-      const names = String(node.className || '').split(' ').filter((part) => part && part !== 'is-drop-target');
-      if (on) names.push('is-drop-target');
-      node.className = names.join(' ');
-    };
+    const mark = (on) => toggleClass(node, 'is-drop-target', on);
     const reset = () => {
       depth = 0;
       mark(false);
@@ -1246,8 +1247,8 @@ export function renderComputer(host, deps = {}) {
   }
 
   async function receiveDrop(event, playlistId) {
-    const file = playlistFileFrom(event.dataTransfer, playlistId);
     const payload = droppedPayload(event);
+    const file = payload?.kind === 'tracks' ? null : playlistFileFrom(event.dataTransfer, playlistId);
     if (!file && payload?.kind !== 'tracks') {
       const files = event.dataTransfer?.files;
       if (pickPlaylistFile(files)) return;
@@ -1275,7 +1276,7 @@ export function renderComputer(host, deps = {}) {
 
   async function receiveFavoritesDrop(event) {
     const payload = droppedPayload(event);
-    const files = event.dataTransfer?.files;
+    const files = payload?.kind === 'tracks' ? [] : event.dataTransfer?.files;
     const media = pickPlaylistFile(files) ? [] : mediaFiles(files);
     if (payload?.kind !== 'tracks' && !media.length) return;
     const dropSequence = ++favoritesDropSequence;
@@ -1337,18 +1338,22 @@ export function renderComputer(host, deps = {}) {
     if (screenType === 'favorites') updateFavoriteScreen(false, screenLocation());
   }
 
+  function addToLatestPlaylist(payload) {
+    if (!payload.items.length) return toast('Nothing playable to add.');
+    const latest = computerSessionPlaylists().at(-1);
+    if (latest) return addPayload(latest.id, payload);
+    const created = createComputerSessionPlaylist({ name: payload.name, items: payload.items });
+    toast(addedMessage(created.name, created.items.length, [], true));
+    syncPlaylistPills();
+  }
+
   function addSelectionToPlaylist() {
     const items = selection.items();
     if (!items.length) return;
     if (preferences.kind === 'playlist' && computerSessionPlaylist(preferences.playlistId)) {
       addPayload(preferences.playlistId, { items });
-    } else if (computerSessionPlaylists().length) {
-      const target = computerSessionPlaylists()[computerSessionPlaylists().length - 1];
-      addPayload(target.id, { items });
     } else {
-      const created = createComputerSessionPlaylist({ items });
-      toast(addedMessage(created.name, created.items.length, [], true));
-      syncPlaylistPills();
+      addToLatestPlaylist({ items });
     }
     selection.clear();
   }
@@ -1386,6 +1391,7 @@ export function renderComputer(host, deps = {}) {
 
   function playlistHandlers() {
     return {
+      videoTitleSource: videoTitleOf,
       smartSource() {
         return {
           items: snapshot.items, offline, missingFiles: snapshot.missingFiles,
@@ -1781,7 +1787,7 @@ export function renderComputer(host, deps = {}) {
     const label = `Favorites ${count(favorites.length)}`;
     if (favoritesChip.textContent !== label) favoritesChip.textContent = label;
     favoritesChip.hidden = false;
-    favoritesChip.className = active ? 'chip is-active' : 'chip';
+    toggleClass(favoritesChip, 'is-active', active);
     favoritesChip.setAttribute('aria-pressed', String(active));
   }
 
@@ -2346,6 +2352,7 @@ export function renderComputer(host, deps = {}) {
           },
           onReorder: persistFavoritesOrder,
           readPayload: droppedPayload,
+          onDrop: receiveFavoritesDrop,
         });
         void library.refreshAvailability?.();
       }
@@ -2440,7 +2447,10 @@ export function renderComputer(host, deps = {}) {
       const choice = movieSorts[preferences.movieSort];
       const entries = filteredList(collection(type), choice, (movie) => movie[choice[1]] ?? movie.entry[choice[1]],
         choice[2], false, (movie) => movie.entry).entries;
-      screen ||= mountMovies(results, { ...options, overview: movieOverview });
+      screen ||= mountMovies(results, {
+        ...options, overview: movieOverview,
+        onAddToPlaylist: movie => addToLatestPlaylist(collectionDragPayload(movie)),
+      });
       if (force || screen.entries !== entries || screen.technical !== technicalDetails || artChange || saved) {
         // Unchanged movie cards stay mounted unless every picture must reload.
         const reuse = !force && !resetScroll && !saved && screen.technical === technicalDetails;

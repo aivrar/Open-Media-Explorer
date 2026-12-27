@@ -285,6 +285,7 @@ export function mountComputerFileGrid(host, {
         ...sourceMeta,
         keys: typeof sourceMeta.keys === 'function' ? sourceMeta.keys(items) : items.map((entryItem) => entryItem.key),
       } : undefined;
+      event.stopPropagation?.();
       writeComputerDrag(event, { kind: 'tracks', items, count: items.length, ...(source && { source }) });
     },
     onOpen(item, index, event) {

@@ -204,7 +204,7 @@ async function makeEnv(t) {
   globalThis.document = doc;
   globalThis.window = win;
   resetComputerSessionViewForTests();
-  initState();
+  await initState();
   await loadComputerStars();
   t.after(() => {
     resetComputerSessionViewForTests();

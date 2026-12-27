@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.100. Learn to install the app, browse ten public sources,
+It covers version 0.2.101. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,18 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.100
+## New in 0.2.16 to 0.2.101
+
+- **Double-Click Blank Space to Go Back Everywhere & Video Drag-and-Drop into Favorites and Playlists (v0.2.101):**
+  Extended double-click blank-space Back navigation to Audiobook pages (both the
+  empty space beside the hero info and below short chapter/file lists), TV Show
+  pages, Author/Genre pages, Artist/Genre pages, and full-page Album views while
+  keeping headers, buttons, and rows untouched. Fixed native image-drag
+  hijacking on video posters and Grid/Large video thumbnail cards, made the
+  Movie Details poster and title draggable alongside a new keyboard-accessible
+  **Add to playlist** button, added direct Explorer file drops onto the open
+  Favorites view with accurate drop hints, and fixed Session Playlist video
+  titles and container formats (`MP4`/`MKV`).
 
 - **Computer Top-Space Optimization & Tabbed Settings Menu (v0.2.100):**
   Moved the thumbnail-view `Sort` selector and direction toggle inline into the
