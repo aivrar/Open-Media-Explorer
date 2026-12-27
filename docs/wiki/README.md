@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.101. Learn to install the app, browse ten public sources,
+It covers version 0.2.102. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,20 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.101
+## New in 0.2.16 to 0.2.102
+
+- **Clear Offline & Missing-File Play-Rejection Feedback (v0.2.102):**
+  Attempting to play disconnected or missing local media now always displays a
+  prominent danger alert banner at the top of the **Computer** tab (with a
+  one-click **Open Folders** button for disconnected drives that opens the
+  Folders panel and focuses **Locate...**) alongside a high-contrast player-bar
+  alert, even while another track or video is already playing. The exact clicked
+  row, thumbnail card, poster, bookmark, or **Play** / **Resume** / **Shuffle**
+  button flashes red alongside the offline **Folders** button, fully
+  disconnected detail pages display a **Not connected** badge, post-scan drive
+  disconnects and missing files propagate cleanly across all Computer views and
+  Session Playlists, and keyboard focus is preserved across availability and
+  metadata refreshes.
 
 - **Double-Click Blank Space to Go Back Everywhere & Video Drag-and-Drop into Favorites and Playlists (v0.2.101):**
   Extended double-click blank-space Back navigation to Audiobook pages (both the

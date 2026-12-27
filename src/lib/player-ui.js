@@ -181,6 +181,7 @@ export function createPlayerUi(ctx) {
   let elements = null;
 
   let computerTrackMessage = '';
+  let computerTrackMessageAlert = false;
   let computerTrackMessageTimer;
   let metadataArtworkToken = 0;
   let metaLineShowsItem = false; // the meta line shows the item's own line, not a status
@@ -359,10 +360,11 @@ export function createPlayerUi(ctx) {
    *  tooltip, so a text cut off by the narrow column can be read in full; the
    *  normal source line clears it again (or sets `hover`, for a song). Text
    *  only, never markup. Only setMetaText() writes the item's own line. */
-  function setSourceLine(text, { status = false, hover = '', itemLine = false, song = false } = {}) {
+  function setSourceLine(text, { status = false, hover = '', itemLine = false, song = false, alert = false } = {}) {
     elements.source.textContent = text;
     elements.source.title = status ? text : hover;
     metaLineShowsItem = itemLine && !status;
+    elements.source.classList?.toggle?.('is-alert', alert === true);
     // The song stands out (larger, brighter; base.css .player-source.is-song).
     elements.source.classList?.toggle?.('is-song', song === true && !status);
     // The item's own source line. Only it takes the "Loading..." prefix while
@@ -371,7 +373,8 @@ export function createPlayerUi(ctx) {
     elements.source.classList?.toggle?.('is-item-line', itemLine === true && !status && song !== true);
   }
 
-  function setComputerTrackMessage(message) {
+  function setComputerTrackMessage(message, alert = false) {
+    computerTrackMessageAlert = Boolean(message && alert);
     if (computerTrackMessage === message) return;
     computerTrackMessage = message;
     emit('computer-track-message', message);
@@ -384,17 +387,19 @@ export function createPlayerUi(ctx) {
 
   function getComputerPlayMessage() { return computerTrackMessage; }
 
-  function showComputerPlayMessage(message, { transient = false, duration = 4_000 } = {}) {
+  function showComputerPlayMessage(message, { transient = false, duration = 4_000, alert = false } = {}) {
     if (!shared.currentItem || !elements || bar.hidden) return false;
     clearTimeout(computerTrackMessageTimer);
-    setSourceLine(message, { status: true });
-    setComputerTrackMessage(transient ? message : '');
+    setSourceLine(message, { status: true, alert });
+    setComputerTrackMessage(transient ? message : '', alert);
     if (transient) {
       computerTrackMessageTimer = setTimeout(() => {
         setComputerTrackMessage('');
         if (elements.source.textContent !== message) return;
         if (shared.playbackProblem) {
-          setSourceLine(shared.reconnectStatus || shared.playbackProblem.message || 'This stream could not be played', { status: true });
+          setSourceLine(shared.reconnectStatus || shared.playbackProblem.message || 'This stream could not be played', {
+            status: true, alert: !shared.reconnectStatus && shared.playbackProblem.alert === true,
+          });
         } else setMetaText(shared.currentItem);
       }, duration);
     }
@@ -403,7 +408,7 @@ export function createPlayerUi(ctx) {
 
   function showComputerSelectionMessage(message) {
     clearPendingComputerStart();
-    return showComputerPlayMessage(message, { transient: true, duration: 5_000 });
+    return showComputerPlayMessage(message, { transient: true, duration: 5_000, alert: true });
   }
 
   /** The player bar's name line; a long name ends in an ellipsis, so the whole
@@ -434,7 +439,8 @@ export function createPlayerUi(ctx) {
     const message = shared.reconnectStatus || computerTrackMessage
       || shared.playbackProblem?.message || shared.pendingComputerStart?.hint;
     if (message) {
-      setSourceLine(message, { status: true });
+      const isAlert = !shared.reconnectStatus && (computerTrackMessage ? computerTrackMessageAlert : shared.playbackProblem?.alert === true);
+      setSourceLine(message, { status: true, alert: isAlert });
       return;
     }
     if (isComputerItem(item)) {

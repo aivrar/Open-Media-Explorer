@@ -129,8 +129,8 @@ function overviewArtToken(data) {
 }
 
 export function mountComputerMusicPanel(layout, {
-  find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
-  nowPlaying, overview, onDockChange, places = new Map(), owned: ownedAtStart = false,
+  find, getScreen, play, loadImage, currentId, technical, offline, onOffline, missing, onMissing, onRescanFolder, windowOptions,
+  nowPlaying, overview, onDockChange, onNavigate, places = new Map(), owned: ownedAtStart = false,
   expandLock = null,
 }) {
   const { doc, win, ResizeObserver = win?.ResizeObserver } = windowOptions;
@@ -211,6 +211,10 @@ export function mountComputerMusicPanel(layout, {
   rescanButton.setAttribute('aria-label', 'Rescan this folder');
   rescanButton.title = 'Rescan this folder for added or removed files';
   rescanButton.hidden = true;
+  const headerActions = { back: backButton, expand: expandAllButton, rescan: rescanButton, close: closeButton };
+  for (const [name, control] of Object.entries(headerActions)) {
+    if (control.dataset) control.dataset.heroAction = name;
+  }
   header.append(backButton, expandAllButton, rescanButton, closeButton);
   panel.append(header);
 
@@ -314,7 +318,7 @@ export function mountComputerMusicPanel(layout, {
     event.stopPropagation();
     suppressNextDblclick = true;
     const next = type === 'genre' ? null : find(type, key);
-    if (next && !isTilePlaying(type, next)) playTile(type, next);
+    if (next && !isTilePlaying(type, next)) playTile(type, next, card);
   }, true);
   layout.addEventListener('dblclick', (event) => {
     if (suppressNextDblclick) {
@@ -489,7 +493,10 @@ export function mountComputerMusicPanel(layout, {
   }
 
   function show(next, saved, type = selection?.type ?? following?.type, { force = false } = {}) {
-    const focusedHeaderControl = header.contains(doc.activeElement) ? doc.activeElement : null;
+    const sameIdentity = type === shownType && next.key === item?.key;
+    if (item && !sameIdentity) onNavigate?.();
+    const focusedHeroAction = sameIdentity && panel.contains(doc.activeElement)
+      ? doc.activeElement.dataset?.heroAction : undefined;
     rememberPlace();
     // A list shown again (pinned, or followed while it plays) comes back
     // where it was left.
@@ -498,7 +505,7 @@ export function mountComputerMusicPanel(layout, {
     // Keep the decoded hero (and any pending load) when its source is unchanged.
     const albums = type === 'genre' ? newestAlbums(albumsOf(next.entries)) : undefined;
     const token = panelArtToken(type, next, albums);
-    const heroCover = !force && type === shownType && next.key === item?.key && next.title === item.title
+    const heroCover = !force && sameIdentity && next.title === item.title
       && token === shownArtToken
       ? details?.cover : undefined;
     panel.append(header);
@@ -515,15 +522,15 @@ export function mountComputerMusicPanel(layout, {
       const parent = find('folder', parents.at(-1).parentKey) || item.parent;
       backButton.setAttribute('aria-label', 'Back to ' + parent.title);
     }
-    const options = { loadImage, heroCover, play, currentId, technical, offline, onOffline, windowOptions, saved };
+    const options = { loadImage, heroCover, play, currentId, technical, offline, onOffline, missing, onMissing, windowOptions, saved };
     rescanButton.hidden = type !== 'folder' || !onRescanFolder;
     syncHeader();
     if (type === 'album') {
       details = mountAlbumPage(panel, item, {
         ...options,
-        onPlay: (index, opts, entries) => play(entries, index, opts, {
+        onPlay: (index, opts, entries, target) => play(entries, index, opts, {
           kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
-        }),
+        }, target),
         scrollTop: saved?.top, restoreFocus: saved?.key == null ? undefined : saved,
       });
     } else if (type === 'folder') {
@@ -555,15 +562,15 @@ export function mountComputerMusicPanel(layout, {
     syncTreeControls();
     const hero = findHero(panel);
     if (hero) hero.append(header);
-    if (focusedHeaderControl && !focusedHeaderControl.hidden && !panel.contains(doc.activeElement)) {
-      focusedHeaderControl.focus({ preventScroll: true });
-    }
+    const action = details.heroActions?.[focusedHeroAction] ?? (!header.hidden && headerActions[focusedHeroAction]);
+    if (action && !action.hidden && !action.disabled) action.focus({ preventScroll: true });
     panel.scrollTop = saved?.panelTop ?? 0;
   }
 
   // The rail's resting page when nothing is pinned or playing: library counts
   // and the most recently added albums.
   function showOverview(data) {
+    if (item) onNavigate?.();
     rememberPlace();
     panel.append(header);
     details?.destroy();
@@ -726,6 +733,7 @@ export function mountComputerMusicPanel(layout, {
     secondPress = false;
     suppressNextDblclick = false;
     if (!selection) return;
+    if (item) onNavigate?.();
     restoreRescanFocus = false;
     rememberPlace();
     const { key, index, origin } = selection;
@@ -855,7 +863,7 @@ export function mountComputerMusicPanel(layout, {
     getScreen()?.markSelection?.();
   }
 
-  function playTile(type, next) {
+  function playTile(type, next, target) {
     const entries = type === 'album' ? next.tracks : type === 'artist' ? next.songs : folderPlaybackEntries(next);
     if (!entries.length) return;
     const scope = type === 'album'
@@ -863,7 +871,7 @@ export function mountComputerMusicPanel(layout, {
       : type === 'artist'
         ? { kind: 'artist', key: `artist:${next.key}`, label: `Artist: ${next.title}` }
         : { kind: 'folder', key: `folder:${next.key}`, label: `Folder: ${next.title}` };
-    play(entries, 0, undefined, scope);
+    play(entries, 0, undefined, scope, target);
   }
 
   // view: the tile view that owns the rail ('albums', 'artists', 'genres',
@@ -942,9 +950,9 @@ export function mountComputerMusicPanel(layout, {
         controls: panel.id,
         expanded: (tile) => selection?.key === tile.key,
         onOpen: (tile, index, event) => open(type, tile, index, event),
-        onPlay: type === 'genre' ? undefined : (tile) => {
+        onPlay: type === 'genre' ? undefined : (tile, _options, card) => {
           if (selection?.key === tile.key && isTilePlaying(type, tile)) return;
-          playTile(type, tile);
+          playTile(type, tile, card);
         },
       };
     },

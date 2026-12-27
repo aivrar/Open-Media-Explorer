@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.101 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.101/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.101/WorldMediaWindows-0.2.101-portable.zip)
-&middot; [What's new in v0.2.101](docs/RELEASE_NOTES_0.2.101.md)
+[**Download v0.2.102 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.102/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.102/WorldMediaWindows-0.2.102-portable.zip)
+&middot; [What's new in v0.2.102](docs/RELEASE_NOTES_0.2.102.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.101:** **Double-Click Blank Space to Go Back Everywhere & Reliable Video Drag-and-Drop into Favorites and Playlists (Issue #10 & Discussion #9)**
-> (Extended double-click empty space to move back up the tree across Audiobook, TV Show, Author/Genre, Artist/Genre, and full-page Album views — including the empty hero area beside book/album info and empty space below short chapter/track lists; eliminated native image-drag hijacking on Computer video cards and posters, made Movie details posters/titles draggable with a keyboard-accessible `Add to playlist` button, accepted external Explorer drops directly on open Favorites with accurate drop hints, and fixed untitled video titles and video formats in Session Playlists).
-> See the [v0.2.101 Release Notes](docs/RELEASE_NOTES_0.2.101.md)
+> **New in v0.2.102:** **Clear Offline & Missing-File Play-Rejection Feedback (Discussion #9)**
+> (Added a prominent top Computer alert banner with a one-click `Open Folders` button and high-contrast player-bar alert whenever attempting to play disconnected or missing media — even while another item is already playing; flashes the exact clicked row, card, poster, bookmark, or `Play`/`Resume`/`Shuffle` button red alongside the offline `Folders` indicator, adds `Not connected` badges to disconnected detail pages, propagates post-scan backend drive/file refusals cleanly across all Computer views and Session Playlists, and preserves focus across availability and metadata refreshes).
+> See the [v0.2.102 Release Notes](docs/RELEASE_NOTES_0.2.102.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

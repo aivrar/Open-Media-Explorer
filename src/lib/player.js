@@ -123,6 +123,7 @@ let pendingComputerStart = null;
 let computerTracks = null;
 let dockFullscreen = null;
 let selectionSequence = 0;
+let routingComputerSelection = 0;
 let reserveSubtitleSlot;
 let computerOpenRetryable = false;
 let computerStartAt;
@@ -1591,7 +1592,7 @@ export function registerBrokenNextProvider(canHandle) {
   };
 }
 
-function showBrokenState(msg, { showNext = true, retry = false } = {}) {
+function showBrokenState(msg, { showNext = true, retry = false, alert = false } = {}) {
   finishStreamAttempt('failed');
   const app = $('app');
   // Keep the message in the dock even if the relay failed before attachment.
@@ -1605,8 +1606,8 @@ function showBrokenState(msg, { showNext = true, retry = false } = {}) {
   stallWatchdog.stop();
   setTitleLine(shownTitle(currentItem) || 'Stream unavailable');
   // While a reconnect episode runs, a failed attempt keeps saying so.
-  setSourceLine(reconnectStatus || msg || 'This stream could not be played', { status: true });
-  playbackProblem = { message: msg, showNext, retry: retry === true };
+  setSourceLine(reconnectStatus || msg || 'This stream could not be played', { status: true, alert });
+  playbackProblem = { message: msg, showNext, retry: retry === true, alert: alert === true };
   setMediaPriority(false);
   syncBrokenNextVisibility();
   const active = getActiveEl();
@@ -3359,6 +3360,7 @@ async function routeComputerVideoToMpv(item, options, selection) {
     resume: mpvResume,
     still: () => playToken === myToken && selection === selectionSequence && playbackAllowed(item),
     adopt(snapshot) {
+      routingComputerSelection = 0;
       // Preserve a toggle made during load before the first transport sync.
       if (flipAtLoad !== localVideoFlipped) applyLocalVideoFlip(localVideoFlipped);
       else if (typeof snapshot?.flip_h === 'boolean') localVideoFlipped = snapshot.flip_h;
@@ -3382,10 +3384,12 @@ export async function playItem(item, options = {}) {
   if (video && getState().startingVideoId === item.id && !options.automatic && options.startAt == null
       && !options.convertComputer && !options.skipMpv) return;
   const selection = ++selectionSequence;
+  routingComputerSelection = isComputerItem(item) ? selection : 0;
   setStartingVideo(video ? item.id : null);
   try {
     return await playSelection(item, options, selection);
   } finally {
+    if (routingComputerSelection === selection) routingComputerSelection = 0;
     if (video && selection === selectionSequence) syncStartingVideo();
   }
 }
@@ -3418,6 +3422,7 @@ async function playSelection(item, options, selection) {
   const stoppingMpv = releaseMpvPlayback();
   if (stoppingMpv) await stoppingMpv;
   if (selection !== selectionSequence || !playbackAllowed(item)) return;
+  routingComputerSelection = 0;
   claimAudioFocusForNative();
   playbackActions++;
   if (isComputerItem(item) && item.type === 'video' && !options.automatic && options.startAt == null
@@ -3470,7 +3475,9 @@ async function playSelection(item, options, selection) {
         options.navigation.skipped = true;
         return playNextComputerQueueEntry(options.computerQueue, options.navigation) ?? stopComputerQueueAfterSkip();
       }
-      showComputerSelectionMessage(computerOpenMessage(error, shownTitle(item) || 'file'));
+      const message = computerOpenMessage(error, shownTitle(item) || 'file');
+      showComputerSelectionMessage(message);
+      if (!options.navigation) options.onSelectionRefusal?.({ message, error, disconnected: isComputerFolderRefusal(error) });
       return;
     }
     options = { ...options, computerOpen };
@@ -3541,13 +3548,17 @@ async function startPlayback(item, options = {}) {
   const myToken = ++playToken;
   startWatch.end();
   clearAudioStarts();
-  return duringAudioStart(() => startPlaybackSession(item, myToken, sourceKey, options));
+  try {
+    return await duringAudioStart(() => startPlaybackSession(item, myToken, sourceKey, options));
+  } finally {
+    if (shared.unattachedComputerStartToken === myToken) shared.unattachedComputerStartToken = 0;
+  }
 }
 
 async function startPlaybackSession(item, myToken, sourceKey, {
   skipStreams = [], parts = null, index = 0, position = 0, epoch = partResumeGeneration(),
   computerQueue = null, startAt, convertComputer = false, computerRowError = null, keepComputerTracks = false,
-  prepared, computerOpen, navigation, directStreamUrl = '',
+  prepared, computerOpen, navigation, automatic, onSelectionRefusal, directStreamUrl = '',
 }) {
   const local = isComputerItem(item);
   setComputerQueue(local ? computerQueue : null);
@@ -3681,6 +3692,9 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     computerRetryConvert = false;
     return startComputerMedia(item, myToken, prepared.media, { prepared, sourceKey });
   }
+  // The first await can precede the open controller. Keep this start cancellable
+  // through audio setup and conversion until the source attaches.
+  if (local) shared.unattachedComputerStartToken = myToken;
   // An open answer takes ownership before any await. Its source attachment
   // resumes the audio graph and Stop can already release its token.
   if (computerOpen) {
@@ -3688,7 +3702,9 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     computerRetryConvert = convert;
     hideBrokenState();
     setMeta(item);
-    return startComputerMedia(item, myToken, media, { requestedAudio, convert, promote: true });
+    return startComputerMedia(item, myToken, media, {
+      requestedAudio, convert, promote: true, onSelectionRefusal: !automatic && !navigation ? onSelectionRefusal : undefined,
+    });
   }
   hideBrokenState();
   setMeta(item);
@@ -3698,10 +3714,10 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   if (myToken !== playToken) return;
   if (local) {
     if (computerRowError) {
-      showBrokenState(computerRowError, { showNext: false });
+      showBrokenState(computerRowError, { showNext: false, alert: true });
       return;
     }
-    await attachComputerFile(item, myToken, null, convertComputer);
+    await attachComputerFile(item, myToken, null, convertComputer, !automatic && !navigation ? onSelectionRefusal : undefined);
     return;
   }
 
@@ -5092,6 +5108,8 @@ const shared = {
   get computerStartAt() { return computerStartAt; },
   set computerStartAt(value) { computerStartAt = value; },
   get playToken() { return playToken; },
+  set playToken(value) { playToken = value; },
+  unattachedComputerStartToken: 0,
   get computerOpenRetryable() { return computerOpenRetryable; },
   set computerOpenRetryable(value) { computerOpenRetryable = value; },
   get resolutionController() { return resolutionController; },
@@ -5201,7 +5219,20 @@ function bindElements() {
 export function setPlayerBarHidden(...args) { return ui.setPlayerBarHidden(...args); }
 export function getComputerPlayMessage(...args) { return ui.getComputerPlayMessage(...args); }
 export function showComputerPlayMessage(...args) { return ui.showComputerPlayMessage(...args); }
-export function showComputerSelectionMessage(...args) { return ui.showComputerSelectionMessage(...args); }
+export function showComputerSelectionMessage(...args) {
+  // Before HTML playback commits, a selection may still be deciding, loading
+  // or stopping MPV. Supersede that route without invalidating attached media.
+  const routing = routingComputerSelection && routingComputerSelection === selectionSequence;
+  const startingVideo = shared.unattachedComputerStartToken && playSession.videoStarting;
+  if (routing) {
+    selectionSequence++;
+    routingComputerSelection = 0;
+    if (mpvLoadIsLive() && !isMpvPlaybackActive()) releaseMpvPlayback();
+  }
+  const shown = ui.showComputerSelectionMessage(...args);
+  if (routing || startingVideo) syncStartingVideo();
+  return shown;
+}
 export function syncPlayerStationImage(...args) { return ui.syncPlayerStationImage(...args); }
 export function isBrowserLeadingBar(...args) { return browserSync.isBrowserLeadingBar(...args); }
 export function syncComputerPlaybackLibrary(entriesById, artGeneration) {

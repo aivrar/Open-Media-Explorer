@@ -198,6 +198,93 @@
 .computer-summary:empty { display: none; }
 .computer-summary { padding: 0 4px 2px; }
 
+.computer-play-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--danger) 58%, var(--border-strong));
+  border-inline-start: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-elev-2));
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.computer-play-error[hidden] { display: none; }
+.computer-play-error-text { overflow-wrap: anywhere; }
+.computer-play-error-action { flex: none; min-height: 26px; padding: 3px 8px; }
+.computer-offline-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--warm) 55%, var(--border-strong));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warm) 14%, var(--bg-elev-3));
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.computer-play-error::before,
+.computer-offline-badge::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.computer-offline-badge::before { background: var(--warm); }
+:root[data-theme='light'] .computer-play-error { --danger: #ae2424; }
+:root[data-theme='light'] .computer-offline-badge { --warm: #9a5600; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .computer-play-error { --danger: #ae2424; }
+  :root:not([data-theme]) .computer-offline-badge { --warm: #9a5600; }
+}
+
+/* An inset edge leaves the keyboard focus outline intact. */
+.computer-root :where(tr.is-play-rejected, .computer-album-card.is-play-rejected,
+    .computer-video-resume.is-play-rejected,
+    .btn.is-play-rejected, .computer-rail-card.is-play-rejected, .computer-book-bookmark.is-play-rejected,
+    .computer-play-error.is-play-rejected, .computer-folders-btn.has-offline.is-play-rejected) {
+  --reject-wash: color-mix(in srgb, var(--danger) 28%, var(--reject-base, var(--bg-elev-2)));
+  --reject-edge: inset 0 0 0 2px var(--danger);
+  animation: computer-reject-flash 0.85s ease-out;
+}
+.btn-primary.is-play-rejected { --reject-base: var(--accent); }
+@keyframes computer-reject-flash {
+  0%, 20% { background-color: var(--reject-wash); box-shadow: var(--reject-edge); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .computer-root .is-play-rejected {
+    animation: none;
+    background-color: var(--reject-wash) !important;
+    box-shadow: var(--reject-edge) !important;
+  }
+}
+@media (forced-colors: active) {
+  .computer-play-error, .computer-offline-badge {
+    border-color: CanvasText;
+    color: CanvasText;
+    background: Canvas;
+  }
+  .computer-play-error::before, .computer-offline-badge::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .computer-root .is-play-rejected,
+  .computer-root tr.is-play-rejected td {
+    animation: none;
+    background-color: Mark !important;
+    color: MarkText !important;
+    border-color: Highlight !important;
+    box-shadow: none !important;
+  }
+}
+
 /* "Also in": other Music views with matches for the same search. */
 .computer-search-jumps {
   display: flex;

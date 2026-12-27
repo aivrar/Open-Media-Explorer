@@ -7,7 +7,7 @@ import {
   bitrateText, compareTracks, durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, isAudioSnippet,
   sizeText, sortBy, trackNumber, videoQuality, videoTitle,
 } from '../lib/computer-catalog.js';
-import { COMPUTER_OFFLINE_TOOLTIP, reportOfflineComputerFolder } from '../lib/computer-play.js';
+import { COMPUTER_MISSING_TOOLTIP, COMPUTER_OFFLINE_TOOLTIP, reportOfflineComputerFolder } from '../lib/computer-play.js';
 import {
   attachCollectionDrag, computerRowInsertionIndex, computerSelection, dragItemFromEntry,
   peekComputerDragPayload, watchComputerTable, writeComputerDrag,
@@ -215,6 +215,7 @@ export function handleListKeydown(event, table, listId, remove, nudge) {
 export function mountComputerTable(host, {
   columns: defaults, label, layout, columnGroup = tableGroups[layout], onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
+  missing, onMissing,
   selectionListId, dragSource, reorderDrop, tree = false, folderEntries, folderScope, moveFolder, changeYear, selectionStarTitle, eqTarget,
 }) {
   const doc = host.ownerDocument;
@@ -473,7 +474,7 @@ export function mountComputerTable(host, {
     if (!entry || row.folder || row.heading || row.header) return false;
     // A saved list member can be arranged or removed while its file is offline.
     if (reorderDrop && entry.id != null) return true;
-    if (entry.error || entry.missing || entry.offline || offline?.(entry)) return false;
+    if (entry.error || entry.missing || missing?.(entry) || entry.offline || offline?.(entry)) return false;
     return (entry.kind === 'audio' || entry.kind === 'video') && entry.id != null;
   }
   function selectionListToken() {
@@ -649,15 +650,20 @@ export function mountComputerTable(host, {
       bind(item, index) {
         const { entry } = item;
         const disconnected = entry.offline || offline?.(entry);
-        const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : entry.missing ? 'Not found' : entry.error;
-        const play = item.action || (options => onPlay(item.index, entry, options));
+        const gone = entry.missing || missing?.(entry);
+        const unavailable = disconnected || (gone && !selectionListId);
+        const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : gone ? (selectionListId ? 'Not found' : COMPUTER_MISSING_TOOLTIP) : entry.error;
+        const play = (options, target = node) => item.action ? item.action(options, target) : onPlay(item.index, entry, options, target);
         action = () => {
           // Playback (including the row Play button) is never a Shift anchor.
           if (boundDrag) computerSelection()?.clear();
-          return disconnected ? onOffline() : play(entry.kind === 'video' ? { startAt: 0 } : undefined);
+          if (disconnected) return onOffline(node);
+          if (gone && onMissing) return onMissing(node);
+          return play(entry.kind === 'video' ? { startAt: 0 } : undefined);
         };
         openOnClick = item.openOnClick;
         this.key = item.key ?? entry.id;
+        node.dataset.rowIdentity = String(item.key ?? entry.playlistKey ?? entry.id ?? '');
         boundKey = this.key;
         boundDrag = isMediaRow(item) ? dragItemFromEntry(entry, this.key) : null;
         node.draggable = Boolean(boundDrag);
@@ -682,7 +688,7 @@ export function mountComputerTable(host, {
           }
           if (button) {
             button.setAttribute('aria-label', `Play ${entryTitle(entry) || videoTitle(entry)}`);
-            button.title = disconnected ? error : '';
+            button.title = unavailable ? error : '';
             return;
           }
           const value = column.text ? column.text(entry, technical()) : column.key(entry);
@@ -690,14 +696,14 @@ export function mountComputerTable(host, {
           if (!label) {
             cell.textContent = text;
             const tooltip = column.tooltip?.(entry) || value;
-            cell.title = disconnected ? error : tooltip ? String(tooltip) : '';
+            cell.title = unavailable ? error : tooltip ? String(tooltip) : '';
             return;
           }
           label.textContent = text;
-          label.title = disconnected ? error : text;
-          if (column.name === 'Title' && (entry.missing || entry.error)) {
+          label.title = unavailable ? error : text;
+          if (column.name === 'Title' && (gone || entry.error)) {
             const title = doc.createElement('span');
-            if (entry.missing) {
+            if (gone) {
               title.className = 'computer-missing-title';
               const status = doc.createElement('span');
               status.className = 'computer-quiet';
@@ -898,7 +904,7 @@ export function mountComputerTable(host, {
     });
     node.addEventListener('dblclick', (event) => {
       if (controlTarget(event, node)) return;
-      if (disconnected) onOffline();
+      if (disconnected) onOffline(node);
     });
     node.addEventListener('keydown', (event) => {
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
@@ -1013,6 +1019,11 @@ export function mountComputerTable(host, {
       const item = rowAt(index);
       if (item.entry) {
         const row = recycled || buildFileRow(item);
+        // A virtual row can be reused for a different file during the flash.
+        if (recycled && row.node.classList.contains('is-play-rejected')) {
+          row.node.classList.remove('is-play-rejected');
+          row.node.querySelector?.('.computer-row-play')?.classList.remove('is-play-rejected');
+        }
         row.bind(item, index);
         return row;
       }

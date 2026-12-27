@@ -397,7 +397,16 @@ export function mountComputerPlaylist(host, hooks) {
   }
 
   let displayedEntries = [];
-  const sort = computerTableSort(columns, () => drawRows(table.position?.() ?? 0, null), null, { custom: true });
+  let renderedOrder = hooks.previousOrder;
+  const sort = computerTableSort(columns, () => drawRows(table.position?.() ?? 0, null), renderedOrder?.sort, { custom: true });
+
+  const missing = entry => entry.missing || hooks.missing?.(entry);
+  const playable = entry => !entry.error && !hooks.offline?.(entry) && !missing(entry);
+  function playTrack(index, options, target) {
+    // Standalone lists without rejection feedback use the original four arguments.
+    if (!hooks.onOffline && !hooks.onMissing) return hooks.onPlay?.(current, displayedEntries, index, options);
+    return hooks.onPlay?.(current, displayedEntries, index, options, target);
+  }
 
   const table = mountComputerTable(root, {
     columns,
@@ -417,20 +426,31 @@ export function mountComputerPlaylist(host, hooks) {
       },
     },
     windowOptions: hooks.windowOptions,
-    onPlay: (index) => hooks.onPlay?.(current, displayedEntries, index),
+    offline: hooks.offline, onOffline: hooks.onOffline, missing, onMissing: hooks.onMissing,
+    onPlay: (index, _entry, options, target) => playTrack(index, options, target),
     currentId: hooks.currentId,
     technical: typeof hooks.technical === 'function' ? hooks.technical : () => false,
   });
 
+  // A file can appear more than once. Availability changes keep both keys stable.
+  function orderSignature(entries) {
+    return entries.map(entry => `${entry.playlistKey || ''}\u001f${entry.id}`).join('\0');
+  }
+
   function drawRows(top, focus) {
     if (!current) return;
     displayedEntries = sort.choice ? sort.apply(currentEntries) : currentEntries;
+    const signature = `${orderSignature(currentEntries)}\u001e${orderSignature(displayedEntries)}`;
+    if (renderedOrder?.id === current.id && (renderedOrder.signature !== signature || renderedOrder.sort !== sort.choice)) {
+      hooks.onNavigate?.();
+    }
+    renderedOrder = { id: current.id, signature, sort: sort.choice };
     const rows = displayedEntries.map((entry, index) => ({
       entry,
       index,
       key: entry.playlistKey || entry.id,
       isCurrent: () => hooks.isCurrent?.(current, entry),
-      action: options => hooks.onPlay?.(current, displayedEntries, index, options),
+      action: (options, target) => playTrack(index, options, target),
     }));
     table.update(rows, sort.choice, top, focus);
   }
@@ -482,7 +502,7 @@ export function mountComputerPlaylist(host, hooks) {
       nameButton.hidden = false;
       nameInput.hidden = true;
     }
-    play.disabled = shuffle.disabled = !entries.some((entry) => !entry.error);
+    play.disabled = shuffle.disabled = !entries.some(entry => !entry.error || hooks.offline?.(entry) || missing(entry));
     importButton.disabled = file.disabled = locked;
     importButton.title = locked ? 'Unlock this playlist to import' : 'Import playlist (.m3u, .m3u8, or .cue)';
     exportButton.disabled = !entries.some(entry => !entry.missing && !entry.ephemeral && !entry.id.startsWith('dropped:'));
@@ -543,8 +563,13 @@ export function mountComputerPlaylist(host, hooks) {
     }
   });
   nameInput.addEventListener('blur', () => commitName());
-  play.addEventListener('click', () => hooks.onPlay?.(current, displayedEntries, displayedEntries.findIndex((entry) => !entry.error)));
-  shuffle.addEventListener('click', () => hooks.onShuffle?.(current, displayedEntries));
+  play.addEventListener('click', () => {
+    const index = displayedEntries.findIndex(playable);
+    if (index >= 0) return playTrack(index, undefined, play);
+    if (displayedEntries.some(entry => hooks.offline?.(entry))) return hooks.onOffline?.(play);
+    if (displayedEntries.some(missing)) return hooks.onMissing?.(play);
+  });
+  shuffle.addEventListener('click', () => hooks.onShuffle?.(current, displayedEntries, shuffle));
   exportButton.addEventListener('click', () => {
     if (current && !exportButton.disabled) hooks.onExport?.(current);
   });
@@ -589,6 +614,7 @@ export function mountComputerPlaylist(host, hooks) {
 
   return {
     viewport: table.viewport,
+    renderedOrder: () => renderedOrder,
     hideDropLine: table.hideDropLine,
     position: table.position,
     captureAnchor: table.captureAnchor,
@@ -603,7 +629,7 @@ export function mountComputerPlaylist(host, hooks) {
       const switched = current?.id !== playlist.id;
       const filled = entries.length > 0 && !currentEntries.length;
       if (switched) {
-        sort.reset();
+        if (renderedOrder?.id !== playlist.id) sort.reset();
         table.hideDropLine();
         editing = false;
         showBuilder(false);

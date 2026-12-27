@@ -5,7 +5,7 @@ import { onPartResumeChange } from '../lib/part-resume.js';
 
 // A sibling of the poster button, or inside the title cell of a virtual row.
 // Only the button changes on bookmark writes. Never redraw the list or cover.
-export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
+export function bindVideoResume(host, entry, play, { row, focus = row, movieAction } = {}) {
   if (!host || entry?.kind !== 'video' || entry.ephemeral || entry.error || entry.missing || entry.offline) return;
   const doc = host.ownerDocument;
   const id = computerItemId(entry);
@@ -40,9 +40,10 @@ export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
       button = doc.createElement('button');
       button.type = 'button';
       button.className = 'computer-video-resume';
+      if (movieAction) button.dataset.movieAction = movieAction;
       button.addEventListener('click', event => {
         event.stopPropagation();
-        if (mark && !(event.detail > 1)) play({ startAt: mark.startAt });
+        if (mark && !(event.detail > 1)) play({ startAt: mark.startAt }, button);
       });
       button.addEventListener('dblclick', event => event.stopPropagation());
       // Keep Resume first in the row's tab order even when a bookmark

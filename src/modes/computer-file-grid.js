@@ -107,7 +107,7 @@ function rawEntryId(current) {
  */
 export function mountComputerFileGrid(host, {
   label, viewMode = 'grid', isVideo = false, episodes = false, videoTitleSource,
-  currentId, technical, loadImage, windowOptions, offline, onOffline = reportOfflineComputerFolder,
+  currentId, technical, loadImage, windowOptions, offline, onOffline = reportOfflineComputerFolder, missing, onMissing,
   onPlay, sortColumns, onSort, allowDefaultSort = false, defaultSortLabel = 'Default order',
   sortHost = null, sortBefore = null,
   selectionListId, selectionStarTitle, dragSource, reorderDrop, cardAction, actionVersionOf,
@@ -201,7 +201,7 @@ export function mountComputerFileGrid(host, {
     if (!entry) return false;
     // A saved list member can be arranged or removed while its file is offline or a snippet.
     if (reorderDrop && entry.id != null) return true;
-    if (isAudioSnippet(entry) || entry.error || entry.missing || entry.offline || offline?.(entry)) return false;
+    if (isAudioSnippet(entry) || entry.error || entry.missing || missing?.(entry) || entry.offline || offline?.(entry)) return false;
     return (entry.kind === 'audio' || entry.kind === 'video') && entry.id != null;
   }
 
@@ -251,7 +251,7 @@ export function mountComputerFileGrid(host, {
     cardClass,
     loadImage,
     windowOptions,
-    offline,
+    offline, missing,
     starTitle: selectionStarTitle,
     describe: (item) => item.desc,
     coverSource: (item) => item.isFolder ? folderCoverSource?.(item.folder) : undefined,
@@ -261,7 +261,7 @@ export function mountComputerFileGrid(host, {
     cardAction: (at, doc) => at.item.isFolder ? folderCardAction?.(at, doc) : cardAction?.(at, doc),
     eqTarget: (item) => {
       if (item.isFolder) return folderEqTarget?.(item.folder);
-      return item.entry && !item.entry.missing && ['audio', 'video'].includes(item.entry.kind)
+      return item.entry && !item.entry.missing && !missing?.(item.entry) && ['audio', 'video'].includes(item.entry.kind)
         ? itemTarget(item.entry, item.title) : null;
     },
     multiSelected: (item) => !item.isFolder && Boolean(computerSelection()?.has(item.key, listToken())),
@@ -301,16 +301,18 @@ export function mountComputerFileGrid(host, {
       }
       computerSelection()?.clear();
       const entry = item.entry;
-      if (entry.offline || offline?.(entry)) return onOffline?.();
+      if (entry.offline || offline?.(entry)) return onOffline?.(event?.currentTarget);
+      if (onMissing && (entry.missing || missing?.(entry))) return onMissing(event?.currentTarget);
       const fileIndex = index - folderItems.length;
-      return onPlay?.(fileIndex, entry, entry.kind === 'video' ? { startAt: 0 } : undefined);
+      return onPlay?.(fileIndex, entry, entry.kind === 'video' ? { startAt: 0 } : undefined, event?.currentTarget);
     },
-    onResume(item, options) {
+    onResume(item, options, target) {
       computerSelection()?.clear();
       const entry = item.entry;
-      if (entry.offline || offline?.(entry)) return onOffline?.();
+      if (entry.offline || offline?.(entry)) return onOffline?.(target);
+      if (onMissing && (entry.missing || missing?.(entry))) return onMissing(target);
       const index = rawEntries.indexOf(entry);
-      return onPlay?.(index >= 0 ? index : 0, entry, options);
+      return onPlay?.(index >= 0 ? index : 0, entry, options, target);
     },
   });
 
@@ -417,7 +419,7 @@ export function mountComputerFileGrid(host, {
         path: folder.path || '',
         desc: describeFolder?.(folder) || {},
       }));
-      const fileItems = rawEntries.map((entry) => fileCardItem(entry, {
+      const fileItems = rawEntries.map((entry) => fileCardItem(missing?.(entry) ? { ...entry, missing: true } : entry, {
         isVideo,
         videoTitleSource,
         episodes,

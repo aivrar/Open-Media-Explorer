@@ -19,9 +19,12 @@ import {
   episodeTitle, fileName, folderSearch, groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs,
   movieResolution, pluralCount, searchGroups, sizeText, totalDurationText, totalLengthText,
 } from '../lib/computer-catalog.js';
-import { bookResumeInfo, isComputerShuffleScopeActive } from '../lib/computer-play.js';
+import { bookResumeInfo, COMPUTER_MISSING_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
-import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken, folderIcon, onFolderSpaceDoubleClick } from './computer-albums.js';
+import {
+  mountAlbumGrid, mountComputerCards, mountMusicHeroActions, computerCover, computerCoverToken, folderIcon,
+  offlineBadge, onFolderSpaceDoubleClick, restoreDetailAction, tagDetailActions,
+} from './computer-albums.js';
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
 import { AUDIO_COLUMNS, audioTableSort, computerTableSort, mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { isThumbnailFileView, mountComputerFileGrid } from './computer-file-grid.js';
@@ -237,7 +240,7 @@ const songGroupTypes = new Set(['artists', 'genres']);
  * artists and genres, any group holding a song in `searchHits(query)`.
  */
 export function mountGroupCards(host, type, entries, {
-  open, loadImage, windowOptions, saved, empty, tileActions, query = '', searchHits,
+  open, loadImage, windowOptions, saved, empty, tileActions, query = '', searchHits, missing,
 }) {
   const [label, detail, describe, poster] = {
     artists: ['Artists', 'artist', (item) => ({
@@ -264,7 +267,7 @@ export function mountGroupCards(host, type, entries, {
   const cards = mountComputerCards(host, {
     label, describe, poster, width: poster ? 144 : undefined, height: poster ? 290 : undefined,
     onOpen: (item, index) => open(detail, item.key, remember(cards, item, index)),
-    loadImage, windowOptions, ...tileActions,
+    loadImage, windowOptions, missing, ...tileActions,
     eqTarget: {
       audiobooks: book => containerTarget('audiobooks', book),
       shows: show => containerTarget('videos', show),
@@ -298,10 +301,10 @@ export function mountGroupCards(host, type, entries, {
 // One author's or genre's audiobooks as cards. Opening a book keeps this
 // page in the trail, so Back returns here.
 export function mountBookGroupPage(host, group, {
-  type, onBack, open, loadImage, windowOptions, saved, query, empty,
+  type, onBack, open, loadImage, windowOptions, saved, query, empty, missing, restorePageFocus,
 }) {
   const doc = host.ownerDocument;
-  const { page, header, focus } = detailPage(host, group, onBack);
+  const { page, header, back, focus } = detailPage(host, group, onBack);
   page.className += ' computer-book-group-page';
   const summary = describeBookGroup(group);
   const star = computerGroupStar(doc, group.entries, group.title);
@@ -311,14 +314,19 @@ export function mountBookGroupPage(host, group, {
     star.button,
   );
   computerEqControl(header, header, groupTarget('audiobooks', type === 'book-genre' ? 'genre' : 'author', group));
+  tagDetailActions(header, 'heroAction', { back, star: star.button });
   const cards = mountComputerCards(page, {
     label: type === 'book-genre' ? 'Genre audiobooks' : 'Author audiobooks', describe: describeBook,
     onOpen: (book, index) => open('book', book.key, remember(cards, book, index)),
     groupStar: book => book.entries,
-    loadImage, windowOptions, fileEntry: bookFileEntry, eqTarget: book => containerTarget('audiobooks', book),
+    loadImage, windowOptions, missing, fileEntry: bookFileEntry, eqTarget: book => containerTarget('audiobooks', book),
   });
   const screen = {
     ...cards, focus,
+    location() {
+      if (header.contains(doc.activeElement)) return { top: cards.position(), heroAction: doc.activeElement.dataset?.heroAction };
+      return cards.focusedRow();
+    },
     markFavorites() { star.sync(); cards.markFavorites(); },
     updateQuery(text, location) {
       const matches = groupSearch(text);
@@ -330,6 +338,7 @@ export function mountBookGroupPage(host, group, {
     destroy() { cards.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved);
+  if (restorePageFocus) restoreDetailAction(header, 'heroAction', saved?.heroAction);
   return screen;
 }
 
@@ -359,10 +368,11 @@ export function mountGenres(host, entries, { open, currentId, technical, windowO
 }
 
 export function mountMusicCollection(host, item, albums, {
-  type, onBack, open, play, loadImage, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, fileView = 'list',
+  restorePageFocus,
+  type, onBack, open, play, loadImage, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, missing, onMissing, fileView = 'list',
 }) {
   const doc = host.ownerDocument;
-  const { page, header, focus } = detailPage(host, item, onBack);
+  const { page, header, back, focus } = detailPage(host, item, onBack);
   const title = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.title, item.error);
   header.append(title);
   const allSongs = item.songs || item.entries;
@@ -374,10 +384,10 @@ export function mountMusicCollection(host, item, albums, {
   const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${item.title}`, `Shuffle ${item.title}`);
   if (type === 'artist') {
     page.classList.add('computer-artist-page');
-    shuffleBtn = button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true }, scope));
+    shuffleBtn = button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true }, scope, shuffleBtn));
     shuffleBtn.classList.add('computer-shuffle-btn');
     syncShuffle();
-    playAll = button(doc, 'Play all', () => play(entries, 0, undefined, scope), true);
+    playAll = button(doc, 'Play all', () => play(entries, 0, undefined, scope, playAll), true);
     header.append(
       playAll,
       shuffleBtn,
@@ -397,7 +407,7 @@ export function mountMusicCollection(host, item, albums, {
     }
   }
   const grid = mountAlbumGrid(page, {
-    loadImage, windowOptions, artist, compact,
+    loadImage, windowOptions, artist, compact, missing,
     onOpen: (album, index) => open('album', album.key, {
       ...remember(grid, album, index, 'albums'), songsTop: table?.viewport.scrollTop,
     }),
@@ -408,16 +418,17 @@ export function mountMusicCollection(host, item, albums, {
     table = useThumbnails
       ? mountComputerFileGrid(page, {
         sortHost: header, sortBefore: playAll,
-        label: 'Artist songs', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline,
+        label: 'Artist songs', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline, missing, onMissing,
         sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Default order',
         onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
-        onPlay: (index) => play(entries, index, undefined, scope),
+        onPlay: (index, _entry, options, target) => play(entries, index, options, scope, target),
       })
       : mountComputerTable(page, {
-        columns: AUDIO_COLUMNS, onSort: sort.onSort, layout: 'songs', label: 'Artist songs', currentId, technical, windowOptions, offline, onOffline,
-        onPlay: (index) => play(entries, index, undefined, scope),
+        columns: AUDIO_COLUMNS, onSort: sort.onSort, layout: 'songs', label: 'Artist songs', currentId, technical, windowOptions, offline, onOffline, missing, onMissing,
+        onPlay: (index, _entry, options, target) => play(entries, index, options, scope, target),
       });
   }
+  tagDetailActions(header, 'heroAction', { back, play: playAll, shuffle: shuffleBtn, star: star.button });
   const screen = {
     focus,
     sortChoice: () => sort.choice,
@@ -454,6 +465,7 @@ export function mountMusicCollection(host, item, albums, {
     },
     location() {
       const positions = {
+        heroAction: header.contains(doc.activeElement) ? doc.activeElement.dataset?.heroAction : undefined,
         albumsTop: grid.position(),
         songsTop: table?.viewport.scrollTop,
         songsAnchor: table?.captureAnchor?.() || null,
@@ -470,6 +482,7 @@ export function mountMusicCollection(host, item, albums, {
     destroy() { grid.destroy(); table?.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved);
+  if (restorePageFocus) restoreDetailAction(header, 'heroAction', saved?.heroAction);
   return screen;
 }
 
@@ -511,17 +524,17 @@ function singleBookInFolder(folder) {
   return books.length === 1 && books[0].entries.length > 0 ? books[0] : null;
 }
 
-function playFolderRow(play, entries, index, fallbackFolder = null, options, sort) {
+function playFolderRow(play, entries, index, fallbackFolder = null, options, sort, target) {
   const entry = entries[index];
   const scope = fallbackFolder ? folderScope(fallbackFolder) : undefined;
-  if (isAudioSnippet(entry)) return play([entry], 0, undefined, scope);
+  if (isAudioSnippet(entry)) return play([entry], 0, undefined, scope, target);
   const direct = entries.filter((file) => !isAudioSnippet(file));
   if (direct.length <= 1 && fallbackFolder && !sort?.choice) {
     const broader = sort ? folderPlaybackEntries(fallbackFolder) : catalogFolderEntries(fallbackFolder).slice();
     const broaderIndex = broader.indexOf(entry);
-    if (broader.length > 1 && broaderIndex >= 0) return play(broader, broaderIndex, options, scope);
+    if (broader.length > 1 && broaderIndex >= 0) return play(broader, broaderIndex, options, scope, target);
   }
-  return play(direct, direct.indexOf(entry), options, scope);
+  return play(direct, direct.indexOf(entry), options, scope, target);
 }
 
 // A folder on a drive that is not connected still asks: the app answers from its picture cache,
@@ -571,7 +584,8 @@ export function searchFolders(directories, text, hits) {
 export { onFolderSpaceDoubleClick };
 
 export function mountFolderBrowser(host, tree, folder, {
-  kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
+  restorePageFocus,
+  kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, missing, onMissing, loadImage, tileActions,
   openBook, videoTitleSource, onRenameFolder, searchHits, fileView = 'list',
   folderLayout = 'inline', onFolderLayoutChange,
 }) {
@@ -645,17 +659,17 @@ export function mountFolderBrowser(host, tree, folder, {
       crumb.title = part?.path || name;
       if (current) {
         crumb.setAttribute('aria-current', 'location');
-      }
+      } else crumb.dataset.heroAction = `crumb:${part?.key ?? ''}`;
       crumbs.append(crumb);
     }
     playFolder = button(doc, 'Play folder', () => play(
       folderQueue(), 0, kind === 'audiobooks' ? { resume: true } : undefined,
-      isBooks ? undefined : folderScope(currentFolder),
+      isBooks ? undefined : folderScope(currentFolder), playFolder,
     ), true);
     shuffleFolder = button(doc, 'Shuffle', () => {
       if (isBooks) return;
       const list = folderQueue();
-      if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, folderScope(currentFolder));
+      if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, folderScope(currentFolder), shuffleFolder);
     });
     shuffleFolder.classList.add('computer-shuffle-btn');
     playFolder.disabled = shuffleFolder.disabled = !currentFolder.trackCount;
@@ -664,6 +678,7 @@ export function mountFolderBrowser(host, tree, folder, {
     syncShuffle();
     folderStar = computerGroupStar(doc, catalogFolderEntries(currentFolder), currentFolder.title);
     detailHeader.append(back, crumbs);
+    if (currentFolder.offline) detailHeader.append(offlineBadge(doc));
     if (!tileActions) {
       layoutSelect = element(doc, 'select', 'computer-folder-layout-select');
       layoutSelect.setAttribute('aria-label', 'Subfolder layout');
@@ -868,9 +883,9 @@ export function mountFolderBrowser(host, tree, folder, {
   }
 
   const useThumbnails = isThumbnailFileView(fileView);
-  const onFilePlay = (index, entry, options) => openBook && !isAudioSnippet(entries[index])
+  const onFilePlay = (index, entry, options, target) => openBook && !isAudioSnippet(entries[index])
     ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
-    : playFolderRow(play, entries, index, currentFolder, options, isVideo || isBooks ? (sort.choice ? sort : null) : sort);
+    : playFolderRow(play, entries, index, currentFolder, options, isVideo || isBooks ? (sort.choice ? sort : null) : sort, target);
   const table = useThumbnails
     ? mountComputerFileGrid(page, {
       sortHost: detailHeader || null, sortBefore: layoutSelect || playFolder || null,
@@ -885,8 +900,7 @@ export function mountFolderBrowser(host, tree, folder, {
       technical,
       loadImage,
       windowOptions,
-      offline,
-      onOffline,
+      offline, onOffline, missing, onMissing,
       sortColumns: sort.columns,
       allowDefaultSort: true,
       defaultSortLabel: 'Default order',
@@ -896,10 +910,13 @@ export function mountFolderBrowser(host, tree, folder, {
     : mountComputerTable(page, {
       columns: tableColumns,
       onSort: sort.onSort, layout: isVideo ? 'videos' : 'songs',
-      label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
+      label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline, missing, onMissing,
       // An audiobook file opens its book page, with Resume and chapters.
       onPlay: onFilePlay,
     });
+  if (detailHeader) tagDetailActions(detailHeader, 'heroAction', {
+    back, play: playFolder, shuffle: shuffleFolder, star: folderStar.button, layout: layoutSelect, rename: headerRename,
+  });
   const screen = {
     get alphaList() {
       if (!grid.viewport.hidden) return grid;
@@ -948,6 +965,7 @@ export function mountFolderBrowser(host, tree, folder, {
     },
     location() {
       const positions = {
+        heroAction: detailHeader?.contains(doc.activeElement) ? doc.activeElement.dataset?.heroAction : undefined,
         foldersTop: strip.hidden ? grid.position() : strip.scrollTop,
         filesTop: table.viewport.scrollTop,
         filesAnchor: !table.viewport.hidden ? (table.captureAnchor?.() || null) : null,
@@ -1024,10 +1042,11 @@ export function mountFolderBrowser(host, tree, folder, {
     destroy() { closeFolderRename(); renderChips(null); releaseEqControl(page); grid.destroy(); table.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved, { reuse: false });
+  if (restorePageFocus && detailHeader) restoreDetailAction(detailHeader, 'heroAction', saved?.heroAction);
   return screen;
 }
 
-function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions = [], count, eqTarget }) {
+function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions, count, eqTarget }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'div', 'computer-album-page');
   const hero = element(doc, 'div', 'computer-album-hero');
@@ -1036,21 +1055,18 @@ function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions
   const { tile } = cover;
   const heading = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.path || item.title, item.error);
   const details = element(doc, 'div', 'computer-album-details');
-  details.append(heading, element(doc, 'div', 'computer-quiet', count));
-  if (actions.length || eqTarget) {
-    const controls = element(doc, 'div', 'computer-album-actions');
-    controls.append(...actions);
-    if (eqTarget) computerEqControl(hero, controls, eqTarget);
-    details.append(controls);
-  }
+  details.append(heading, item.offline ? offlineBadge(doc) : element(doc, 'div', 'computer-quiet', count));
+  const controls = element(doc, 'div', 'computer-album-actions');
+  const heroActions = mountMusicHeroActions(hero, controls, eqTarget, actions);
+  details.append(controls);
   hero.append(tile, details);
   page.append(hero);
   host.append(page);
-  return { page, cover };
+  return { page, cover, heroActions };
 }
 
 export function mountGroupedSongs(host, type, item, albums, {
-  loadImage, heroCover, play, currentId, technical, windowOptions, offline, onOffline, saved,
+  loadImage, heroCover, play, currentId, technical, windowOptions, offline, onOffline, missing, onMissing, saved,
 }) {
   const artist = type === 'artist';
   const original = artist ? item.songs : albums.flatMap((album) => album.tracks);
@@ -1058,28 +1074,25 @@ export function mountGroupedSongs(host, type, item, albums, {
   const scope = artist ? artistScope(item) : null;
   const doc = host.ownerDocument;
   const star = computerGroupStar(doc, entries, type);
+  const playAll = artist ? button(doc, 'Play all', event => play(entries, 0, undefined, scope, event.currentTarget), true) : null;
   const shuffleBtn = artist
-    ? button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true }, scope))
+    ? button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true }, scope, shuffleBtn))
     : null;
   shuffleBtn?.classList.add('computer-shuffle-btn');
   const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${item.title}`, `Shuffle ${item.title}`);
   syncShuffle();
-  const { page, cover } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
+  const { page, cover, heroActions } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
     loadImage, heroCover, count: songs(entries.length),
     eqTarget: groupTarget('music', artist ? 'artist' : 'genre', item),
-    actions: artist ? [
-      button(doc, 'Play all', () => play(entries, 0, undefined, scope), true),
-      shuffleBtn,
-      star.button,
-    ] : [star.button],
+    actions: { play: playAll, shuffle: shuffleBtn, star: star.button },
   });
   const columns = trackColumns({ format: 'Mixed' });
   if (artist) columns.splice(2, 0, { ...SONG_COLUMNS[2], wrap: false });
   const sort = audioTableSort(columns, () => paint(), saved?.sort);
   const table = mountComputerTable(page, {
     columns, label: artist ? 'Artist songs' : 'Genre songs', layout: 'panel-songs',
-    currentId, technical, windowOptions, offline, onOffline, structured: !artist,
-    onPlay: (index) => play(entries, index, undefined, scope),
+    currentId, technical, windowOptions, offline, onOffline, missing, onMissing, structured: !artist,
+    onPlay: (index, _entry, options, target) => play(entries, index, options, scope, target),
     onSort: sort.onSort,
   });
   function paint(location) {
@@ -1100,6 +1113,7 @@ export function mountGroupedSongs(host, type, item, albums, {
     sortChoice: () => sort.choice,
     syncShuffle,
     markFavorites() { star?.sync(); table.markFavorites(); },
+    heroActions,
     cover,
     destroy({ keepCover } = {}) {
       if (!keepCover) cover.dispose?.();
@@ -1110,7 +1124,7 @@ export function mountGroupedSongs(host, type, item, albums, {
 }
 
 export function mountFolderSongs(host, folder, {
-  loadImage, heroCover, play, currentId, technical, windowOptions, offline, onOffline, saved, openFolder,
+  loadImage, heroCover, play, currentId, technical, windowOptions, offline, onOffline, missing, onMissing, saved, openFolder,
   treeExpanded = null, onTreeChange,
 }) {
   // Inline tree for the docked folder list. Video and audiobook folders stay
@@ -1119,20 +1133,20 @@ export function mountFolderSongs(host, folder, {
   let entries = folder.files;
   const columns = trackColumns({ format: 'Mixed' });
   const sort = audioTableSort(columns, () => paint(list.viewport.scrollTop), saved?.sort);
-  const playFolder = button(host.ownerDocument, 'Play folder', () => play(folderPlaybackEntries(folder, sort), 0, undefined, scope), true);
+  const playFolder = button(host.ownerDocument, 'Play folder', () => play(folderPlaybackEntries(folder, sort), 0, undefined, scope, playFolder), true);
   const shuffleFolder = button(host.ownerDocument, 'Shuffle', () => {
     const list = folderPlaybackEntries(folder, sort);
-    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, scope);
+    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, scope, shuffleFolder);
   });
   shuffleFolder.classList.add('computer-shuffle-btn');
   playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
   const syncShuffle = () => syncShuffleButton(shuffleFolder, scope, `Shuffling folder ${folder.title}`, `Shuffle folder ${folder.title}`);
   syncShuffle();
   const star = computerGroupStar(host.ownerDocument, catalogFolderEntries(folder), folder.title);
-  const { page, cover } = musicSongsPage(host, folder, {
-    loadImage, heroCover, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder, star.button],
+  const { page, cover, heroActions } = musicSongsPage(host, folder, {
+    loadImage, heroCover, coverSource: folderCoverSource, actions: { play: playFolder, shuffle: shuffleFolder, star: star.button },
     eqTarget: folderTarget(folder),
-    count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
+    count: songs(folderCount(folder)),
   });
   const doc = host.ownerDocument;
   const controls = new Map();
@@ -1180,6 +1194,8 @@ export function mountFolderSongs(host, folder, {
       control.title = mode === 'custom' ? 'Drag sibling folders or use Alt+Up or Alt+Down to reorder'
         : 'Sort subfolders alphabetically';
       controls.set(mode, control);
+      control.dataset.heroAction = `sort-${mode}`;
+      heroActions[control.dataset.heroAction] = control;
       group.append(control);
     }
     group.append(reorderStatus);
@@ -1223,8 +1239,8 @@ export function mountFolderSongs(host, folder, {
       setFolderOrder(child.key, { year });
       paint(list.viewport.scrollTop, child.key, true);
     },
-    currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
-    onPlay: (index, entry, options) => playFolderRow(play, entries, index, folder, options, sort),
+    currentId, technical, windowOptions, inlineHeader: true, offline, onOffline, missing, onMissing,
+    onPlay: (index, entry, options, target) => playFolderRow(play, entries, index, folder, options, sort, target),
   });
   const expanded = new Set();
   let manualTreeOverride = saved?.manualTreeOverride === true;
@@ -1263,7 +1279,7 @@ export function mountFolderSongs(host, folder, {
           const files = sort.apply(node.files);
           files.forEach((entry, index) => rows.push({
             entry, index, depth, key: entry.id,
-            action: options => playFolderRow(play, files, index, node, options, sort),
+            action: (options, target) => playFolderRow(play, files, index, node, options, sort, target),
           }));
         }
         continue;
@@ -1351,6 +1367,7 @@ export function mountFolderSongs(host, folder, {
     sortChoice: () => sort.choice,
     syncShuffle,
     markFavorites() { star.sync(); list.markFavorites(); },
+    heroActions,
     hasSubfolders: () => (folder.children?.size || 0) > 0,
     allExpanded,
     expandAll,
@@ -1370,23 +1387,21 @@ export function mountFolderSongs(host, folder, {
 }
 
 export function mountShowPage(host, show, {
-  onBack, play, loadImage, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, videoTitleSource, fileView = 'list',
+  restorePageFocus,
+  onBack, play, loadImage, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, missing, onMissing, videoTitleSource, fileView = 'list',
 }) {
   const doc = host.ownerDocument;
-  const { page, header, focus } = detailPage(host, show, onBack);
+  const { page, header, back, focus } = detailPage(host, show, onBack);
   const scope = showScope(show);
   const star = computerGroupStar(doc, show.entries, 'show');
-  const playAllBtn = button(doc, 'Play all', () => play(show.entries, 0, undefined, scope), true);
-  const shuffleBtn = button(doc, 'Shuffle', () => play(show.entries, Math.floor(Math.random() * show.entries.length), { shuffle: true }, scope));
+  const playAllBtn = button(doc, 'Play all', () => play(show.entries, 0, undefined, scope, playAllBtn), true);
+  const shuffleBtn = button(doc, 'Shuffle', () => play(show.entries, Math.floor(Math.random() * show.entries.length), { shuffle: true }, scope, shuffleBtn));
   shuffleBtn.classList.add('computer-shuffle-btn');
   const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${show.title}`, `Shuffle ${show.title}`);
   syncShuffle();
-  header.append(
-    titled(element(doc, 'h2', 'computer-detail-title', show.title), show.title, show.error),
-    playAllBtn,
-    shuffleBtn,
-    star.button,
-  );
+  header.append(titled(element(doc, 'h2', 'computer-detail-title', show.title), show.title, show.error));
+  if (show.entries.length && show.entries.every(entry => offline?.(entry))) header.append(offlineBadge(doc));
+  header.append(playAllBtn, shuffleBtn, star.button);
   computerEqControl(header, header, containerTarget('videos', show));
 
   const showColumns = [
@@ -1409,34 +1424,36 @@ export function mountShowPage(host, show, {
     ? mountComputerFileGrid(page, {
       sortHost: header, sortBefore: playAllBtn,
       label: 'Show episodes', viewMode: fileView, isVideo: true, episodes: true, videoTitleSource,
-      currentId, technical, loadImage, windowOptions, offline, onOffline,
+      currentId, technical, loadImage, windowOptions, offline, onOffline, missing, onMissing,
       sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Episode order',
       onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
-      onPlay: (_index, entry, options) => {
+      onPlay: (_index, entry, options, target) => {
         const list = sort.choice ? visibleEpisodes : show.entries;
         const at = list.indexOf(entry);
-        return play(list, at >= 0 ? at : 0, options, scope);
+        return play(list, at >= 0 ? at : 0, options, scope, target);
       },
     })
     : mountComputerTable(page, {
       columns: showColumns,
       onSort: sort.onSort,
-      label: 'Show episodes', layout: 'episodes', currentId, technical, windowOptions, structured: true, offline, onOffline,
+      label: 'Show episodes', layout: 'episodes', currentId, technical, windowOptions, structured: true, offline, onOffline, missing, onMissing,
       rowFor: (row) => row.heading ? row : {
         ...row,
-        action: (options) => {
+        action: (options, target) => {
           const list = sort.choice ? visibleEpisodes : show.entries;
           const at = sort.choice ? list.indexOf(row.entry) : row.index;
-          return play(list, at >= 0 ? at : 0, options, scope);
+          return play(list, at >= 0 ? at : 0, options, scope, target);
         },
       },
     });
+  tagDetailActions(header, 'showAction', { back, play: playAllBtn, shuffle: shuffleBtn, star: star.button });
   const screen = {
     ...table, focus, syncShuffle,
     sortChoice: () => sort.choice,
     location() {
       const row = table.focusedRow?.();
-      return { top: table.position?.() ?? table.viewport.scrollTop, sort: sort.choice, ...(row || null) };
+      const showAction = header.contains(doc.activeElement) ? doc.activeElement.dataset?.showAction : undefined;
+      return { top: table.position?.() ?? table.viewport.scrollTop, sort: sort.choice, showAction, ...(row || null) };
     },
     updateQuery(text, location) {
       showQuery = text;
@@ -1474,6 +1491,7 @@ export function mountShowPage(host, show, {
     destroy() { table.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved);
+  if (restorePageFocus) restoreDetailAction(header, 'showAction', saved?.showAction);
   return screen;
 }
 
@@ -1527,11 +1545,11 @@ function playIcon(doc) {
 }
 
 export function mountBookPage(host, book, {
-  onBack, playBook, currentId, isPlaying, technical, loadImage, windowOptions, saved, query, empty, offline, onOffline,
-  playbackPosition, seekTo,
+  onBack, playBook, currentId, isPlaying, technical, loadImage, windowOptions, saved, query, empty, offline, onOffline, missing, onMissing,
+  playbackPosition, seekTo, restoreFocus, restorePageFocus = restoreFocus,
 }) {
   const doc = host.ownerDocument;
-  const { page, header, focus } = detailPage(host, book, onBack);
+  const { page, header, back, focus } = detailPage(host, book, onBack);
   const hero = element(doc, 'div', 'computer-album-hero computer-book-hero');
   const { tile, dispose } = computerCover(doc, book, { loadImage, large: true, priority: 30 });
   const details = element(doc, 'div', 'computer-album-details');
@@ -1566,7 +1584,7 @@ export function mountBookPage(host, book, {
   const marksRow = element(doc, 'div', 'computer-book-marks-row');
   const playButton = button(doc, 'Resume', () => {
     tracker?.clearPin();
-    startBook();
+    startBook(undefined, undefined, playButton);
   }, true);
   playButton.className += ' computer-book-play';
   playButton.hidden = true;
@@ -1582,8 +1600,9 @@ export function mountBookPage(host, book, {
   // bookmark chips; showing or hiding it never moves them.
   marksRow.append(addMark, marks, playButton, status);
 
+  details.append(titled(element(doc, 'h2', 'computer-detail-title', book.title), book.title, book.error));
+  if (book.entries.length && book.entries.every(entry => offline?.(entry))) details.append(offlineBadge(doc));
   details.append(
-    titled(element(doc, 'h2', 'computer-detail-title', book.title), book.title, book.error),
     titled(element(doc, 'div', 'computer-card-title', book.author), book.author),
     titled(element(doc, 'div', 'computer-card-title', book.narrator ? `Narrator ${book.narrator}` : ''), book.narrator),
     titled(element(doc, 'div', 'computer-quiet', totalLengthText(book)), durationTooltip(book)),
@@ -1597,7 +1616,7 @@ export function mountBookPage(host, book, {
   fromStart.append(playIcon(doc));
   fromStart.addEventListener('click', () => {
     tracker?.clearPin();
-    startBook(0, { startAt: 0 });
+    startBook(0, { startAt: 0 }, fromStart);
   });
   const extrasLabel = (count) => (count > 0 ? `Media (${count})` : 'Media');
   const extrasBtn = button(doc, 'Media', () => {
@@ -1676,6 +1695,9 @@ export function mountBookPage(host, book, {
   dropRegion.append(header, hero);
   page.append(dropRegion);
   computerEqControl(dropRegion, header, eqTarget);
+  tagDetailActions(header, 'bookAction', {
+    back, resume: playButton, start: fromStart, 'add-mark': addMark, media: extrasBtn, notes: notesBtn, star: star.button,
+  });
 
   function isPlayingThisBook() {
     const activeId = currentId?.();
@@ -1713,7 +1735,18 @@ export function mountBookPage(host, book, {
     }
     return true;
   }
-  function startBook(index, opts) {
+  function startBook(index, opts, target) {
+    index ??= resume?.index;
+    const chosen = book.entries[index];
+    if (offline?.(chosen)) {
+      onOffline?.(target);
+      return false;
+    }
+    if (chosen?.missing || missing?.(chosen)) {
+      onMissing?.(target);
+      return false;
+    }
+    const restoreResume = target === playButton && doc.activeElement === playButton;
     endStarting();
     const attempt = { settled: false, stopped: false, timer: undefined };
     starting = attempt;
@@ -1724,29 +1757,31 @@ export function mountBookPage(host, book, {
       syncResume();
     }, START_GRACE_MS);
     syncResume();
+    if (restoreResume) attempt.resumeFallback = doc.activeElement;
+    function finishStart(refused) {
+      if (starting !== attempt) return;
+      endStarting();
+      syncResume();
+      if (refused && restoreResume && !playButton.hidden && doc.activeElement === attempt.resumeFallback) playButton.focus();
+    }
     let result;
     try {
-      result = playBook(book, index, opts);
+      result = playBook(book, index, opts, target);
     } catch (error) {
-      if (starting === attempt) endStarting();
-      syncResume();
+      finishStart(true);
       throw error;
     }
     if (typeof result?.then !== 'function') {
       // Nothing left to wait for: an immediate refusal or a synchronous player.
-      if (starting === attempt) endStarting();
-      syncResume();
+      finishStart(result === false);
       return result;
     }
-    result.then(() => {
+    result.then(value => {
       if (starting !== attempt) return;
+      if (value === false) return finishStart(true);
       attempt.settled = true;
       syncResume();
-    }, () => {
-      if (starting !== attempt) return;
-      endStarting();
-      syncResume();
-    });
+    }, () => finishStart(true));
     return result;
   }
 
@@ -1828,7 +1863,7 @@ export function mountBookPage(host, book, {
     statusTimer = setTimeout(clearStatus, UNDO_MS);
   }
 
-  function jump(mark) {
+  function jump(mark, target) {
     tracker?.clearPin();
     if (seekTo && currentId?.() === mark.fileId && seekTo(mark.position) !== false) return;
     const file = files.get(mark.fileId);
@@ -1836,7 +1871,7 @@ export function mountBookPage(host, book, {
       showStatus('That part of the book is no longer in your folders.');
       return;
     }
-    startBook(file.index, { startAt: mark.position });
+    startBook(file.index, { startAt: mark.position }, target);
   }
 
   function remove(mark) {
@@ -1853,26 +1888,30 @@ export function mountBookPage(host, book, {
       }
     });
     undo.className += ' computer-book-bookmark-undo';
+    undo.dataset.bookAction = 'undo';
     showStatus('Bookmark removed', undo);
     undo.focus();
   }
 
   function drawMarks() {
     const list = listBookBookmarks(book.key).filter((mark) => files.has(mark.fileId));
-    const focused = marks.contains(doc.activeElement) ? doc.activeElement?.dataset?.bookmarkId : undefined;
+    const focused = marks.contains(doc.activeElement) ? doc.activeElement?.dataset : undefined;
     marks.replaceChildren(...list.map((mark) => {
       const time = durationText(mark.position);
       const where = mark.label || placeName(mark.fileId, mark.position);
       const item = element(doc, 'span', 'computer-book-bookmark-item');
       const go = element(doc, 'button', 'computer-book-bookmark');
       go.type = 'button';
+      go.dataset.bookAction = 'bookmark';
       go.dataset.bookmarkId = mark.id;
       go.title = where ? `${where} - ${time}` : time;
       go.setAttribute('aria-label', where ? `Go to bookmark ${time}, ${where}` : `Go to bookmark ${time}`);
       go.append(bookmarkIcon(doc, true), element(doc, 'span', 'computer-book-bookmark-time', time));
-      go.addEventListener('click', () => jump(mark));
+      go.addEventListener('click', () => jump(mark, go));
       const drop = element(doc, 'button', 'computer-book-bookmark-remove', 'x');
       drop.type = 'button';
+      drop.dataset.bookAction = 'remove-mark';
+      drop.dataset.bookmarkId = mark.id;
       drop.title = 'Remove bookmark';
       drop.setAttribute('aria-label', `Remove bookmark at ${time}`);
       drop.addEventListener('click', () => remove(mark));
@@ -1880,7 +1919,7 @@ export function mountBookPage(host, book, {
       return item;
     }));
     marks.hidden = !list.length;
-    if (focused) [...marks.children].find((item) => item.children[0]?.dataset?.bookmarkId === focused)?.children[0]?.focus();
+    if (focused) restoreDetailAction(marks, 'bookAction', focused.bookAction, focused.bookmarkId);
   }
 
   syncResume();
@@ -1897,12 +1936,12 @@ export function mountBookPage(host, book, {
       entry: { ...first, title: title || `Chapter ${index + 1}`, number: index + 1, start },
       key: start,
       isCurrent: () => tracker.index === index,
-      action: () => {
-        if (!first.error && !first.missing) tracker.pin(index);
-        startBook(0, { startAt: start });
+      action: (_options, target) => {
+        if (!first.error && !first.missing && !offline?.(first) && !missing?.(first)) tracker.pin(index);
+        startBook(0, { startAt: start }, target);
       },
     }))
-    : book.entries.map((entry, index) => ({ entry, action: () => startBook(index) }));
+    : book.entries.map((entry, index) => ({ entry, action: (_options, target) => startBook(index, undefined, target) }));
   const bookColumns = chapterList ? [
     { name: 'Chapter', key: (entry) => entry.number, numeric: true },
     { name: 'Title', key: (entry) => entry.title, wrap: true },
@@ -1917,10 +1956,19 @@ export function mountBookPage(host, book, {
     columns: bookColumns,
     onSort: sort.onSort,
     label: chapterList ? 'Chapters' : 'Book files', layout: chapterList ? 'chapters' : 'songs',
-    currentId, technical, windowOptions, structured: true, offline, onOffline,
+    currentId, technical, windowOptions, structured: true, offline, onOffline, missing, onMissing,
   });
   const screen = {
     ...table, focus,
+    location() {
+      const active = doc.activeElement;
+      if (!page.contains(active)) return null;
+      // Resume temporarily hands focus to a fallback while the file opens.
+      const bookAction = starting?.resumeFallback === active ? 'resume' : active.dataset?.bookAction;
+      const bookmarkId = active.dataset?.bookmarkId;
+      if (bookAction || bookmarkId) return { top: table.position(), sort: sort.choice, bookAction, bookmarkId };
+      return null;
+    },
     revealEntry(id) {
       tracker?.refresh();
       return table.revealEntry(id, chapters[tracker?.index]?.start);
@@ -1956,10 +2004,16 @@ export function mountBookPage(host, book, {
   };
   screen.updateQuery(query, saved);
   tracker?.refresh();
+  if (restorePageFocus) {
+    const action = saved?.bookAction ?? (saved?.bookmarkId ? 'bookmark' : undefined);
+    if (!restoreDetailAction(dropRegion, 'bookAction', action, saved?.bookmarkId) && action === 'resume') {
+      fromStart.focus({ preventScroll: true });
+    }
+  }
   return screen;
 }
 
-export function mountMovies(host, { play, loadImage, windowOptions, technical, empty, onBack, offline, overview, onAddToPlaylist }) {
+export function mountMovies(host, { play, loadImage, windowOptions, technical, empty, onBack, onNavigate, offline, missing, overview, onAddToPlaylist }) {
   const doc = host.ownerDocument;
   const split = element(doc, 'div', 'computer-movies');
   const side = element(doc, 'aside', 'computer-movie-side');
@@ -1974,7 +2028,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     ? computerCoverToken(movie, { large: true })
     : (data?.recent || []).map((entry) => computerCoverToken(entry)).join('|'));
   const cards = mountComputerCards(split, {
-    label: 'Movies', poster: true, width: 144, height: 310, loadImage, windowOptions, offline,
+    label: 'Movies', poster: true, width: 144, height: 310, loadImage, windowOptions, offline, missing,
     describe: (movie) => ({
       subtitle: facts(movie.entry.year, totalLengthText(movie.entry)),
       subtitleTooltip: durationTooltip(movie.entry),
@@ -1986,11 +2040,12 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     sameItem: (a, b) => a.entry === b.entry && a.title === b.title,
     onOpen(movie, index) {
       if (selected?.key === movie.key) return;
+      onNavigate?.();
       origin = remember(cards, movie, index);
       selected = movie;
       drawDetails();
     },
-    onPlay: (movie, options = { startAt: 0 }) => play([movie.entry], 0, options),
+    onPlay: (movie, options = { startAt: 0 }, target) => play([movie.entry], 0, options, undefined, target),
   });
   split.append(side);
   host.append(split);
@@ -2003,12 +2058,13 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     split.classList.toggle('has-details', Boolean(selected));
     cards.markSelection();
     detailsArtToken = detailsCoverToken(selected, overviewData);
-    details = selected ? movieDetails(side, selected, { loadImage, cover, close: onBack, play, offline, onAddToPlaylist })
-      : movieOverview(side, overviewData, { loadImage, pick, play });
+    details = selected ? movieDetails(side, selected, { loadImage, cover, close: onBack, play, offline, missing, onAddToPlaylist })
+      : movieOverview(side, overviewData, { loadImage, pick, play, missing });
   }
 
   // A movie picked from the overview opens like a picked poster.
   function pick(movie) {
+    onNavigate?.();
     origin = { key: movie.key, fromOverview: true };
     selected = movie;
     drawDetails();
@@ -2017,6 +2073,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
 
   function close() {
     if (!selected) return false;
+    onNavigate?.();
     selected = null;
     drawDetails();
     if (origin?.fromOverview) {
@@ -2028,24 +2085,33 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     return true;
   }
 
+  function focusedMovieAction() {
+    if (!selected || !side.contains(doc.activeElement)) return;
+    return doc.activeElement.dataset?.movieAction;
+  }
+
   return {
     ...cards, close, hasDetails: () => Boolean(selected),
     location: () => ({
       top: cards.position(),
       ...(cards.captureAnchor?.() || {}),
       selected: selected?.key,
+      movieAction: focusedMovieAction(),
       origin,
       sideTop: side.scrollTop,
     }),
-    update(next, top, saved, { reuse = false, force = false } = {}) {
+    update(next, top, saved, { reuse = false, force = false, restoreFocus = false } = {}) {
       movies = next;
       if (saved?.selected) origin = saved.origin;
       const data = overview?.();
       const overviewChanged = data !== overviewData;
       overviewData = data;
+      const prevSelectedKey = selected?.key ?? saved?.selected;
       const selectedKey = saved?.selected ?? selected?.key;
       const movie = movies.find(({ key }) => key === selectedKey)
         ?? (origin?.fromOverview ? data?.recent.find(({ key }) => key === selectedKey) : undefined);
+      if (prevSelectedKey && prevSelectedKey !== movie?.key) onNavigate?.();
+      let action = restoreFocus && movie && movie.key === saved?.selected ? saved.movieAction : undefined;
       // A live refresh (a scan, or a played file's new length) keeps the row
       // the user is looking at in place, even when movies arrive above it.
       const liveAnchor = !saved && top == null && movies.length ? cards.captureAnchor?.(selected?.key) : null;
@@ -2057,12 +2123,13 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
         const focusedRecent = details?.recentCards && [...details.recentCards].find(([, card]) => card === doc.activeElement)?.[0];
         const focus = side.contains(doc.activeElement);
         const sameMovie = movie != null && movie.key === selected?.key;
+        if (sameMovie) action ??= focusedMovieAction();
         const keepCover = sameMovie && movie.title === selected.title;
         const sideTop = side.scrollTop;
         selected = movie;
         drawDetails(keepCover);
         if (sameMovie) side.scrollTop = sideTop;
-        if (focus) (details.back || details.recentCards?.get(focusedRecent) || cards.viewport).focus({ preventScroll: true });
+        if (focus && !action) (details.back || details.recentCards?.get(focusedRecent) || cards.viewport).focus({ preventScroll: true });
       }
       if (saved?.sideTop != null) side.scrollTop = saved.sideTop;
       split.classList.toggle('is-empty', !movies.length);
@@ -2074,6 +2141,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
           : liveAnchor,
         { reuse },
       );
+      if (action && !restoreDetailAction(side, 'movieAction', action)) details.start.focus({ preventScroll: true });
       this.empty = movies.length ? '' : empty('movies');
     },
     destroy() { details?.dispose(); cards.destroy(); split.remove(); },
@@ -2082,7 +2150,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
 
 // The Movies rail with nothing picked: count, total running time and the
 // most recently added movies, each opening its details.
-function movieOverview(host, data, { loadImage, pick, play }) {
+function movieOverview(host, data, { loadImage, pick, play, missing }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'div', 'computer-rail-overview');
   page.append(element(doc, 'h2', 'computer-rail-title', 'Your movies'));
@@ -2098,17 +2166,19 @@ function movieOverview(host, data, { loadImage, pick, play }) {
       const entry = element(doc, 'li');
       const card = element(doc, 'button', 'computer-rail-card');
       card.type = 'button';
-      card.title = movie.title;
+      const gone = missing?.(movie.entry);
+      card.classList.toggle('has-error', Boolean(gone));
+      card.title = gone ? COMPUTER_MISSING_TOOLTIP : movie.title;
       recentCards.set(movie.key, card);
       card.addEventListener('click', () => pick(movie));
       const { tile, dispose } = computerCover(doc, movie, { loadImage, poster: true, priority: 20 });
       if (dispose) disposers.push(dispose);
       card.append(tile, element(doc, 'span', 'computer-rail-card-title', movie.title),
         element(doc, 'span', 'computer-rail-card-artist', facts(movie.entry.year, totalLengthText(movie.entry))));
-      attachCollectionDrag(card, () => movie);
+      if (!gone) attachCollectionDrag(card, () => movie);
       entry.append(card);
       computerEqControl(entry, entry, itemTarget(movie.entry, movie.title), 'card');
-      const release = bindVideoResume(entry, movie.entry, options => play([movie.entry], 0, options), { focus: card });
+      const release = bindVideoResume(entry, movie.entry, (options, target) => play([movie.entry], 0, options, undefined, target), { focus: card });
       if (release) disposers.push(release);
       list.append(entry);
     }
@@ -2119,7 +2189,7 @@ function movieOverview(host, data, { loadImage, pick, play }) {
   return { recentCards, dispose() { for (const dispose of disposers) dispose(); } };
 }
 
-function movieDetails(host, movie, { loadImage, cover, close, play, offline, onAddToPlaylist }) {
+function movieDetails(host, movie, { loadImage, cover, close, play, offline, missing, onAddToPlaylist }) {
   const doc = host.ownerDocument;
   const { entry } = movie;
   const heading = titled(element(doc, 'h2', 'computer-detail-title', movie.title), movie.title, movie.error);
@@ -2132,21 +2202,31 @@ function movieDetails(host, movie, { loadImage, cover, close, play, offline, onA
   cover ??= computerCover(doc, movie, { loadImage, poster: true, large: true, priority: 30 });
   cover.update(movie);
   const { tile } = cover;
-  const unavailable = Boolean(movie.error || offline?.(entry));
+  const disconnected = Boolean(offline?.(entry));
+  const gone = missing?.(entry);
+  const unavailable = Boolean(movie.error || disconnected || gone);
+  if (gone && !disconnected) {
+    heading.classList.add('has-error');
+    heading.title = COMPUTER_MISSING_TOOLTIP;
+  }
   let detachPosterDrag;
   if (!unavailable) {
     detachPosterDrag = attachCollectionDrag(tile, () => movie);
     attachCollectionDrag(heading, () => movie);
   }
   const actions = element(doc, 'div', 'computer-album-actions');
-  const start = button(doc, 'Play from the beginning', () => play([entry], 0, { startAt: 0 }), true);
+  const start = button(doc, 'Play from the beginning', () => play([entry], 0, { startAt: 0 }, undefined, start), true);
+  const controls = { back, start };
   actions.append(start);
   if (onAddToPlaylist) {
     const add = button(doc, 'Add to playlist', () => onAddToPlaylist(movie));
+    controls.playlist = add;
     add.disabled = unavailable;
     actions.append(add);
   }
-  const release = !offline?.(entry) && bindVideoResume(actions, entry, options => play([entry], 0, options), { focus: start });
+  tagDetailActions(header, 'movieAction', controls);
+  const release = bindVideoResume(actions, entry, (options, target) => play([entry], 0, options, undefined, target || start),
+    { focus: start, movieAction: 'resume' });
   const list = element(doc, 'dl', 'computer-movie-facts');
   function field(name, values) {
     if (!values.some(Boolean)) return;
@@ -2175,9 +2255,11 @@ function movieDetails(host, movie, { loadImage, cover, close, play, offline, onA
   ]);
   field('Path', [entry.rel]);
   const length = titled(element(doc, 'div', 'computer-quiet', facts(entry.year, totalLengthText(entry))), durationTooltip(entry));
-  dropRegion.append(header, actions, tile, length, list);
+  dropRegion.append(header);
+  if (disconnected) dropRegion.append(offlineBadge(doc));
+  dropRegion.append(actions, tile, length, list);
   host.append(dropRegion);
-  return { back, cover, dispose({ keepCover } = {}) {
+  return { back, start, cover, dispose({ keepCover } = {}) {
     detachPosterDrag?.();
     tile.draggable = false;
     if (release) release();

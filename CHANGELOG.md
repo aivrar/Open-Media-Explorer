@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.102 - 2026-12-27
+
+Computer tab offline and missing-file play-rejection polish making refused playback immediately unmistakable right where the user clicked and at the top of the Computer browser, even while another item is already playing (Discussion #9).
+
+### Offline & Missing-File Play-Rejection Feedback (Discussion #9)
+- **Top alert banner, `Open Folders` action, red click-target flash & `Not connected` detail badges (`src/modes/computer.js`, `src/modes/computer-albums.js`, `src/modes/computer-browse.js`, `src/modes/computer-favorites.js`, `src/modes/computer-file-grid.js`, `src/modes/computer-music-panel.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer-table.js`, `src/modes/computer-video-resume.js`, `src/styles/computer.css`, `tests/v02102-offline-play-rejection-feedback.test.js`):**
+  - Replaced the hidden-only play-rejection text with a structured `.computer-play-error` danger banner at the top of the Computer view (paired with a continuously mounted `sr-only` `role="status"` live region for reliable screen-reader announcements on repeated retries) and an **`Open Folders`** button for disconnected-drive refusals that opens the Folders panel, refreshes availability, focuses the first enabled **`Locate...`** control (falling back to **`Close`**), and automatically hides/restores as the Folders panel toggles during the 5-second alert window.
+  - Added a `0.85s` red rejection flash (`.is-play-rejected`, with `prefers-reduced-motion` and Windows `forced-colors` non-outline rules that preserve `:focus-visible` outlines) on the exact activated table row, thumbnail card, movie poster, bookmark, or `Play`/`Resume`/`Shuffle` button alongside the banner and offline `Folders (...)` toolbar button, clearing cleanly on virtual row recycling, view navigation, and teardown.
+  - Added `Not connected` badges to fully offline Album, Audiobook, TV Show, Folder, Movie Details, and Docked Music Panel heroes while keeping partially offline collections unbadged, propagated known missing-file status (`snapshot.missingFiles`) consistently across all tables and grids, preserved surviving hero-control focus across availability and metadata refreshes across all detail pages, and fixed sorted Session Playlist `Shuffle` to pass `displayedEntries` so unshuffling restores the active column sort order.
+- **Backend refusal propagation & high-contrast Player Bar alert styling (`src/lib/computer-play.js`, `src/lib/player.js`, `src/lib/player-computer.js`, `src/lib/player-ui.js`, `src/styles/base.css`):**
+  - Propagated post-scan backend refusals (`COMPUTER_FOLDER_OFFLINE`, `COMPUTER_ENTRY_NOT_FOUND`, `COMPUTER_FILE_GONE`, and row errors) from both protected and idle starts back to Computer with original activation targets, superseded older unattached playback starts (including during `AudioEngine.resume()`, EQ setup, and MPV routing) when a newer selection refusal arrives, and invalidated stale async refusals across view, playlist, movie-detail, docked-panel, search, and Favorites/Playlist membership or order changes.
+  - Added `.player-source.is-alert` with WCAG AA contrast (`#ff7878` >= 6.06:1 across all nine dark themes; `#ae2424` 5.58:1 on light) and preserved alert styling across live playback/metadata refreshes for both transient selection refusals and persistent `playbackProblem` states.
+
 ## 0.2.101 - 2026-12-27
 
 Computer tab navigation and drag-and-drop polish extending double-click empty-space Back across all Computer detail views and fixing video media drag-and-drop into Favorites and Session Playlists (Issue #10 & Discussion #9).

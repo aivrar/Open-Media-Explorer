@@ -1068,6 +1068,17 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.player-source.is-alert {
+  color: #ff7878;
+  font-weight: 600;
+}
+:root[data-theme='light'] .player-source.is-alert { color: #ae2424; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .player-source.is-alert { color: #ae2424; }
+}
+@media (forced-colors: active) {
+  .player-source.is-alert { color: CanvasText; text-decoration: underline; }
+}
 /* The song the station announces: what is looked at most, so it is larger,
    bolder and in the full text color, not the dim source line. */
 .player-source.is-song {

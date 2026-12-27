@@ -5,7 +5,7 @@ import {
   computerArtSource, computerArtToken, computerArtworkTile, loadArtworkImage, peekComputerArtUrl,
 } from '../lib/artwork.js';
 import { discNumber, durationTooltip, entrySearch, pluralCount, totalLengthText } from '../lib/computer-catalog.js';
-import { COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
+import { COMPUTER_MISSING_TOOLTIP, COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { attachCollectionDrag } from '../lib/computer-selection.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { mountComputerWindow } from './computer-window.js';
@@ -26,6 +26,12 @@ function element(doc, tag, className, text) {
   node.className = className;
   if (text) node.textContent = text;
   return node;
+}
+
+export function offlineBadge(doc) {
+  const badge = element(doc, 'span', 'computer-offline-badge', 'Not connected');
+  badge.title = COMPUTER_OFFLINE_TOOLTIP;
+  return badge;
 }
 
 export function folderIcon(doc, size) {
@@ -166,7 +172,7 @@ export function mountAlbumGrid(host, options) {
 }
 
 export function mountComputerCards(host, {
-  onOpen, onPlay, onResume, onDragStart, selected, multiSelected, playing, loadImage, windowOptions, label, describe, fileEntry, groupStar, shuffleScope, eqTarget, cardAction, offline, coverSource,
+  onOpen, onPlay, onResume, onDragStart, selected, multiSelected, playing, loadImage, windowOptions, label, describe, fileEntry, groupStar, shuffleScope, eqTarget, cardAction, offline, missing, coverSource,
   poster = false, large = false, cardClass = '', width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded, sameItem, starTitle,
 }) {
   const doc = host.ownerDocument;
@@ -226,8 +232,11 @@ export function mountComputerCards(host, {
       // A reused card keeps its picture; its place in the list can change.
       const at = { index, item };
       const { subtitle, subtitleTooltip, facts, factsTooltip, badges, progress } = describe(item);
-      const disconnected = !item.isFolder && offline?.(item.entry);
-      const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : item.error;
+      const entry = fileEntry?.(item);
+      const disconnected = !item.isFolder && offline?.(entry);
+      const members = item.tracks || item.entries;
+      const gone = missing && (entry ? missing(entry) : members?.length && members.every(missing));
+      const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : gone ? COMPUTER_MISSING_TOOLTIP : item.error;
       const picture = disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item;
       const pictureItem = (value) => !value.isFolder && offline?.(value.entry)
         ? { ...value, error: COMPUTER_OFFLINE_TOOLTIP, artError: 'artError' in value ? value.artError : value.error }
@@ -282,15 +291,15 @@ export function mountComputerCards(host, {
       }
       const body = element(doc, 'span', 'computer-card-body');
       const title = element(doc, 'span', 'computer-card-title', item.title);
-      title.title = disconnected ? error : item.title;
+      title.title = disconnected || gone ? error : item.title;
       const caption = element(doc, 'span', 'computer-card-artist', subtitle);
-      if (subtitle) caption.title = disconnected ? error : subtitleTooltip || subtitle;
+      if (subtitle) caption.title = disconnected || gone ? error : subtitleTooltip || subtitle;
       body.append(title, caption);
       const foot = element(doc, 'span', badges ? 'computer-card-facts computer-badges' : 'computer-card-facts', facts);
-      if (facts) foot.title = disconnected ? error : factsTooltip || facts;
+      if (facts) foot.title = disconnected || gone ? error : factsTooltip || facts;
       for (const badge of badges || []) {
         const label = element(doc, 'span', 'computer-badge', badge);
-        label.title = disconnected ? error : badge;
+        label.title = disconnected || gone ? error : badge;
         foot.append(label);
       }
       body.append(foot);
@@ -301,19 +310,18 @@ export function mountComputerCards(host, {
       card.addEventListener('click', (event) => {
         if (!controls || (event.detail ?? 0) <= 1) onOpen(at.item, at.index, event);
       });
-      if (onPlay) card.addEventListener('dblclick', () => onPlay(at.item));
+      if (onPlay) card.addEventListener('dblclick', () => onPlay(at.item, undefined, card));
       if (onPlay || controls) {
         card.addEventListener('keydown', (event) => {
           if (event.defaultPrevented || event.isComposing || event.key !== 'Enter') return;
           event.preventDefault();
           if (event.repeat) return;
           if (controls) onOpen(at.item, at.index, event);
-          else onPlay(at.item);
+          else onPlay(at.item, undefined, card);
         });
       }
       let updateEq;
       let star;
-      const entry = fileEntry?.(item);
       const reindex = function (next) {
         at.index = next;
         at.item = this.item = items[next];
@@ -335,8 +343,8 @@ export function mountComputerCards(host, {
         wrapper.append(card, star.button);
         if (action) wrapper.append(action);
         if (eqTarget) updateEq = computerEqControl(wrapper, wrapper, eqTarget(item), 'card');
-        const release = !disconnected && resumeHandler
-          ? bindVideoResume(wrapper, entry, options => resumeHandler(at.item, options), { focus: card }) : null;
+        const release = !disconnected && !gone && resumeHandler
+          ? bindVideoResume(wrapper, entry, (options, target) => resumeHandler(at.item, options, target), { focus: card }) : null;
         return {
           node: wrapper, focusNode: card, key: item.key, item, artToken, takeCover, reindex,
           star: star.button, syncStar: star.sync,
@@ -422,8 +430,54 @@ export function onFolderSpaceDoubleClick(container, goUp) {
   });
 }
 
+export function tagDetailActions(header, key, controls) {
+  const actions = {
+    ...controls,
+    eq: [...header.children].find(control => control.className?.split(' ').includes('computer-eq')),
+    sort: header.querySelector?.('.computer-file-sort-select'),
+    direction: header.querySelector?.('.computer-file-sort-dir'),
+  };
+  for (const [name, control] of Object.entries(actions)) {
+    if (control) control.dataset[key] = name;
+  }
+  return actions;
+}
+
+export function restoreDetailAction(page, key, action, bookmarkId) {
+  if (!action) return false;
+  const tag = action === 'sort' || action === 'layout' ? 'select' : 'button';
+  let controls = page.querySelectorAll?.(tag);
+  // Some lightweight DOM hosts expose selectors but return an empty list.
+  if (!controls?.length) {
+    controls = [];
+    const pending = [...page.children];
+    while (pending.length) {
+      const node = pending.pop();
+      if (node.tagName === tag.toUpperCase()) controls.push(node);
+      else pending.push(...node.children);
+    }
+  }
+  for (const control of controls) {
+    if (control.dataset?.[key] !== action || control.dataset.bookmarkId !== bookmarkId || control.disabled) continue;
+    for (let node = control; node; node = node.parentElement) {
+      if (node.hidden) return false;
+      if (node === page) break;
+    }
+    control.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+
+export function mountMusicHeroActions(region, controls, target, { play, shuffle, star }) {
+  controls.append(...[play, shuffle, star].filter(Boolean));
+  if (target) computerEqControl(region, controls, target);
+  return tagDetailActions(controls, 'heroAction', { play, shuffle, star });
+}
+
 export function mountAlbumPage(host, album, {
-  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, saved, query = '', empty, offline, onOffline, fileView = 'list', mountFileGrid,
+  restorePageFocus,
+  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, saved, query = '', empty, offline, onOffline, missing, onMissing, fileView = 'list', mountFileGrid,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -431,6 +485,7 @@ export function mountAlbumPage(host, album, {
   const back = element(doc, 'button', 'btn computer-album-back', 'Back');
   back.type = 'button';
   if (typeof onBack === 'function') {
+    back.dataset.heroAction = 'back';
     back.addEventListener('click', onBack);
     onFolderSpaceDoubleClick(page, onBack);
   }
@@ -445,8 +500,8 @@ export function mountAlbumPage(host, album, {
   const shuffle = element(doc, 'button', 'btn computer-shuffle-btn', 'Shuffle');
   play.type = shuffle.type = 'button';
   let entries = album.tracks;
-  play.addEventListener('click', () => onPlay(0, undefined, entries));
-  shuffle.addEventListener('click', () => onPlay(Math.floor(Math.random() * entries.length), { shuffle: true }, entries));
+  play.addEventListener('click', () => onPlay(0, undefined, entries, play));
+  shuffle.addEventListener('click', () => onPlay(Math.floor(Math.random() * entries.length), { shuffle: true }, entries, shuffle));
   function syncShuffle() {
     const active = isComputerShuffleScopeActive(scope);
     if (active) shuffle.classList?.add?.('is-active');
@@ -456,9 +511,10 @@ export function mountAlbumPage(host, album, {
   }
   syncShuffle();
   const star = computerGroupStar(doc, album.tracks, 'album');
-  actions.append(play, shuffle, star.button);
   const dropRegion = onBack ? element(doc, 'div', 'computer-detail-drop-region') : hero;
-  computerEqControl(dropRegion, actions, containerTarget('music', album));
+  const heroActions = mountMusicHeroActions(dropRegion, actions, containerTarget('music', album), {
+    play, shuffle, star: star.button,
+  });
   const albumTitle = element(doc, 'h2', 'computer-detail-title', album.title);
   albumTitle.title = album.title;
   if (album.error) hero.title = album.error;
@@ -468,8 +524,9 @@ export function mountAlbumPage(host, album, {
   ].filter(Boolean).join(' \u00b7 '));
   const tooltip = durationTooltip(album);
   if (tooltip) facts.title = tooltip;
+  details.append(albumTitle);
+  if (album.tracks.length && album.tracks.every(entry => offline?.(entry))) details.append(offlineBadge(doc));
   details.append(
-    albumTitle,
     element(doc, 'div', 'computer-album-artist', album.artist),
     facts,
     element(doc, 'div', 'computer-album-format', album.format === 'Mixed' ? 'Mixed formats' : album.formatDetails),
@@ -486,14 +543,14 @@ export function mountAlbumPage(host, album, {
   const table = useThumbnails
     ? mountFileGrid(page, {
       sortHost: actions, sortBefore: play,
-      label: 'Album tracks', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline,
+      label: 'Album tracks', viewMode: fileView, isVideo: false, currentId, technical, loadImage, windowOptions, offline, onOffline, missing, onMissing,
       sortColumns: sort.columns, allowDefaultSort: true, defaultSortLabel: 'Track order',
       onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
-      onPlay: (index) => onPlay(index, undefined, entries),
+      onPlay: (index, _entry, options, target) => onPlay(index, options, entries, target),
     })
     : mountComputerTable(page, {
       columns, onSort: sort.onSort, label: 'Album tracks', layout: 'tracks',
-      onPlay: (index) => onPlay(index, undefined, entries), currentId, technical, windowOptions, offline, onOffline,
+      onPlay: (index, _entry, options, target) => onPlay(index, options, entries, target), currentId, technical, windowOptions, offline, onOffline, missing, onMissing,
     });
   const firstDisc = album.tracks.length ? discNumber(album.tracks[0]) : 1;
   const showDiscs = album.tracks.some((entry) => discNumber(entry) !== firstDisc);
@@ -528,12 +585,14 @@ export function mountAlbumPage(host, album, {
     focusedRow: table.focusedRow,
     location() {
       const row = table.focusedRow?.();
-      return { top: table.position?.() ?? table.viewport.scrollTop, sort: sort.choice, ...(row || null) };
+      const heroAction = page.contains(doc.activeElement) ? doc.activeElement?.dataset?.heroAction : undefined;
+      return { top: table.position?.() ?? table.viewport.scrollTop, sort: sort.choice, heroAction, ...(row || null) };
     },
     revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
     syncShuffle,
     markFavorites() { star.sync(); table.markFavorites(); },
+    heroActions,
     cover,
     destroy({ keepCover } = {}) {
       if (!keepCover) cover.dispose?.();
@@ -542,5 +601,7 @@ export function mountAlbumPage(host, album, {
     },
   };
   screen.updateQuery(query, { ...restoreFocus, top: scrollTop });
+  if (useThumbnails) tagDetailActions(actions, 'heroAction', heroActions);
+  if (restorePageFocus) restoreDetailAction(page, 'heroAction', saved?.heroAction);
   return screen;
 }

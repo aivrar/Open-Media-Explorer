@@ -14,6 +14,7 @@ import { getCurrentItem, playItem, showComputerSelectionMessage, stopComputerQue
 import { emit, getState } from './state.js';
 
 export const COMPUTER_OFFLINE_TOOLTIP = 'The folder is not connected.';
+export const COMPUTER_MISSING_TOOLTIP = 'The file is no longer there.';
 const OFFLINE_MESSAGE = 'That folder is not connected.';
 // The play route also returns ENTRY_NOT_FOUND when the folder is no longer approved.
 const folderRefusals = new Set(['COMPUTER_FOLDER_OFFLINE', 'COMPUTER_ENTRY_NOT_FOUND']);
@@ -34,6 +35,7 @@ let queue = null;
 let skipTimer = null;
 let shuffleMode = false;
 let pendingScope = null;
+let pendingSelectionRefusal;
 const shuffleListeners = new Set();
 
 const SHUFFLE_SCOPE_SHORT_LABELS = Object.freeze({
@@ -97,13 +99,18 @@ export function isComputerShuffleScopeActive(scope) {
   return current.key === target.key;
 }
 
-export function runWithComputerScope(scope, fn) {
+// Capture these only during the synchronous handoff to playComputerEntries.
+// Wrappers can forward their usual options without retaining a view on the queue.
+export function runWithComputerScope(scope, fn, onSelectionRefusal) {
   const previous = pendingScope;
+  const previousRefusal = pendingSelectionRefusal;
   pendingScope = normalizeShuffleScope(scope);
+  pendingSelectionRefusal = onSelectionRefusal;
   try {
     return fn();
   } finally {
     pendingScope = previous;
+    pendingSelectionRefusal = previousRefusal;
   }
 }
 
@@ -819,11 +826,12 @@ export function advanceComputerCueQueue(queue, currentTime, options) {
   return { action: 'advance', index: index + 1, ...(startAt != null ? { startAt } : {}) };
 }
 
-function playQueuedEntry(selection, { startAt, prepared, automatic = false, navigation } = {}) {
+function playQueuedEntry(selection, { startAt, prepared, automatic = false, navigation, onSelectionRefusal } = {}) {
   const entry = selection.entries[selection.index];
   const view = playbackEntry(entry);
   const at = Number.isFinite(startAt) && startAt >= 0 ? startAt : cueStartOf(entry);
   const options = { computerQueue: selection, automatic, navigation };
+  if (onSelectionRefusal) options.onSelectionRefusal = onSelectionRefusal;
   if (prepared) options.prepared = prepared;
   if (at != null) options.startAt = at;
   return selection.play(makeComputerItem(view), options);
@@ -831,11 +839,14 @@ function playQueuedEntry(selection, { startAt, prepared, automatic = false, navi
 
 export async function playComputerEntries(entries, startIndex, {
   shuffle, play = playItem, random = Math.random, startAt, bookKey, tunerOrigin, scope,
+  onSelectionRefusal = pendingSelectionRefusal,
 } = {}) {
   const chosen = entries[startIndex];
   if (!chosen) return;
   if (chosen.error) {
-    if (!showComputerSelectionMessage(chosen.error)) {
+    const handled = showComputerSelectionMessage(chosen.error);
+    onSelectionRefusal?.({ message: chosen.error, error: chosen.error, disconnected: isComputerFolderRefusal(chosen.error) });
+    if (!handled) {
       return play(makeComputerItem(chosen), { computerRowError: chosen.error });
     }
     return;
@@ -853,7 +864,7 @@ export async function playComputerEntries(entries, startIndex, {
   return playQueuedEntry({
     entries: order, originalEntries, index, play, failures: 0, bookKey,
     shuffled: useShuffle, scope: resolvedScope, ...(tunerOrigin ? { tunerOrigin } : {}),
-  }, { startAt });
+  }, { startAt, onSelectionRefusal });
 }
 
 export function moveComputerQueue(offset, { automatic = false, prepared } = {}) {

@@ -57,7 +57,7 @@ function favoriteDragId(key) {
 }
 
 export function mountComputerFavorites(host, {
-  play, onMissing, currentId, technical, loadImage, windowOptions, empty, onEmptyFocus, selectionBar,
+  play, onMissing, onNavigate, currentId, technical, loadImage, windowOptions, empty, onEmptyFocus, selectionBar,
   onOffline = reportOfflineComputerFolder, onReorder, readPayload, onDrop, fileView = 'list', saved,
 }) {
   const doc = host.ownerDocument;
@@ -75,6 +75,7 @@ export function mountComputerFavorites(host, {
   let ordered = [];
   let resolved = [];
   let lastQuery;
+  let lastFilter;
   let lastOrder;
   let lastTechnical;
   let selectedGroup = saved?.group || '';
@@ -100,11 +101,11 @@ export function mountComputerFavorites(host, {
     return { kind: 'favorites', key: `favorites:${selectedGroup}`, label: `Favorites: ${name}` };
   }
 
-  const playAll = button('Play all', () => play(playable, 0, undefined, currentScope()), true);
+  const playAll = button('Play all', () => play(playable, 0, undefined, currentScope(), playAll), true);
   // Audiobooks always play in order, so Shuffle leaves them out.
   const shuffle = button('Shuffle', () => {
     const list = playable.filter((entry) => !isAudiobook(entry));
-    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, currentScope());
+    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, currentScope(), shuffle);
   });
   shuffle.classList.add('computer-shuffle-btn');
   function syncShuffle() {
@@ -231,10 +232,10 @@ export function mountComputerFavorites(host, {
         return btn;
       },
       onSort: (column, descending) => sort.setChoice(column == null ? null : { column, descending }),
-      onPlay(_index, entry, options) {
-        if (entry.missing) return onMissing();
-        if (isAudioSnippet(entry)) return play([entry], 0);
-        return play(playable, playable.indexOf(entry), options, currentScope());
+      onPlay(_index, entry, options, target) {
+        if (entry.missing) return onMissing(target);
+        if (isAudioSnippet(entry)) return play([entry], 0, undefined, undefined, target);
+        return play(playable, playable.indexOf(entry), options, currentScope(), target);
       },
     })
     : mountComputerTable(host, {
@@ -243,10 +244,10 @@ export function mountComputerFavorites(host, {
       selectionStarTitle: 'Remove only this item from Favorites (F)',
       dragSource: favoriteDragSource,
       reorderDrop: favoriteReorderDrop,
-      onPlay(_index, entry, options) {
-        if (entry.missing) return onMissing();
-        if (isAudioSnippet(entry)) return play([entry], 0);
-        return play(playable, playable.indexOf(entry), options, currentScope());
+      onPlay(_index, entry, options, target) {
+        if (entry.missing) return onMissing(target);
+        if (isAudioSnippet(entry)) return play([entry], 0, undefined, undefined, target);
+        return play(playable, playable.indexOf(entry), options, currentScope(), target);
       },
     });
 
@@ -340,6 +341,12 @@ export function mountComputerFavorites(host, {
     syncListFilter();
     const filtered = searchEntries(filterByGroup(resolved), lastQuery || '');
     const next = sort.choice ? sort.apply(filtered) : filtered;
+    // Availability can replace every row object without changing the play order.
+    if (lastFilter && (lastFilter.query !== lastQuery || lastFilter.group !== selectedGroup || lastFilter.sort !== sort.choice
+        || next.length !== visible.length || next.some((entry, index) => entry.id !== visible[index].id))) {
+      onNavigate?.();
+    }
+    lastFilter = { query: lastQuery, group: selectedGroup, sort: sort.choice };
     if (forceTable || next.length !== visible.length || next.some((entry, index) => entry !== visible[index])) {
       const lostLastRow = !next.length && table.viewport.contains(doc.activeElement);
       visible = next;

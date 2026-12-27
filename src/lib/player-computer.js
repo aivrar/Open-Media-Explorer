@@ -93,6 +93,7 @@ export function createPlayerComputer(ctx) {
   }
 
   let computerStandby = null;
+  let initialComputerOpen = null;
   let standbyOpening = false;
   let restoreComputerAudioPoster = null;
   let levellingDetails = null;
@@ -511,6 +512,7 @@ export function createPlayerComputer(ctx) {
   }
 
   function setComputerSourceAttached(attached) {
+    if (attached) shared.unattachedComputerStartToken = 0;
     const local = shared.computerPlayback;
     if (!local?.converted || Boolean(local.convertedAttached) === attached) return;
     local.convertedAttached = attached;
@@ -532,7 +534,7 @@ export function createPlayerComputer(ctx) {
     failComputerPlayback('No readable files left.', { countFailure: false });
   }
 
-  function failComputerPlayback(message, { countFailure = true, retryStart = false } = {}) {
+  function failComputerPlayback(message, { countFailure = true, retryStart = false, onSelectionRefusal, error } = {}) {
     const local = shared.computerPlayback;
     const videoStart = shared.playSession.videoStarting && !local?.started && !local?.audioChange
       && !shared.playSession.userPaused && sleepAllowsPlayback();
@@ -546,7 +548,8 @@ export function createPlayerComputer(ctx) {
         clearComputerSource(elements.video, { release: true, keepFrame: true });
       }
       shared.computerStartAt = position;
-      return attachComputerFile(shared.currentItem, shared.playToken, local ? { session: local, position } : null, shared.computerRetryConvert);
+      return attachComputerFile(shared.currentItem, shared.playToken, local ? { session: local, position } : null,
+        shared.computerRetryConvert, onSelectionRefusal);
     }
     clearComputerAudioPoster();
     clearComputerTrackMessage();
@@ -577,7 +580,8 @@ export function createPlayerComputer(ctx) {
       shared.playSession.navigation = null;
       message = 'No readable files left.';
     }
-    showBrokenState(message, { showNext: false, retry: true });
+    showBrokenState(message, { showNext: false, retry: true, alert: Boolean(onSelectionRefusal) });
+    onSelectionRefusal?.({ message, error, disconnected: isComputerFolderRefusal(error) });
     if (countFailure && !navigation) computerTrackFailed(() => !shared.playSession.userPaused && canAdvanceAfterTrack());
   }
 
@@ -659,7 +663,7 @@ export function createPlayerComputer(ctx) {
     }
   }
 
-  function handleComputerOpenError(item, error, recovery) {
+  function handleComputerOpenError(item, error, recovery, onSelectionRefusal) {
     markMissingComputerFile(item, error);
     const message = computerOpenMessage(error);
     const el = getActiveEl();
@@ -670,17 +674,21 @@ export function createPlayerComputer(ctx) {
     const countFailure = !recovery?.change && error?.retryable !== true && !isComputerFolderRefusal(error);
     if (!countFailure && recovery?.position != null) shared.computerStartAt = recovery.position;
     const transient = error?.retryable === true || (error?.status == null && error?.name !== 'AbortError');
-    return failComputerPlayback(message, { countFailure, retryStart: !recovery?.change && transient });
+    return failComputerPlayback(message, {
+      countFailure, retryStart: !recovery?.change && transient, error,
+      onSelectionRefusal: recovery?.change ? undefined : onSelectionRefusal,
+    });
   }
 
-  function attachComputerFile(item, token, recovery = null, convert = false) {
-    return duringAudioStart(() => openComputerSource(item, token, recovery, convert));
+  function attachComputerFile(item, token, recovery = null, convert = false, onSelectionRefusal) {
+    return duringAudioStart(() => openComputerSource(item, token, recovery, convert, onSelectionRefusal));
   }
 
-  async function openComputerSource(item, token, recovery, convert) {
+  async function openComputerSource(item, token, recovery, convert, onSelectionRefusal) {
     if (isMpvPlaybackActive()) return;
     const controller = new AbortController();
     shared.resolutionController = controller;
+    if (!recovery) initialComputerOpen = controller;
     const { session, change } = recovery ?? {};
     const stale = () => token !== shared.playToken || controller.signal.aborted || (change && session.audioChange !== change);
     if (!change) shared.computerRetryConvert = convert;
@@ -696,9 +704,10 @@ export function createPlayerComputer(ctx) {
         },
       });
     } catch (error) {
-      if (!stale()) return handleComputerOpenError(item, error, recovery);
+      if (!stale()) return handleComputerOpenError(item, error, recovery, onSelectionRefusal);
       return;
     } finally {
+      if (initialComputerOpen === controller) initialComputerOpen = null;
       if (shared.resolutionController === controller) shared.resolutionController = null;
     }
     const { media, requestedAudio } = opened;
@@ -724,7 +733,7 @@ export function createPlayerComputer(ctx) {
       const selected = media.audio_tracks?.find((track) => track.selected);
       if (selected) rememberComputerTracks(computerMediaFileKey(item, media), { audio: selected.index }, { audio: selected.language || '' });
     }
-    return startComputerMedia(item, token, media, { recovery, requestedAudio, convert, beforeProbe });
+    return startComputerMedia(item, token, media, { recovery, requestedAudio, convert, beforeProbe, onSelectionRefusal });
   }
 
   function needsComputerAudioConversion(media) {
@@ -733,7 +742,7 @@ export function createPlayerComputer(ctx) {
   }
 
   async function startComputerMedia(item, token, media, {
-    recovery, requestedAudio, convert, promote, prepared, sourceKey, beforeProbe,
+    recovery, requestedAudio, convert, promote, prepared, sourceKey, beforeProbe, onSelectionRefusal,
   } = {}) {
     const { change, session } = recovery ?? {};
     const id = item._extra.computer.id;
@@ -801,7 +810,7 @@ export function createPlayerComputer(ctx) {
     if (needsComputerAudioConversion(media)) {
       if (!convert) {
         releaseComputerSession();
-        return attachComputerFile(item, token, recovery, true);
+        return attachComputerFile(item, token, recovery, true, onSelectionRefusal);
       }
       failComputerFormat();
       return;
@@ -1050,6 +1059,26 @@ export function createPlayerComputer(ctx) {
   }
 
   function clearPendingComputerStart({ abort = true } = {}) {
+    // Only an unattached start owns this token. Recovery and audio-track
+    // changes continue to use the attached stream's play token.
+    if (abort && shared.unattachedComputerStartToken && shared.unattachedComputerStartToken === shared.playToken) {
+      shared.playToken++;
+      shared.unattachedComputerStartToken = 0;
+      clearComputerVideoStart();
+      if (shared.computerPlayback) {
+        completeComputerSeek(shared.computerPlayback);
+        releaseComputerSession();
+        shared.computerPlayback = null;
+        invalidatePlaybackOwnership();
+      }
+      if (shared.currentItem?.type === 'video') showVideo(false);
+      setMediaPriority(false);
+    }
+    if (abort && initialComputerOpen && initialComputerOpen === shared.resolutionController) {
+      initialComputerOpen.abort();
+      initialComputerOpen = null;
+      clearComputerVideoStart();
+    }
     const pending = shared.pendingComputerStart;
     if (!pending) return;
     shared.pendingComputerStart = null;

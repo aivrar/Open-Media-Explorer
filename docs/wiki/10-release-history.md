@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.102 (2026-12-27)
+
+**Clear Offline & Missing-File Play-Rejection Feedback (Discussion #9):**
+Added a prominent top Computer danger alert banner (`.computer-play-error`, backed by a dedicated continuously mounted polite `role="status"` live region) with a one-click **`Open Folders`** button for disconnected drives (opening the Folders panel, refreshing availability, and focusing the first enabled **`Locate...`** button) alongside a high-contrast bottom player-bar alert (`.player-source.is-alert`, `>= 6.06:1` across all dark themes and preserved through live metadata updates) even when another track or movie is already playing. Flashes the exact clicked row, thumbnail card, poster, bookmark, or `Play`/`Resume`/`Shuffle` button red (`0.85s`, with reduced-motion and Windows forced-colors support preserving `:focus-visible`), adds **`Not connected`** badges to fully disconnected Album, Audiobook, TV Show, Folder, Movie Details, and Docked Music Panel headers, propagates post-scan backend drive/file refusals cleanly across all Computer views and Session Playlists, marks known missing files consistently across all tables and grids, preserves hero-control focus across availability and metadata refreshes, and preserves sorted Session Playlist column order when toggling Shuffle off.
+[Release notes](../RELEASE_NOTES_0.2.102.md)
+
 ## v0.2.101 (2026-12-27)
 
 **Double-Click Blank Space Back on Detail Pages & Reliable Video Drag-and-Drop into Favorites and Playlists (Issue #10 & Discussion #9):**

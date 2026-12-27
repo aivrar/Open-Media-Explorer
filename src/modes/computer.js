@@ -259,6 +259,7 @@ export function renderComputer(host, deps = {}) {
   let panelFolders = snapshot.loaded ? snapshot.folders : undefined;
   let screen;
   let screenType;
+  let activePlaylistId = null;
   // The A-Z index beside the screen's main list (computer-alpha-scrubber.js).
   let alpha = null;
   let alphaSlot = false;
@@ -275,6 +276,12 @@ export function renderComputer(host, deps = {}) {
   let technicalDetails = technical();
   let playAttempt = 0;
   let offlineMessageTimer;
+  let playErrorLiveTimer;
+  let playErrorDisconnected = false;
+  let screenQuery;
+  let screenKind;
+  let rejectionTimer;
+  let rejectedNodes = [];
   let favorites = (appState().favorites || []).filter(isLocalFileFavorite);
   const initialSettings = appState().settings || {};
   if (musicViews.some(([value]) => value === initialSettings.computerMusicView)) {
@@ -423,6 +430,7 @@ export function renderComputer(host, deps = {}) {
   });
   const folders = element('div', 'computer-folders');
   folders.id = 'computer-folder-panel';
+  folders.tabIndex = -1;
   const folderButton = button('Folders', () => {
     foldersOpen = !foldersOpen;
     syncFrame();
@@ -485,7 +493,7 @@ export function renderComputer(host, deps = {}) {
   }
 
   function playable(entry) {
-    if (entry.error || offline(entry) || snapshot.missingFiles?.has(entry.id)) return false;
+    if (entry.error || offline(entry) || missing(entry)) return false;
     if (preferences.kind !== 'favorites') return true;
     favoriteIds ||= new Set(favorites.map((item) => item._extra?.computer?.id));
     return favoriteIds.has(entry.id) && !isAudioSnippet(entry);
@@ -508,7 +516,7 @@ export function renderComputer(host, deps = {}) {
     if (!entries.length) return;
     // The queue keeps the selected first entry when it shuffles the rest.
     const first = Math.floor(Math.random() * entries.length);
-    void playFrom(entries, first, { shuffle: true }, shuffleAllScope());
+    void playFrom(entries, first, { shuffle: true }, shuffleAllScope(), shuffleAll);
   }
   const shuffleAll = button('Shuffle all', shuffleEverything, 'btn computer-shuffle-toggle');
   shuffleAll.setAttribute('aria-pressed', 'false');
@@ -715,8 +723,25 @@ export function renderComputer(host, deps = {}) {
   failureText.setAttribute('role', 'status');
   const retry = button('Retry', () => library.retry());
   failure.append(failureText, retry);
-  const playError = element('div', 'computer-quiet');
-  playError.setAttribute('role', 'status');
+  const playError = element('div', 'computer-play-error');
+  playError.hidden = true;
+  const playErrorText = element('span', 'computer-play-error-text');
+  const playErrorLive = element('span', 'sr-only');
+  playErrorLive.setAttribute('role', 'status');
+  playErrorLive.setAttribute('aria-live', 'polite');
+  playErrorLive.setAttribute('aria-atomic', 'true');
+  const openFoldersBtn = button('Open Folders', () => {
+    foldersOpen = true;
+    syncFrame();
+    const enabled = selector => [...(folders.querySelectorAll?.(selector) || [])].find(el => !el.disabled && !el.hidden);
+    const focusTarget = enabled('.computer-folder-locate') || enabled('.computer-folders-close') || folders;
+    focusTarget.focus();
+    clearOfflineMessage();
+    void library.refreshAvailability?.();
+  }, 'btn computer-play-error-action');
+  openFoldersBtn.hidden = true;
+  openFoldersBtn.setAttribute('aria-controls', folders.id);
+  playError.append(playErrorText, openFoldersBtn);
   notes.append(ffmpeg, lastError, failure, playError);
 
   const content = element('div', 'computer-content');
@@ -734,7 +759,8 @@ export function renderComputer(host, deps = {}) {
   searchJumps.hidden = true;
   content.append(summary, searchJumps, retryStars, resultsLayout);
   const musicPanel = mountComputerMusicPanel(resultsLayout, {
-    getScreen: () => screen, play: playFrom, loadImage, currentId, technical, offline, onOffline,
+    getScreen: () => screen, play: playFrom, loadImage, currentId, technical, offline, onOffline, missing, onMissing,
+    onNavigate: invalidatePlayFeedback,
     windowOptions: geometry,
     onRescanFolder(node) {
       const scope = folderScopeOfNode(node);
@@ -757,7 +783,7 @@ export function renderComputer(host, deps = {}) {
   });
   const topBar = element('div', 'computer-top-bar');
   topBar.append(chips, toolbar);
-  root.append(topBar, folders, notes, content);
+  root.append(topBar, folders, notes, playErrorLive, content);
   host.append(root);
 
   const folderPanel = mountComputerFolders(folders, {
@@ -1391,6 +1417,8 @@ export function renderComputer(host, deps = {}) {
 
   function playlistHandlers() {
     return {
+      offline, missing, onOffline, onMissing,
+      onNavigate: invalidatePlayFeedback,
       videoTitleSource: videoTitleOf,
       smartSource() {
         return {
@@ -1416,14 +1444,20 @@ export function renderComputer(host, deps = {}) {
       },
       bindDrop,
       acceptsDrop: computerDropAccepted,
-      onPlay(playlist, entries, index, options) {
+      onPlay(playlist, entries, index, options, target) {
         if (!entries?.[index]) return undefined;
-        return playFrom(entries, index, options, { kind: 'playlist', key: playlist.id, label: playlist.name });
+        return playFrom(entries, index, options, { kind: 'playlist', key: playlist.id, label: playlist.name }, target);
       },
-      onShuffle(playlist, entries) {
-        const playable = entries?.filter((entry) => !entry.error && !offline(entry));
-        if (!playable?.length) return undefined;
-        return playFrom(playable, Math.floor(Math.random() * playable.length), { shuffle: true }, { kind: 'playlist', key: playlist.id, label: playlist.name });
+      onShuffle(playlist, entries, target) {
+        if (!entries?.length) return;
+        const playable = entries.filter(entry => !entry.error && !offline(entry) && !missing(entry));
+        if (!playable.length) {
+          if (entries.some(offline)) return onOffline(target);
+          if (entries.some(missing)) return onMissing(target);
+          return;
+        }
+        return playFrom(playable, Math.floor(Math.random() * playable.length), { shuffle: true },
+          { kind: 'playlist', key: playlist.id, label: playlist.name }, target);
       },
       onImport(playlist, file) { void importPlaylist(playlist.id, file); },
       async onExport(playlist) {
@@ -1702,22 +1736,95 @@ export function renderComputer(host, deps = {}) {
     render(true);
   }
 
-  function clearOfflineMessage() {
-    if (offlineMessageTimer == null) return;
-    clearTimeout(offlineMessageTimer);
-    offlineMessageTimer = undefined;
-    playError.textContent = '';
+  function clearRejectionFlash() {
+    clearTimeout(rejectionTimer);
+    rejectionTimer = undefined;
+    for (const node of rejectedNodes) node.classList.remove('is-play-rejected');
+    rejectedNodes = [];
   }
 
-  function onOffline() {
+  function syncPlayErrorAction() {
+    openFoldersBtn.hidden = playError.hidden || !playErrorDisconnected || !folders.hidden || !snapshot.folders.length;
+  }
+
+  function clearOfflineMessage() {
+    if (doc.activeElement === openFoldersBtn && !options.signal.aborted) folderButton.focus();
+    clearTimeout(offlineMessageTimer);
+    offlineMessageTimer = undefined;
+    clearTimeout(playErrorLiveTimer);
+    playErrorLiveTimer = undefined;
+    playErrorLive.textContent = '';
+    playErrorDisconnected = false;
+    playErrorText.textContent = '';
+    playError.hidden = openFoldersBtn.hidden = true;
+    clearRejectionFlash();
+  }
+
+  function invalidatePlayFeedback() {
     playAttempt++;
     clearOfflineMessage();
-    if (reportOfflineComputerFolder()) return;
-    playError.textContent = 'That folder is not connected.';
+  }
+
+  function targetRow(target) {
+    return target?.closest?.('tr') || (target?.tagName === 'TR' ? target : null);
+  }
+
+  function showPlayError(message, {
+    target, targetProvided = target !== undefined, expectedRowIdentity, disconnected = false, transient = false,
+  } = {}) {
+    clearOfflineMessage();
+    playError.dataset.tone = 'danger';
+    playError.hidden = false;
+    playErrorText.textContent = message;
+    playErrorDisconnected = Boolean(disconnected);
+    syncPlayErrorAction();
+    // Give assistive technology a separate update even on an identical retry.
+    playErrorLiveTimer = setTimeout(() => {
+      playErrorLiveTimer = undefined;
+      if (!options.signal.aborted && !playError.hidden) playErrorLive.textContent = message;
+    }, 50);
+    if (!transient) return;
+
+    const active = doc.activeElement;
+    let flashTarget = null;
+    if (!targetProvided) {
+      if (results.contains(active)) flashTarget = active?.closest?.('tr, .computer-album-card, button');
+    } else if (target && target.isConnected !== false && root.contains(target)
+        && (expectedRowIdentity === undefined || targetRow(target)?.dataset?.rowIdentity === expectedRowIdentity)) {
+      flashTarget = target;
+    }
+    rejectedNodes.push(playError);
+    if (flashTarget) {
+      rejectedNodes.push(flashTarget);
+      const rowPlay = flashTarget.querySelector?.('.computer-row-play');
+      if (rowPlay) rejectedNodes.push(rowPlay);
+    }
+    if (!toolbar.hidden && !folderButton.hidden && (disconnected || folderButton.classList.contains('has-offline'))) {
+      rejectedNodes.push(folderButton);
+    }
+    // Flush the class removal once so even a rapid retry restarts the flash.
+    void playError.offsetWidth;
+    for (const node of rejectedNodes) node.classList.add('is-play-rejected');
+    rejectionTimer = setTimeout(clearRejectionFlash, 850);
     offlineMessageTimer = setTimeout(clearOfflineMessage, 5_000);
   }
 
+  function onOffline(target) {
+    playAttempt++;
+    reportOfflineComputerFolder();
+    showPlayError(computerOpenMessage({ code: 'COMPUTER_FOLDER_OFFLINE' }), { target, disconnected: true, transient: true });
+    return false;
+  }
+
+  function onMissing(target) {
+    playAttempt++;
+    reportMissingComputerFile();
+    showPlayError(computerOpenMessage({ code: 'COMPUTER_FILE_GONE' }), { target, transient: true });
+    return false;
+  }
+
   function offline(entry) { return offlineFolders.has(entry?.folder); }
+  function missing(entry) { return Boolean(entry?.missing || (entry?.id != null && snapshot.missingFiles?.has(entry.id))); }
 
   function screenLocation(preferredKey) {
     const base = screen?.location?.() || screen?.focusedRow?.()
@@ -1727,28 +1834,31 @@ export function renderComputer(host, deps = {}) {
     return base ? { ...base, ...anchor } : { top: screen?.position?.() ?? 0, ...anchor };
   }
 
-  async function playFrom(entries, index, opts, scope) {
-    if (offline(entries[index])) {
-      onOffline();
-      return;
-    }
+  function playFrom(entries, index, opts, scope, target) {
+    if (offline(entries[index])) return onOffline(target);
+    if (missing(entries[index])) return onMissing(target);
     const attempt = ++playAttempt;
+    const targetProvided = target !== undefined;
+    const expectedRowIdentity = targetRow(target)?.dataset?.rowIdentity;
     clearOfflineMessage();
-    playError.textContent = '';
     const resolvedScope = scope ?? opts?.scope ?? null;
+    let refused = false;
+    function onSelectionRefusal({ message, disconnected }) {
+      if (options.signal.aborted || attempt !== playAttempt) return;
+      refused = true;
+      showPlayError(message, { target, targetProvided, expectedRowIdentity, disconnected: Boolean(disconnected), transient: true });
+    }
+    function failed() {
+      if (!refused && !options.signal.aborted && attempt === playAttempt) {
+        showPlayError('This file could not be played.');
+      }
+      return false;
+    }
     try {
-      if (play === playComputerEntries) {
-        const nextOpts = resolvedScope && !opts?.scope ? { ...opts, scope: resolvedScope } : opts;
-        await play(entries, index, nextOpts);
-      } else if (resolvedScope) {
-        await runWithComputerScope(resolvedScope, () => play(entries, index, opts));
-      } else {
-        await play(entries, index, opts);
-      }
+      const result = runWithComputerScope(resolvedScope, () => play(entries, index, opts), onSelectionRefusal);
+      return Promise.resolve(result).then(value => refused ? false : value, failed);
     } catch {
-      if (!options.signal.aborted && attempt === playAttempt) {
-        playError.textContent = 'This file could not be played.';
-      }
+      return failed();
     }
   }
 
@@ -1756,7 +1866,7 @@ export function renderComputer(host, deps = {}) {
   // book plays as that book, so resume and bookmarks follow the book; other
   // folders skip files that are gone or unreadable, keeping the chosen one so
   // an offline pick still reports the missing drive.
-  function playBookFolder(entries, index, opts, scope) {
+  function playBookFolder(entries, index, opts, scope, target) {
     const chosen = entries[index];
     if (!chosen) return undefined;
     const key = computerBookKey(chosen);
@@ -1769,12 +1879,12 @@ export function renderComputer(host, deps = {}) {
         const resumeAt = opts?.resume ? bookResumeIndex(book) : -1;
         const targetIndex = resumeAt >= 0 ? resumeAt : at;
         const { resume: _resume, ...playOpts } = opts || {};
-        return playFrom(book.entries, targetIndex, { ...bookPlaybackOptions(book), ...playOpts });
+        return playFrom(book.entries, targetIndex, { ...bookPlaybackOptions(book), ...playOpts }, undefined, target);
       }
     }
     const list = entries.filter((entry) => entry === chosen
-      || (!entry.error && !offline(entry) && !snapshot.missingFiles?.has(entry.id)));
-    return playFrom(list, list.indexOf(chosen), opts, scope);
+      || (!entry.error && !offline(entry) && !missing(entry)));
+    return playFrom(list, list.indexOf(chosen), opts, scope, target);
   }
 
   function showBrowser() {
@@ -1812,6 +1922,7 @@ export function renderComputer(host, deps = {}) {
     mediaTypes.hidden = toolbar.hidden = content.hidden = !browsing;
     folders.setAttribute('data-empty-state', String(!browsing && snapshot.loaded && !saved.length));
     folders.hidden = browsing && !foldersOpen && saved.length > 0;
+    syncPlayErrorAction();
     folders.setAttribute('data-floating', String(browsing && saved.length > 0));
     folderButton.setAttribute('aria-expanded', String(!folders.hidden));
     const shown = foldersFloating();
@@ -1892,8 +2003,10 @@ export function renderComputer(host, deps = {}) {
     failure.hidden = !error;
   }
 
-  function resetScreen(type) {
-    clearOfflineMessage();
+  function resetScreen(type, { preserveAttempt = false, preserveFeedback = false } = {}) {
+    if (!preserveAttempt || options.signal.aborted) playAttempt++;
+    if (!preserveFeedback || options.signal.aborted) clearOfflineMessage();
+    if (type !== 'playlist') activePlaylistId = null;
     alpha?.destroy();
     alpha = null;
     screen?.destroy();
@@ -2249,6 +2362,18 @@ export function renderComputer(host, deps = {}) {
   }
 
   function renderScreen(resetScroll, saved, force, artChange = null) {
+    const prevType = screenType;
+    const prevItemKey = mounted?.item?.key ?? null;
+    const prevPlaylistId = activePlaylistId;
+    const hadResultsFocus = !resetScroll && results.contains?.(doc.activeElement);
+    const sameQuery = screenQuery === preferences.search;
+    const sameKind = screenKind === preferences.kind;
+    screenQuery = preferences.search;
+    screenKind = preferences.kind;
+    const confirmingRefusal = offlineMessageTimer != null;
+    const liveRefresh = !resetScroll && sameKind && sameQuery
+      ? { preserveAttempt: true, preserveFeedback: confirmingRefusal } : undefined;
+    let availabilityRebuild = false;
     retryStars.hidden = true;
     results.hidden = false;
     summary.removeAttribute('title');
@@ -2273,7 +2398,8 @@ export function renderComputer(host, deps = {}) {
         delete catalog.movieOverview;
         if (screenType !== 'favorites') {
           saved ??= screenLocation();
-          resetScreen(null);
+          // Defer teardown until we know whether this is still the same view.
+          availabilityRebuild = true;
         }
       }
       offlineFolders = next;
@@ -2306,15 +2432,22 @@ export function renderComputer(host, deps = {}) {
         return;
       }
       const playlistEntries = resolveComputerPlaylistEntries(playlist, snapshot.items || []);
-      if (screenType !== 'playlist') resetScreen('playlist');
-      if (!screen) screen = mountComputerPlaylist(results, playlistHandlers());
+      const previousOrder = availabilityRebuild && prevPlaylistId === playlist.id ? screen?.renderedOrder?.() : undefined;
+      if (screenType !== 'playlist' || availabilityRebuild) {
+        resetScreen('playlist', prevPlaylistId === playlist.id ? liveRefresh : undefined);
+      } else if (activePlaylistId !== playlist.id || !liveRefresh) {
+        invalidatePlayFeedback();
+      }
+      activePlaylistId = playlist.id;
+      if (!screen) screen = mountComputerPlaylist(results, { ...playlistHandlers(), previousOrder });
       summary.textContent = playlistEntries.length ? '' : 'This playlist is empty. Drop songs here or use Add to playlist.';
       screen.update(playlist, playlistEntries, !resetScroll ? saved : undefined);
       return;
     }
-    const { item, missing } = resolveTrail();
-    if (missing != null) {
-      goBack(missing);
+    const { item, missing: missingIndex } = resolveTrail();
+    if (missingIndex != null) {
+      resetScreen(null);
+      goBack(missingIndex);
       return;
     }
     const kind = preferences.kind;
@@ -2332,12 +2465,17 @@ export function renderComputer(host, deps = {}) {
     }
     panelView = usePanel ? type : null;
     railView = tileView ? type : kind === 'videos' && type === 'movies' && !trail.length ? 'movies' : null;
-    if (screenType !== type || tilesUsePanel !== usePanel) resetScreen(type);
+    const sameView = sameKind && type === prevType && (item?.key ?? null) === prevItemKey && tilesUsePanel === usePanel;
+    const restorePageFocus = sameView && hadResultsFocus;
+    const preserve = sameView ? liveRefresh : undefined;
+    if (availabilityRebuild || !sameKind || screenType !== type || tilesUsePanel !== usePanel) resetScreen(type, preserve);
+    else if (!preserve) invalidatePlayFeedback();
     tilesUsePanel = usePanel;
     if (!trail.some(({ type }) => type === 'genre')) genreAlbums = undefined;
     const options = {
       onBack: back, open, play: playFrom, loadImage, currentId, technical,
-      windowOptions: geometry, query, empty: emptyMessage, offline, onOffline,
+      windowOptions: geometry, query, empty: emptyMessage, offline, onOffline, missing, onMissing,
+      onNavigate: invalidatePlayFeedback,
       fileView: preferences.fileView,
       tileActions: usePanel ? musicPanel.tileActions(type) : undefined,
     };
@@ -2346,10 +2484,6 @@ export function renderComputer(host, deps = {}) {
       if (!screen) {
         screen = mountComputerFavorites(results, {
           ...options, saved, selectionBar, onEmptyFocus: () => (preferences.search.trim() ? search : favoritesChip).focus(),
-          onMissing() {
-            const message = computerOpenMessage({ code: 'COMPUTER_FILE_GONE' });
-            if (!reportMissingComputerFile()) playError.textContent = message;
-          },
           onReorder: persistFavoritesOrder,
           readPayload: droppedPayload,
           onDrop: receiveFavoritesDrop,
@@ -2391,7 +2525,7 @@ export function renderComputer(host, deps = {}) {
       const list = filteredList(type === 'songs' ? music : videos, choice, column.sortKey || column.key, column.numeric);
       const { entries } = list;
       const useThumbnails = isThumbnailFileView(preferences.fileView);
-      const playQueue = (index, _entry, opts) => playFrom(
+      const playQueue = (index, _entry, opts, target) => playFrom(
         screen.entries,
         index,
         opts,
@@ -2399,6 +2533,7 @@ export function renderComputer(host, deps = {}) {
           ? { kind: 'search', key: `search:${type}:${preferences.search}`, label: 'Search' }
           : type === 'songs' ? { kind: 'all', key: 'all', label: 'All songs' }
             : { kind: 'videos', key: 'videos', label: 'All videos' },
+        target,
       );
       if (!screen) {
         screen = useThumbnails
@@ -2456,7 +2591,7 @@ export function renderComputer(host, deps = {}) {
         const reuse = !force && !resetScroll && !saved && screen.technical === technicalDetails;
         screen.entries = entries;
         screen.technical = technicalDetails;
-        screen.update(entries, resetScroll ? 0 : saved?.top, saved, { reuse, force });
+        screen.update(entries, resetScroll ? 0 : saved?.top, saved, { reuse, force, restoreFocus: restorePageFocus });
       }
       summary.textContent = screen.empty;
       return;
@@ -2499,11 +2634,11 @@ export function renderComputer(host, deps = {}) {
         return;
       }
     }
-    const restorePageFocus = !resetScroll && results.contains?.(doc.activeElement);
     const location = saved || (!resetScroll && screenLocation());
-    resetScreen(type);
+    resetScreen(type, preserve);
     mounted = { data, item, query, technical: detailTechnical };
     options.saved = location;
+    options.restorePageFocus = restorePageFocus;
 
     switch (type) {
       case 'album':
@@ -2511,9 +2646,9 @@ export function renderComputer(host, deps = {}) {
           ...options, mountFileGrid: mountComputerFileGrid,
           restoreFocus: location && (location.key != null || location.anchorKey != null) ? location : undefined,
           scrollTop: location?.top,
-          onPlay: (index, opts, entries) => playFrom(entries, index, opts, {
+          onPlay: (index, opts, entries, target) => playFrom(entries, index, opts, {
             kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
-          }),
+          }, target),
         });
         break;
       case 'artist':
@@ -2527,13 +2662,13 @@ export function renderComputer(host, deps = {}) {
         screen = mountBookPage(results, item, {
           ...options, playbackPosition, seekTo,
           isPlaying: () => appState().isPlaying === true,
-          playBook: (book, index, opts) => {
+          playBook: (book, index, opts, target) => {
             index ??= bookResumeIndex(book);
             if (index < 0) {
-              playError.textContent = 'The saved file is gone. Choose a file to play.';
-              return;
+              showPlayError('The saved file is gone. Choose a file to play.');
+              return false;
             }
-            return playFrom(book.entries, index, { ...bookPlaybackOptions(book), ...opts });
+            return playFrom(book.entries, index, { ...bookPlaybackOptions(book), ...opts }, undefined, target);
           },
         });
         break;
@@ -2591,13 +2726,16 @@ export function renderComputer(host, deps = {}) {
     // purge (Rescan all, a new library) reloads every card on screen.
     const artChange = next.artChange !== previous.artChange ? next.artChange : null;
     const artChanged = !artChange && next.artGeneration !== previous.artGeneration;
+    const missingUpdated = next.missingFiles !== previous.missingFiles;
     if (artChanged || artChange || next.items !== previous.items || next.folders !== previous.folders
-        || next.loaded !== previous.loaded
-        || (screenType === 'playlist' && next.missingFiles !== previous.missingFiles)
-        || (screenType === 'favorites' && (next.revision !== previous.revision
-          || next.moved !== previous.moved || next.missingFiles !== previous.missingFiles))) {
-      render(false, undefined, artChanged, artChange);
-      musicPanel.refresh(artChanged || next.folders !== previous.folders);
+        || next.loaded !== previous.loaded || missingUpdated
+        || (screenType === 'favorites' && (next.revision !== previous.revision || next.moved !== previous.moved))) {
+      // Probing a track also publishes a fresh Set. Keep cached artwork and
+      // mounted controls when the missing IDs haven't actually changed.
+      const missingChanged = missingUpdated && (next.missingFiles?.size !== previous.missingFiles?.size
+        || [...next.missingFiles].some(id => !previous.missingFiles.has(id)));
+      render(false, undefined, artChanged || missingChanged, artChange);
+      musicPanel.refresh(artChanged || missingChanged || next.folders !== previous.folders);
       if (next.loaded && !next.folders.length) {
         panelPins.clear();
         panelPlaces.clear();
