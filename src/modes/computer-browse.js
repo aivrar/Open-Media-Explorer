@@ -17,7 +17,7 @@ import { openBookReader } from './book-reader.js';
 import {
   audioLayout, booksOf, computerItemId, computerSearchHits, durationText, durationTooltip, entrySearch, episodeCode,
   episodeTitle, fileName, folderSearch, groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs,
-  movieResolution, pluralCount, searchGroups, sizeText, totalDurationText, totalLengthText,
+  movieResolution, pluralCount, searchGroups, sizeText, sortBy, totalDurationText, totalLengthText,
 } from '../lib/computer-catalog.js';
 import { bookResumeInfo, COMPUTER_MISSING_TOOLTIP, COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
@@ -28,6 +28,7 @@ import {
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
 import { AUDIO_COLUMNS, audioTableSort, computerTableSort, mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { isThumbnailFileView, mountComputerFileGrid } from './computer-file-grid.js';
+import { mountFilmShowcase, showcaseMovie } from './computer-film-showcase.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
 import { effectiveFolderYear, folderOrder, setFolderOrder, sortChildFolders } from '../lib/computer-folder-order.js';
 import { attachCollectionDrag, reorderKeyedList } from '../lib/computer-selection.js';
@@ -593,7 +594,7 @@ export function mountFolderBrowser(host, tree, folder, {
   restorePageFocus,
   kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, missing, onMissing, loadImage, tileActions,
   openBook, videoTitleSource, onRenameFolder, searchHits, fileView = 'list',
-  folderLayout = 'inline', onFolderLayoutChange,
+  folderLayout = 'inline', onFolderLayoutChange, appState, onNavigate, onAddToPlaylist,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -715,7 +716,7 @@ export function mountFolderBrowser(host, tree, folder, {
         control.addEventListener('pointerdown', () => { beforeClick = screen.location(); });
         control.addEventListener('blur', () => { beforeClick = null; });
         control.addEventListener('click', () => {
-          // List shows Compact for Inline without changing the saved grid preference.
+          // List and Showcase use Compact without changing the saved grid preference.
           if (mode === effectiveFolderLayout()) return;
           screen.setFolderLayout(mode, beforeClick ?? screen.location());
           beforeClick = null;
@@ -773,6 +774,7 @@ export function mountFolderBrowser(host, tree, folder, {
   function openDirectory(directory, index) {
     const origin = {
       part: 'folders', key: directory.key, index, filesTop: table.viewport.scrollTop,
+      filesAnchor: showcase?.captureAnchor(),
       foldersTop: strip.hidden ? grid.position() : strip.scrollTop, sort: sort.choice,
       foldersScrollLeft: strip.scrollLeft,
     };
@@ -980,7 +982,10 @@ export function mountFolderBrowser(host, tree, folder, {
   const onFilePlay = (index, entry, options, target) => openBook && !isAudioSnippet(entries[index])
     ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
     : playFolderRow(play, entries, index, currentFolder, options, isVideo || isBooks ? (sort.choice ? sort : null) : sort, target);
-  const table = useThumbnails
+  const showcase = isVideo && fileView === 'showcase' ? mountFilmShowcase(page, {
+    embedded: true, play, loadImage, offline, missing, empty, appState, onNavigate, onAddToPlaylist,
+  }) : null;
+  const table = showcase || (useThumbnails
     ? mountComputerFileGrid(page, {
       sortHost: detailHeader || null, sortBefore: layoutSwitch || playFolder || null,
       label: folder?.title || 'Folder files',
@@ -1007,7 +1012,7 @@ export function mountFolderBrowser(host, tree, folder, {
       label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline, missing, onMissing,
       // An audiobook file opens its book page, with Resume and chapters.
       onPlay: onFilePlay,
-    });
+    }));
   if (detailHeader) tagDetailActions(detailHeader, 'heroAction', {
     back, play: playFolder, shuffle: shuffleFolder, star: folderStar.button, rename: headerRename,
   });
@@ -1044,6 +1049,7 @@ export function mountFolderBrowser(host, tree, folder, {
     },
     revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
+    syncLookups: showcase?.syncLookups,
     syncShuffle() {
       syncShuffle();
       grid.syncShuffle();
@@ -1077,7 +1083,10 @@ export function mountFolderBrowser(host, tree, folder, {
     updateQuery(text, location, opts) {
       const matches = entrySearch(text, { paths: true });
       entries = currentFolder?.files || [];
-      if (matches) {
+      // Folders without direct files show recursive search results in every view.
+      if (matches && showcase && entries.length) {
+        entries = entries.filter(matches);
+      } else if (matches) {
         entries = [];
         const snippets = [];
         const all = currentFolder?.entries || currentTree.entries;
@@ -1095,8 +1104,11 @@ export function mountFolderBrowser(host, tree, folder, {
           ? !entries.some((entry) => !isAudioSnippet(entry)) : !currentFolder.trackCount;
       }
       searchingFolders = Boolean(matches) && kind === 'music' && !currentFolder;
-      const visible = searchingFolders ? foldersMatching(text) : matches ? [] : directories;
-      const mixed = Boolean(currentFolder && !searchingFolders && visible.length && entries.length);
+      const folderShowcase = showcase && currentFolder;
+      const visible = searchingFolders ? foldersMatching(text) : matches && !folderShowcase ? [] : directories;
+      // A search with no hits still needs the folder strip and a clear empty state.
+      const showFiles = Boolean(entries.length || (folderShowcase && currentFolder.files.length));
+      const mixed = Boolean(currentFolder && !searchingFolders && visible.length && showFiles);
       const effectiveLayout = effectiveFolderLayout();
       if (layoutSwitch) {
         layoutSwitch.hidden = !mixed;
@@ -1108,7 +1120,7 @@ export function mountFolderBrowser(host, tree, folder, {
       const compact = mixed && effectiveLayout === 'compact';
       const topCards = inline || compact ? [] : visible;
       grid.viewport.hidden = !topCards.length;
-      if (!useThumbnails) table.viewport.hidden = !entries.length;
+      if (!useThumbnails) table.viewport.hidden = !showFiles;
       const folderKey = location?.part === 'folders' ? location.key : null;
       const gridAnchor = !grid.viewport.hidden && location?.part !== 'files' ? location : null;
       update(grid, topCards, {
@@ -1119,11 +1131,17 @@ export function mountFolderBrowser(host, tree, folder, {
       inlineFolders = inline ? visible : [];
       const fileAnchor = location?.filesAnchor ?? (location?.part === 'files'
         || (grid.viewport.hidden && location?.part !== 'folders') ? location : null);
-      update(table, entries, {
-        top: location?.filesTop ?? location?.top, part: 'files',
-        anchorKey: fileAnchor?.anchorKey, anchorOffset: fileAnchor?.anchorOffset, anchorExact: fileAnchor?.anchorExact,
-        ...(location?.part === 'files' ? { key: location.key, index: location.index } : null),
-      }, { part: 'files', table: true, sort: sort?.choice, leading: inlineFolders });
+      if (showcase) {
+        const source = videoTitleSource?.();
+        const movies = sortBy(entries.map(entry => showcaseMovie(entry, source)), movie => movie.title);
+        showcase.update(movies, fileAnchor?.film || fileAnchor, { restoreFocus: restorePageFocus });
+      } else {
+        update(table, entries, {
+          top: location?.filesTop ?? location?.top, part: 'files',
+          anchorKey: fileAnchor?.anchorKey, anchorOffset: fileAnchor?.anchorOffset, anchorExact: fileAnchor?.anchorExact,
+          ...(location?.part === 'files' ? { key: location.key, index: location.index } : null),
+        }, { part: 'files', table: true, sort: sort?.choice, leading: inlineFolders });
+      }
       // A different layout may have saved an unrelated pixel offset. Reveal
       // the actual folder after both virtual windows have finished drawing.
       if (folderKey != null) restoreFolderFocus(folderKey);

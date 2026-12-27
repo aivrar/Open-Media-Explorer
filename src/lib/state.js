@@ -124,6 +124,7 @@ import {
 import { clearBookBookmarks } from './book-bookmarks.js';
 import { clearPartResume, removeComputerResumePaths } from './part-resume.js';
 import { clearWikipediaOverrides } from './wikipedia-overrides.js';
+import { clearFilmOverrides } from './film-overrides.js';
 import { clearFilmMetadataCache } from './film-metadata.js';
 
 export const STORAGE_KEYS = {
@@ -401,7 +402,7 @@ export function normalizeSettings(value) {
       : DEFAULT_SETTINGS.computerAudiobookView,
     checkUpdatesOnStartup: source.checkUpdatesOnStartup === true,
     computerFolderLayout: normalizeComputerFolderLayout(source.computerFolderLayout),
-    computerFileView: ['list', 'grid', 'large'].includes(source.computerFileView)
+    computerFileView: ['list', 'grid', 'large', 'showcase'].includes(source.computerFileView)
       ? source.computerFileView
       : DEFAULT_SETTINGS.computerFileView,
     computerTableColumns: normalizeComputerTableColumns(source.computerTableColumns),
@@ -1827,6 +1828,7 @@ export function clearCache() {
   clearPartResume();
   clearBookBookmarks();
   clearWikipediaOverrides({ sync: false });
+  clearFilmOverrides({ sync: false });
   emit('part-resume-cleared');
   emit('picture-settings-cleared');
   emit('favorites-cleared');

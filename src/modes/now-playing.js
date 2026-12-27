@@ -28,6 +28,7 @@ import {
   beginSeekScrub, endSeekScrub, playItem,
 } from '../lib/player.js';
 import { clearRecentPlays, getRecentPlays, onRecentPlaysChange, RECENT_PLAYS_CLEAR_FAILED, recentPlayKey } from '../lib/recent-plays.js';
+import { isContentAllowed, showExplicitContent } from '../lib/content-rating.js';
 import { cueTimingFields } from '../lib/cue-sheet.js';
 import { COMPUTER_LOCK_EVENT } from '../lib/computer-lock.js';
 import {
@@ -64,7 +65,7 @@ import {
   computerArtSource, computerArtToken, computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, invalidateExpiredArtwork, isArtworkRelayUrl, loadArtworkImage,
   playlistCoverSourceFor, resolveArtworkRelay, stationImageSourceFor, STATION_IMAGE_CLASS,
 } from '../lib/artwork.js';
-import { onStationImagesChange as appOnStationImagesChange } from '../lib/station-images.js';
+import { loadStationImages, onStationImagesChange as appOnStationImagesChange, stationImagesSnapshot } from '../lib/station-images.js';
 import { artworkInitials, initialsHue } from '../lib/initials.js';
 import {
   DEFAULT_METER_APPEARANCE, METER_BAND_OPTIONS, METER_PALETTE_OPTIONS, METER_STYLE_OPTIONS, createPlayerMeter,
@@ -463,6 +464,7 @@ function defaultDeps() {
     loadImage: loadArtworkImage,
     resolveArtwork: resolveArtworkRelay,
     customSourceFor: stationImageSourceFor,
+    loadStationImages,
     playlistCoverSourceFor,
     onStationImagesChange: appOnStationImagesChange,
     getComputerLibrary: appGetComputerLibrary,
@@ -572,11 +574,23 @@ export function mountNowPlaying(host, options = {}) {
     libraryBtn.focus();
   });
 
-  const recentItems = () => getRecentPlays({ settings: deps.getSettings(), limit: 8 });
+  function recentItems() {
+    const settings = deps.getSettings();
+    const favorites = deps.getFavorites();
+    const entries = [];
+    for (const item of getRecentPlays({ settings })) {
+      const favorite = !isComputerItem(item) && favorites.find(entry => entry.id === item.id);
+      if (!isContentAllowed(favorite, settings) || (favorite?.isExplicit && !showExplicitContent(settings))) continue;
+      entries.push({ item, favorite });
+      if (entries.length === 8) break;
+    }
+    return entries;
+  }
   const offline = (snapshot, folder) => snapshot?.folders?.some(row => row.id === folder && row.available === false);
   let recentEvents;
   let recentKey = '';
   let recentArtChange;
+  let requestedPictures = false;
   let stopLibrary;
   stops.push(() => {
     recentEvents?.abort();
@@ -586,7 +600,7 @@ export function mountNowPlaying(host, options = {}) {
   async function replay(key) {
     // Recheck the filters and the live library at activation, even if the
     // library changed between drawing a card and receiving its click.
-    const item = recentItems().find(entry => recentPlayKey(entry) === key);
+    const item = recentItems().find(entry => recentPlayKey(entry.item) === key)?.item;
     if (!item || destroyed || empty.hidden) return;
     setText(recentStatus, '');
     try {
@@ -614,32 +628,49 @@ export function mountNowPlaying(host, options = {}) {
     }
   }
 
-  async function loadRecentImage(image, item, signal) {
+  async function loadRecentImage(image, item, custom, signal) {
+    const options = { signal, attempts: 1 };
+    if (custom) {
+      try {
+        await deps.loadImage(image, custom, options);
+        if (!signal.aborted) image.classList.add(STATION_IMAGE_CLASS, 'loaded');
+        return;
+      } catch {
+        if (signal.aborted) return;
+        image.classList.remove(STATION_IMAGE_CLASS, 'loaded');
+      }
+    }
     try {
       const file = item._extra?.computer;
-      if (!file) await deps.resolveArtwork(item, { signal });
+      if (!file && item.thumbnail) await deps.resolveArtwork(item, { signal });
       if (signal.aborted) return;
       const source = file ? computerArtSource(file.id) : item.thumbnail;
-      if (source) await deps.loadImage(image, source, { signal, attempts: 1 });
-      else image.hidden = true;
+      image.hidden = !source;
+      if (source) await deps.loadImage(image, source, options);
     } catch {
       if (!signal.aborted) image.hidden = true;
     }
   }
 
-  function recentCard(item, disconnected, signal) {
+  function recentCard(item, custom, disconnected, signal) {
     const file = item._extra?.computer;
     const card = make('button', 'card np-recent-card', { type: 'button' });
     const key = recentPlayKey(item);
     card.dataset.recentId = key;
     const art = make('span', 'np-recent-art', { 'aria-hidden': 'true' }, artworkInitials(item.title));
-    art.style.setProperty('--recent-hue', initialsHue(item.title));
-    if (file?.has_cover || item.thumbnail) {
+    art.style?.setProperty?.('--recent-hue', initialsHue(item.title));
+    if (file?.has_cover || custom || item.thumbnail) {
       const image = make('img', '', { alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
-      image.addEventListener('error', () => { image.hidden = true; }, { signal });
+      image.addEventListener('error', () => {
+        image.hidden = true;
+        if (image.classList.contains(STATION_IMAGE_CLASS)) {
+          image.classList.remove(STATION_IMAGE_CLASS, 'loaded');
+          void loadRecentImage(image, item, '', signal);
+        }
+      }, { signal });
       append(art, image);
       // Cached Computer artwork needs a connected image and a control session.
-      queueMicrotask(() => { if (!signal.aborted) void loadRecentImage(image, item, signal); });
+      queueMicrotask(() => { if (!signal.aborted) void loadRecentImage(image, item, custom, signal); });
     }
     const source = getSourceLabel(item.source);
     const body = append(make('span', 'np-recent-body'),
@@ -653,7 +684,23 @@ export function mountNowPlaying(host, options = {}) {
 
   function syncRecent() {
     if (destroyed) return;
-    const items = empty.hidden ? [] : recentItems();
+    const entries = empty.hidden ? [] : recentItems();
+    const items = entries.map(entry => entry.item);
+    const online = items.some(item => !isComputerItem(item));
+    if (online && !requestedPictures && !stationImagesSnapshot().loaded) {
+      requestedPictures = true;
+      void deps.loadStationImages().catch(() => {});
+    }
+    // Look up pictures under the favorite's current and original names. Only
+    // change the detached card copy, leaving replay and the saved item alone.
+    const names = online && deps.favoriteNames();
+    const pictures = entries.map(({ item, favorite }) => {
+      if (isComputerItem(item)) return '';
+      const shown = favorite ? withFavoriteName(favorite, names) : item;
+      item.title = shown.title;
+      item.thumbnail = shown.thumbnail || item.thumbnail;
+      return deps.customSourceFor(shown);
+    });
     const localCards = items.some(isComputerItem);
     const watchLibrary = localCards || isComputerItem(current);
     const snapshot = watchLibrary ? deps.getComputerLibrary?.() : null;
@@ -687,7 +734,7 @@ export function mountNowPlaying(host, options = {}) {
     const changed = artChange !== recentArtChange && items.some(item =>
       isComputerItem(item) && artChange?.ids?.has(item._extra.computer.id));
     recentArtChange = artChange;
-    const key = items.length ? JSON.stringify([snapshot?.artGeneration, disconnected, items.map(item => {
+    const key = items.length ? JSON.stringify([snapshot?.artGeneration, disconnected, pictures, items.map(item => {
       const file = item._extra?.computer;
       return [recentPlayKey(item), item.title, item.subtitle, kindText(item), item.source, item.thumbnail,
         file?.cuePerformer, file?.artist, file?.has_cover, file && computerArtToken(computerArtSource(file.id))];
@@ -698,7 +745,7 @@ export function mountNowPlaying(host, options = {}) {
     recentEvents?.abort();
     recentEvents = items.length ? new AbortController() : null;
     setText(recentStatus, '');
-    const cards = items.map((item, i) => recentCard(item, disconnected[i], recentEvents.signal));
+    const cards = items.map((item, i) => recentCard(item, pictures[i], disconnected[i], recentEvents.signal));
     recentGrid.replaceChildren(...cards);
     if (focused && !empty.hidden) (cards.find(card => card.dataset.recentId === focused) || libraryBtn).focus();
   }
@@ -2945,7 +2992,9 @@ export function mountNowPlaying(host, options = {}) {
     if (isComputerItem(current)) renderFacts(view().rows);
   });
   const stopPictures = deps.onStationImagesChange?.(() => {
-    if (!destroyed) syncPicture(activeItem());
+    if (destroyed) return;
+    syncPicture(activeItem());
+    if (!empty.hidden) syncRecent();
   });
   if (typeof stopPictures === 'function') stops.push(stopPictures);
   if (typeof deps.subscribeBrowserState === 'function') {

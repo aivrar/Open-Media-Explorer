@@ -42,6 +42,7 @@ PROFILE_TRANSFER_KEYS = frozenset({
     "worldmedia.computerfoldernames.v1",  # Custom display names for Computer folders
     "worldmedia.computerFolderOrder.v1",  # Private Computer folder years and ordering
     "worldmedia.wikipediaoverrides.v1",  # Wikipedia articles chosen in Now Playing (src/lib/wikipedia-overrides.js)
+    "worldmedia.filmoverrides.v1",  # Film articles and manual details (src/lib/film-overrides.js)
 })
 # Releases up to 0.1.8 know only these keys, and they treat a profile file that
 # holds any other key as unreadable: the whole file, favorites included. So the

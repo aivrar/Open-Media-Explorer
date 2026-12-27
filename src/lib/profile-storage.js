@@ -29,6 +29,7 @@ export const PROFILE_STORAGE_KEYS = Object.freeze([
   'worldmedia.computerfoldernames.v1', // Custom display names for Computer folders
   'worldmedia.computerFolderOrder.v1', // Private Computer folder years and ordering
   'worldmedia.wikipediaoverrides.v1', // Wikipedia articles chosen in Now Playing (lib/wikipedia-overrides.js)
+  'worldmedia.filmoverrides.v1', // Film articles and manual details (lib/film-overrides.js)
 ]);
 
 export const MAX_PROFILE_BYTES = 2 * 1024 * 1024;

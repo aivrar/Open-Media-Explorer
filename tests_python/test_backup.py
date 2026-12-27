@@ -95,6 +95,19 @@ class BackupExportTests(unittest.TestCase):
 
 
 class BackupContentsTests(BackupTestCase):
+    def test_manual_film_info_round_trips_in_extra_profile_only(self) -> None:
+        key = "worldmedia.filmoverrides.v1"
+        edits = json.dumps({"v": 1, "items": {"computer:42": {"genres": ["Drama"], "synopsis": "Local"}}})
+        save_profile_transfer({"worldmedia.favorites.v1": "[]", key: edits}, self.paths)
+        _, archive = self.backup()
+        main = json.loads(self.text(archive, DATA + "profile-preferences.json"))["values"]
+        extra = json.loads(self.text(archive, DATA + "profile-preferences-extra.json"))["values"]
+        self.assertNotIn(key, main)
+        self.assertEqual(extra[key], edits)
+        save_profile_transfer({**main, **extra}, self.paths)
+        restored = json.loads((self.state / "profile-preferences-extra.json").read_text(encoding="utf-8"))
+        self.assertEqual(restored["values"][key], edits)
+
     def test_placeholder_round_trips_in_profile_but_is_skipped_in_favorite_playlist(self) -> None:
         key = 'worldmedia.favorites.v1'
         pending = favorite(id='pack:pending', title='Needs a URL', stream_url='', streamUrl='', needsUrl=True)

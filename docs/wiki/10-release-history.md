@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.106 (2026-12-27)
+
+**Custom IPTV Art in Recently Played, Click-and-Drag A–Z Scrubbing, Per-Folder Film Showcase Icon & Manual Film Info Editor (Discussion #9):**
+Updated **Recently Played** cards in empty **Now Playing** to display custom user-assigned IPTV and radio station images (`stationImageSourceFor`, hydrating on startup, reacting live to replacements/removals, and enforcing the explicit-content policy against live favorites). Upgraded **Film showcase**'s `# A–Z` bar with smooth horizontal click-and-drag scrubbing (`nearestAlphaLetter`), a floating letter callout bubble, `>= 24×24px` accessible touch targets with full `#`–`Z` drag reach on narrow screens, and keyboard focus reveal. Added a 4th **Film showcase** icon (`data-file-view="showcase"`) to the right-side Videos file view switcher so any folder (including recursive folder searches and **All videos**) can switch into Showcase per folder while preserving breadcrumbs and navigable subfolders. Added an inline **`Edit info`** editor to Film Showcase supporting exact English Wikipedia URL/title lookup (with Wikidata credits and case-sensitive exact-title caching), clickable Genre bubbles + custom genres (including persisting empty `genres: []`), manual Synopsis/Director/Cast/Rating/IMDb editing stored in profile-backed `worldmedia.filmoverrides.v1`, immediate Genre filter updates, and **`Reset to auto`**.
+[Release notes](../RELEASE_NOTES_0.2.106.md)
+
 ## v0.2.105 (2026-12-27)
 
 **Live MPV LED Audio Bars & Visualizer + Dedicated Local Film Showcase View (Issue #10 & Discussion #9):**

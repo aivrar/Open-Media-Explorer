@@ -1,14 +1,26 @@
-import { computerItemId, computerSortName, durationText, movieCodec, movieResolution, sizeText } from '../lib/computer-catalog.js';
+import { computerItemId, computerSortName, durationText, movieCodec, movieResolution, sizeText, videoTitle } from '../lib/computer-catalog.js';
 import { computerVideoResume } from '../lib/computer-play.js';
 import { attachCollectionDrag } from '../lib/computer-selection.js';
-import { fetchFilmMetadata, getCachedFilmMetadata, localFilmGenres } from '../lib/film-metadata.js';
+import {
+  fetchFilmMetadata, filmLookupsEnabled, getCachedFilmMetadata, localFilmGenres, resolveFilmDisplayMetadata,
+} from '../lib/film-metadata.js';
+import { filmOverrideSnapshot, getFilmOverride } from '../lib/film-overrides.js';
+import { createFilmEditor } from './computer-film-editor.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
 import { getState, subscribe } from '../lib/state.js';
 import { computerCover, offlineBadge } from './computer-albums.js';
-import { ALPHA_LETTERS, alphaIndex } from './computer-alpha-scrubber.js';
+import { ALPHA_LETTERS, alphaIndex, nearestAlphaLetter } from './computer-alpha-scrubber.js';
 import { computerFileStar } from './computer-star.js';
 
 const facts = (...parts) => parts.filter(Boolean).join(' · ');
+
+// File views include episodes too. computerCover resolves posters by artEntryId.
+export function showcaseMovie(entry, titleSource) {
+  return {
+    key: entry.id, title: videoTitle(entry, { titleSource }), entry,
+    artEntryId: entry.id, cover: entry.cover, error: entry.error,
+  };
+}
 
 function runtime(entry) {
   if (!(entry.duration > 0)) return '';
@@ -19,6 +31,7 @@ function runtime(entry) {
 
 export function mountFilmShowcase(host, {
   play, loadImage, offline, missing, empty, onNavigate, onAddToPlaylist, folderDisplayName, appState = getState,
+  embedded = false, fileView,
 }) {
   const doc = host.ownerDocument;
   const lifetime = new AbortController();
@@ -37,10 +50,12 @@ export function mountFilmShowcase(host, {
   }
   const root = node('div');
   root.className = 'computer-showcase';
+  if (embedded) root.classList.add('computer-folder-files', 'is-embedded');
   const detail = node('section', 'detail');
   const main = node('div', 'main');
   const header = node('div', 'header');
   const trail = node('span', 'trail');
+  trail.hidden = embedded;
   const clear = button('', () => selectGenre(''), 'filter');
   clear.setAttribute('aria-label', 'Clear genre filter');
   const status = node('span', 'status');
@@ -64,8 +79,14 @@ export function mountFilmShowcase(host, {
   const az = button('A–Z', () => selectGenre('', false));
   const genreMode = button('Genre', () => selectGenre(filter));
   modes.append(az, genreMode);
+  const strip = node('div', 'strip');
   const choices = node('div', 'choices');
-  bar.append(modes, choices);
+  const callout = node('span', 'callout');
+  callout.setAttribute('aria-hidden', 'true');
+  callout.hidden = true;
+  // Keep the callout outside the scrollable strip's clipping area.
+  strip.append(choices, callout);
+  bar.append(modes, strip);
   main.append(header, stage, caption, bar);
   const blank = node('div', 'empty');
   root.append(detail, main, blank);
@@ -82,7 +103,103 @@ export function mountFilmShowcase(host, {
   const counts = new Map();
   const genres = new Map();
   const slots = new Map();
-  const letterButtons = ALPHA_LETTERS.map((letter, i) => button(letter, () => move(letters.first[i])));
+  let drag;
+  let suppressClick = false;
+  const letterButtons = ALPHA_LETTERS.map((letter, i) => {
+    const el = button(letter, event => {
+      // A pointer press already navigated. Native keyboard activation has detail 0.
+      if (!suppressClick || event.detail === 0) move(letters.first[i]);
+      suppressClick = false;
+    });
+    el.dataset.letter = String(i);
+    return el;
+  });
+
+  function revealLetter(i, offset = choices.scrollLeft || 0) {
+    const viewport = drag?.rect?.width ?? choices.getBoundingClientRect?.()?.width;
+    const width = choices.scrollWidth;
+    if (i == null || !(viewport > 0 && width > viewport)) return;
+    const cell = width / letterButtons.length;
+    // Keep the entire button visible, moving only the strip.
+    const next = Math.max((i + 1) * cell - viewport, Math.min(i * cell, offset));
+    if (next !== choices.scrollLeft) choices.scrollLeft = next;
+  }
+
+  function scrub(event) {
+    if (!drag || drag.id !== event.pointerId) return;
+    const { rect, startX, startScroll } = drag;
+    const count = letterButtons.length;
+    const width = Math.max(rect?.width || 0, choices.scrollWidth || 0);
+    let offset = startScroll;
+    const overflow = rect?.width > 0 && width > rect.width;
+    if (event.type === 'pointermove' && overflow) {
+      // Anchor at the exact press, then use the remaining travel to reach either end.
+      const dx = event.clientX - startX;
+      const toEdge = dx < 0 ? startX - rect.left : rect.left + rect.width - startX;
+      const end = dx < 0 ? 0 : width - rect.width;
+      if (dx) offset += (end - startScroll) * Math.min(1, Math.abs(dx) / toEdge);
+    }
+    const bucket = rect?.width > 0
+      ? Math.max(0, Math.min(count - 1, Math.floor((event.clientX - rect.left + offset) * count / width)))
+      : Number(event.target.dataset?.letter);
+    if (!Number.isInteger(bucket) || (!overflow && bucket === drag.bucket)) return;
+    if (bucket !== drag.bucket) {
+      const direction = drag.bucket == null ? 0 : Math.sign(bucket - drag.bucket);
+      drag.bucket = bucket;
+      drag.target = nearestAlphaLetter(letters.first, bucket, direction);
+    }
+    const { target } = drag;
+    if (target < 0) return;
+    if (overflow) revealLetter(target, offset);
+    const center = (target + .5) * width / count - (choices.scrollLeft || 0);
+    move(letters.first[target]);
+    callout.textContent = ALPHA_LETTERS[target];
+    callout.style.left = `clamp(20px, ${center}px, 100% - 20px)`;
+    callout.hidden = false;
+  }
+
+  function endScrub(event) {
+    if (!drag || (event && drag.id !== event.pointerId)) return;
+    const { id } = drag;
+    drag = null;
+    callout.hidden = true;
+    choices.classList.remove('is-scrubbing');
+    if (event?.type === 'pointerup') {
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
+    }
+    try { choices.releasePointerCapture?.(id); } catch { /* Already released. */ }
+  }
+
+  choices.addEventListener('pointerdown', event => {
+    if (byGenre || drag || event.isPrimary === false || (event.button != null && event.button !== 0)) return;
+    event.preventDefault();
+    drag = {
+      id: event.pointerId, rect: choices.getBoundingClientRect?.(),
+      startX: event.clientX, startScroll: choices.scrollLeft || 0,
+    };
+    try { choices.setPointerCapture?.(event.pointerId); } catch { /* Still usable inside the strip. */ }
+    choices.classList.add('is-scrubbing');
+    scrub(event);
+  }, { signal });
+  choices.addEventListener('pointermove', scrub, { signal });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    choices.addEventListener(type, endScrub, { signal });
+  }
+  choices.addEventListener('keydown', event => {
+    if (byGenre || event.altKey || event.ctrlKey || event.metaKey) return;
+    const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    let i = letterButtons.indexOf(event.target);
+    if (i < 0) i = letters.buckets[index];
+    do { i += step; } while (letterButtons[i]?.disabled);
+    if (letterButtons[i]) {
+      move(letters.first[i]);
+      revealLetter(i);
+      letterButtons[i].focus({ preventScroll: true });
+    }
+  }, { signal });
 
   function replaceGenreButtons(container, buttons) {
     const focused = container.contains(doc.activeElement) ? doc.activeElement.dataset.genre : undefined;
@@ -94,6 +211,7 @@ export function mountFilmShowcase(host, {
   }
 
   function drawBar() {
+    endScrub();
     az.setAttribute('aria-pressed', String(!byGenre));
     genreMode.setAttribute('aria-pressed', String(byGenre));
     choices.classList.toggle('is-genres', byGenre);
@@ -113,10 +231,12 @@ export function mountFilmShowcase(host, {
 
   function highlightLetter() {
     if (byGenre) return;
+    const active = letters.buckets[index];
     letterButtons.forEach((el, i) => {
       el.disabled = letters.first[i] < 0;
-      el.setAttribute('aria-pressed', String(letters.buckets[index] === i));
+      el.setAttribute('aria-pressed', String(active === i));
     });
+    if (!drag) revealLetter(active);
   }
 
   function selectGenre(name, showGenres = true) {
@@ -131,12 +251,12 @@ export function mountFilmShowcase(host, {
     if (restoreFocus) selected?.center.focus?.({ preventScroll: true });
   }
 
-  function applyFilter(key, previous = location()) {
+  function applyFilter(key, previous = location(), refresh) {
     list = filter ? all.filter(movie => genres.get(movie).has(filter)) : all;
     index = key == null ? 0 : Math.max(0, list.findIndex(movie => movie.key === key));
     letters = alphaIndex(list, movie => computerSortName(movie.title));
     drawBar();
-    render(previous?.key === list[index]?.key ? previous?.detailScrollTop : 0);
+    render(previous?.key === list[index]?.key ? previous?.detailScrollTop : 0, refresh);
   }
 
   function addGenres(movie, names) {
@@ -231,6 +351,7 @@ export function mountFilmShowcase(host, {
 
   function releaseSelection() {
     if (!selected) return;
+    selected.editor?.destroy();
     selected.controller.abort();
     selected.mini.dispose();
     selected.detachDrag?.();
@@ -241,6 +362,7 @@ export function mountFilmShowcase(host, {
 
   function showMetadata(view, data, message) {
     const { movie, links, pills, info } = view;
+    view.data = data;
     links.replaceChildren();
     for (const [name, url] of [['Wikipedia', data?.wikiUrl], ['IMDb', data?.imdbUrl]]) {
       if (!url) continue;
@@ -259,7 +381,8 @@ export function mountFilmShowcase(host, {
       return pill;
     }));
     info.replaceChildren();
-    if (data?.description && data.description !== data.synopsis) info.append(node('p', 'description', data.description));
+    const description = data?.tagline || data?.description;
+    if (description && description !== data.synopsis) info.append(node('p', 'description', description));
     info.append(node('h3', '', 'Synopsis'), node('p', 'synopsis', data?.synopsis || message));
     for (const [title, names] of [['Director', data?.directors], ['Cast', data?.cast]]) {
       if (!names?.length) continue;
@@ -269,33 +392,77 @@ export function mountFilmShowcase(host, {
     }
   }
 
-  function lookupsEnabled() {
-    const settings = appState().settings;
-    return settings?.nowPlayingWikipedia !== false && settings?.wikipedia !== false;
+  const lookupsEnabled = () => filmLookupsEnabled(appState().settings);
+
+  function indexGenres() {
+    const overrideFor = filmOverrideSnapshot();
+    const enabled = lookupsEnabled();
+    counts.clear();
+    genres.clear();
+    for (const movie of all) {
+      const override = overrideFor(movie);
+      genres.set(movie, new Set());
+      addGenres(movie, localFilmGenres(movie, override));
+      if (enabled && !Array.isArray(override?.genres)) {
+        addGenres(movie, getCachedFilmMetadata(movie, { touch: false, override })?.genres || []);
+      }
+    }
   }
 
-  async function lookup(view) {
+  function toggleEditor(view) {
+    if (!view || selected !== view) return;
+    const { edit, movie, info, pills } = view;
+    if (view.editor) {
+      view.editor.destroy();
+      view.editor = null;
+      info.hidden = pills.hidden = false;
+      edit.setAttribute('aria-expanded', 'false');
+      edit.focus();
+      return;
+    }
+    view.editor = createFilmEditor({
+      movie, data: view.data, genres: genres.get(movie), node, button,
+      cancel: () => toggleEditor(view),
+      saved(preview, retryMiss) {
+        if (selected !== view) return;
+        indexGenres();
+        // Keep the edited film selected even when its last matching tag was removed.
+        if (filter && !genres.get(movie).has(filter)) filter = '';
+        applyFilter(movie.key, null, { preview, retryMiss });
+        selected?.edit.focus();
+      },
+    });
+    info.hidden = pills.hidden = true;
+    edit.setAttribute('aria-expanded', 'true');
+    detail.insertBefore(view.editor.panel, pills);
+    view.editor.focus();
+  }
+
+  async function lookup(view, { preview, retryMiss } = {}) {
     const { movie, controller } = view;
     const enabled = lookupsEnabled();
     view.enabled = enabled;
-    const hit = getCachedFilmMetadata(movie);
+    const override = getFilmOverride(movie);
+    const hit = preview || (enabled && getCachedFilmMetadata(movie, { override }));
+    const local = resolveFilmDisplayMetadata(movie, hit || null, override);
+    const emptyMessage = 'No Wikipedia details found for this film. Use Edit info to link a Wikipedia article or enter details manually.';
     if (hit || !enabled) {
-      showMetadata(view, hit, 'Wikipedia lookups are off. You can enable them in Settings.');
+      showMetadata(view, local, enabled ? emptyMessage : 'Wikipedia lookups are off. Use Edit info to enter details manually.');
       return;
     }
-    showMetadata(view, null, 'Looking up this film…');
+    showMetadata(view, local, 'Looking up this film…');
     view.info.setAttribute('aria-busy', 'true');
     try {
-      const data = await fetchFilmMetadata(movie, { signal: controller.signal, enabled });
-      if (!controller.signal.aborted) showMetadata(view, data, 'No matching film found on Wikipedia.');
+      const data = await fetchFilmMetadata(movie, { signal: controller.signal, enabled, retryMiss });
+      if (!controller.signal.aborted) showMetadata(view, data, emptyMessage);
     } catch {
-      if (!controller.signal.aborted) showMetadata(view, null, 'Couldn’t load the synopsis. Check your connection and try again.');
+      if (!controller.signal.aborted) showMetadata(view, local, 'Couldn’t load the synopsis. Try again or use Edit info to add details.');
     } finally {
       view.info.removeAttribute('aria-busy');
     }
   }
 
-  function render(scrollTop = 0) {
+  function render(scrollTop = 0, refresh) {
     releaseSelection();
     const movie = list[index];
     detail.hidden = main.hidden = !movie;
@@ -304,7 +471,8 @@ export function mountFilmShowcase(host, {
     detail.replaceChildren();
     blank.replaceChildren();
     if (!movie) {
-      blank.append(node('p', '', filter ? 'No matching movies in ' + filter + '.' : empty('movies')));
+      const noun = embedded || fileView === 'showcase' ? 'videos' : 'movies';
+      blank.append(node('p', '', filter ? 'No matching movies in ' + filter + '.' : empty(noun)));
       if (filter) blank.append(button('Clear genre filter', () => selectGenre(''), 'filter'));
       return;
     }
@@ -365,18 +533,24 @@ export function mountFilmShowcase(host, {
       add.disabled = unavailable;
       actions.append(add);
     }
+    const edit = button('Edit info', () => toggleEditor(view));
+    edit.className = 'btn';
+    edit.dataset.showcaseAction = 'edit';
+    edit.setAttribute('aria-expanded', 'false');
+    actions.append(edit);
     const pills = node('div', 'genres');
     const info = node('div', 'info');
     const footer = node('div', 'path', path);
     footer.title = path;
     detail.append(top, actions, pills, info, footer);
-    selected = {
-      movie, center, resume, overlay, mini, star, unavailable, actions, playButton, links, pills, info,
+    const view = {
+      edit, movie, center, resume, overlay, mini, star, unavailable, actions, playButton, links, pills, info,
       controller: new AbortController(), detachDrag: unavailable ? null : attachCollectionDrag(center, () => movie),
     };
+    selected = view;
     markFavorites();
     syncResume();
-    void lookup(selected);
+    void lookup(view, refresh);
     detail.scrollTop = scrollTop;
   }
 
@@ -416,24 +590,23 @@ export function mountFilmShowcase(host, {
 
   return {
     location,
+    viewport: root,
+    focus: () => selected?.center.focus({ preventScroll: true }),
+    focusedRow: () => selected && root.contains(doc.activeElement) ? { key: selected.movie.key, index } : null,
+    captureAnchor: () => selected && { anchorKey: selected.movie.key, film: location() },
+    revealEntry: id => move(list.findIndex(movie => movie.key === id)),
     update(entries, saved, { reset = false, restoreFocus = false } = {}) {
       const previousKey = list[index]?.key;
       const current = location();
       const previous = saved?.showcase ? saved : current;
       const { key: focusKey, focusedAction, focusedGenre } = restoreFocus ? previous : current;
-      const key = saved?.key ?? (!reset ? previousKey : null);
+      const key = saved?.key ?? saved?.anchorKey ?? (!reset ? previousKey : null);
       if (saved?.showcase) {
         filter = saved.filter;
         byGenre = saved.byGenre;
       }
       all = entries;
-      counts.clear();
-      genres.clear();
-      for (const movie of all) {
-        genres.set(movie, new Set());
-        addGenres(movie, localFilmGenres(movie));
-        addGenres(movie, getCachedFilmMetadata(movie, { touch: false })?.genres || []);
-      }
+      indexGenres();
       applyFilter(key, reset ? null : previous);
       if (!reset && selected && focusKey === selected.movie.key && (focusedAction || focusedGenre)) {
         const { actions, links, pills, playButton } = selected;
@@ -447,9 +620,14 @@ export function mountFilmShowcase(host, {
     markFavorites,
     markPlaying: () => syncResume(),
     syncLookups() {
-      if (selected && selected.enabled !== lookupsEnabled()) render(detail.scrollTop);
+      if (selected && selected.enabled !== lookupsEnabled()) {
+        indexGenres();
+        if (filter && !genres.get(selected.movie).has(filter)) filter = '';
+        applyFilter(selected.movie.key);
+      }
     },
     destroy() {
+      endScrub();
       lifetime.abort();
       stopResume();
       stopStarting();

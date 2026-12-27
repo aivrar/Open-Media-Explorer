@@ -332,6 +332,8 @@
   font-weight: 700;
 }
 .np-recent-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.np-recent-art img.is-station-image.loaded { object-fit: contain; }
+.np-recent-art:has(> img.is-station-image.loaded) { background: transparent; color: transparent; }
 .np-recent-body {
   display: flex;
   flex-direction: column;

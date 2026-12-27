@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.105. Learn to install the app, browse ten public sources,
+It covers version 0.2.106. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,21 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.105
+## New in 0.2.16 to 0.2.106
+
+- **Custom IPTV Art in Recently Played, Click-and-Drag A–Z Scrubbing, Per-Folder Film Showcase & Manual Film Info Editor (v0.2.106):**
+  **Recently Played** cards in empty **Now Playing** now display user-assigned
+  custom IPTV and radio station pictures (hydrating on startup and reacting live
+  to changes while respecting the explicit-content filter). **Film showcase**
+  now supports click-and-drag alphabetical scrubbing across `# A–Z` with a live
+  floating callout bubble and accessible narrow-width touch dragging, and is now
+  available per folder via a 4th **Film showcase** icon on the right-side Videos
+  view switcher so any folder keeps its breadcrumbs and subfolders navigable
+  without mixing music videos and movies. Every film card also includes an
+  inline **Edit info** panel where you can link a custom English **Wikipedia**
+  article (auto-pulling Wikidata credits) and/or click **Genre bubbles** and
+  manually enter **Synopsis**, **Director(s)**, **Cast**, **Rating**, and
+  **IMDb** links (saved with your profile and resettable to automatic anytime).
 
 - **Live MPV LED Audio Bars & Local Film Showcase View (v0.2.105):**
   Wired Windows WASAPI Process Loopback capture directly to native embedded

@@ -45,7 +45,7 @@ import {
 } from './computer-browse.js';
 import { ALPHA_MIN_ITEMS, mountAlphaScrubber } from './computer-alpha-scrubber.js';
 import { mountComputerFavorites } from './computer-favorites.js';
-import { mountFilmShowcase } from './computer-film-showcase.js';
+import { mountFilmShowcase, showcaseMovie } from './computer-film-showcase.js';
 import { mountComputerFolders } from './computer-folders.js';
 import { mountComputerMusicPanel } from './computer-music-panel.js';
 import { toggleFocusedComputerFavorite } from './computer-star.js';
@@ -69,6 +69,7 @@ const AVAILABILITY_POLL_MS = 8_000;
 const AVAILABILITY_MIN_GAP_MS = 1_000;
 const isSong = (entry) => entry.kind === 'audio' && !isAudiobook(entry) && !isAudioSnippet(entry);
 const videoViews = [['movies', 'Movies'], ['showcase', 'Film showcase'], ['shows', 'Shows'], ['videos', 'All videos'], ['folders', 'Folders']];
+const fileViews = [...COMPUTER_FILE_VIEWS, ['showcase', 'Film showcase', 'Film showcase view']];
 const videoTitleViews = [['metadata', 'Titles: Metadata'], ['filename', 'Titles: File name']];
 const bookViews = [['books', 'Books'], ['authors', 'Authors'], ['genres', 'Genres'], ['folders', 'Folders']];
 const bookSorts = [
@@ -301,7 +302,7 @@ export function renderComputer(host, deps = {}) {
   }
   preferences.videoTitles = videoTitleSource(initialSettings);
   preferences.folderLayout = normalizeComputerFolderLayout(initialSettings.computerFolderLayout);
-  preferences.fileView = ['list', 'grid', 'large'].includes(initialSettings.computerFileView)
+  preferences.fileView = fileViews.some(([mode]) => mode === initialSettings.computerFileView)
     ? initialSettings.computerFileView : 'list';
   const playlistWriter = { appState, onError: toast };
   ensureComputerSessionPlaylists(
@@ -608,6 +609,14 @@ export function renderComputer(host, deps = {}) {
     svg.setAttribute('height', '16');
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('fill', 'currentColor');
+    if (mode === 'showcase') {
+      const frame = doc.createElementNS?.(ns, 'path') || doc.createElement('path');
+      frame.setAttribute('fill-rule', 'evenodd');
+      frame.setAttribute('d', 'M0 1h16v14H0z M3 4h10v8H3z M6 5l5 3-5 3z '
+        + 'M2 2h2v1H2z M7 2h2v1H7z M12 2h2v1h-2z M2 13h2v1H2z M7 13h2v1H7z M12 13h2v1h-2z');
+      svg.append(frame);
+      return svg;
+    }
     const offsets = mode === 'grid' ? [1, 6, 11] : [1, 9];
     const size = mode === 'grid' ? 4 : 6;
     const boxes = mode === 'list'
@@ -627,18 +636,29 @@ export function renderComputer(host, deps = {}) {
 
   function supportsFileView() {
     if (content.hidden) return false;
+    if (preferences.kind === 'videos' && screenType === 'folder') {
+      return Boolean(mounted?.item?.files.length || screen?.hasFiles?.());
+    }
     if (screenType === 'songs' || screenType === 'videos' || screenType === 'folder'
       || screenType === 'album' || screenType === 'artist' || screenType === 'show'
       || screenType === 'favorites') return true;
     return screenType === 'folders' && !tilesUsePanel && Boolean(screen?.hasFiles?.());
   }
 
+  function supportsShowcase() {
+    return preferences.kind === 'videos' && ['videos', 'folders', 'folder'].includes(screenType);
+  }
+
+  function effectiveFileView() {
+    return preferences.fileView === 'showcase' && !supportsShowcase() ? 'list' : preferences.fileView;
+  }
+
   const fileViewSwitch = element('div', 'computer-file-view-switch');
   fileViewSwitch.setAttribute('role', 'group');
   fileViewSwitch.setAttribute('aria-label', 'File view');
   fileViewSwitch.hidden = true;
-  const fileViewButtons = COMPUTER_FILE_VIEWS.map(([mode, , title]) => {
-    const btn = element('button', 'computer-file-view-btn');
+  const fileViewButtons = fileViews.map(([mode, , title]) => {
+    const btn = element('button', mode === 'showcase' ? 'computer-showcase-view-btn' : 'computer-file-view-btn');
     btn.type = 'button';
     if (btn.dataset) btn.dataset.fileView = mode;
     btn.setAttribute('data-file-view', mode);
@@ -659,12 +679,13 @@ export function renderComputer(host, deps = {}) {
   function syncFileViewSwitch() {
     fileViewSwitch.hidden = !supportsFileView();
     for (const [mode, btn] of fileViewButtons) {
-      btn.setAttribute('aria-pressed', String(preferences.fileView === mode));
+      btn.hidden = mode === 'showcase' && !supportsShowcase();
+      btn.setAttribute('aria-pressed', String(effectiveFileView() === mode));
     }
   }
 
   function setFileView(next, location) {
-    if (!COMPUTER_FILE_VIEWS.some(([mode]) => mode === next) || preferences.fileView === next) return;
+    if (next === effectiveFileView() || (next === 'showcase' && !supportsShowcase())) return;
     const raw = location || screenLocation() || {};
     // Folder focus and the file viewport can belong to separate lists.
     // Inline cards use a prefixed key that a list of file rows cannot resolve.
@@ -674,7 +695,7 @@ export function renderComputer(host, deps = {}) {
     const key = !part || raw.part === part ? raw.key : null;
     let anchorKey = origin?.anchorKey;
     let folderKey = raw.part === 'folders' && raw.key ? raw.key : null;
-    if (next === 'list' && typeof anchorKey === 'string' && anchorKey.startsWith('folder:')) {
+    if (!isThumbnailFileView(next) && typeof anchorKey === 'string' && anchorKey.startsWith('folder:')) {
       if (key == null) folderKey ??= anchorKey;
       anchorKey = key;
     }
@@ -1061,6 +1082,7 @@ export function renderComputer(host, deps = {}) {
     if (preferences.videoTitles === next) return;
     preferences.videoTitles = next;
     delete catalog.movies;
+    delete catalog.showcaseVideos;
     delete catalog.movieOverview;
     delete catalog.shows;
     sortedLists = new WeakMap();
@@ -2535,7 +2557,9 @@ export function renderComputer(host, deps = {}) {
       onBack: back, open, play: playFrom, loadImage, currentId, technical,
       windowOptions: geometry, query, empty: emptyMessage, offline, onOffline, missing, onMissing,
       onNavigate: invalidatePlayFeedback,
-      fileView: preferences.fileView,
+      fileView: effectiveFileView(),
+      appState, folderDisplayName,
+      onAddToPlaylist: movie => addToLatestPlaylist(collectionDragPayload(movie)),
       tileActions: usePanel ? musicPanel.tileActions(type) : undefined,
     };
 
@@ -2577,13 +2601,26 @@ export function renderComputer(host, deps = {}) {
       return;
     }
 
+    if (type === 'showcase' || (type === 'videos' && options.fileView === 'showcase')) {
+      const movies = type === 'showcase' ? collection('movies')
+        : catalog.showcaseVideos ||= videos.map(entry => showcaseMovie(entry, preferences.videoTitles));
+      const entries = filteredList(movies, movieSorts[0], movie => movie.title, false, false, movie => movie.entry).entries;
+      screen ||= mountFilmShowcase(results, options);
+      if (screen.entries !== entries || force || artChange || saved || resetScroll) {
+        screen.entries = entries;
+        screen.update(entries, saved, { reset: resetScroll, restoreFocus: restorePageFocus });
+      }
+      summary.textContent = '';
+      return;
+    }
+
     if (type === 'songs' || type === 'videos') {
       const columns = type === 'songs' ? SONG_COLUMNS : videoTableColumns;
       const choice = preferences[type];
       const column = sortColumns[type][choice.column];
       const list = filteredList(type === 'songs' ? music : videos, choice, column.sortKey || column.key, column.numeric);
       const { entries } = list;
-      const useThumbnails = isThumbnailFileView(preferences.fileView);
+      const useThumbnails = isThumbnailFileView(options.fileView);
       const playQueue = (index, _entry, opts, target) => playFrom(
         screen.entries,
         index,
@@ -2600,7 +2637,7 @@ export function renderComputer(host, deps = {}) {
             ...options,
             sortHost: toolbar, sortBefore: fileViewSwitch,
             label: type === 'songs' ? 'Songs' : 'Videos',
-            viewMode: preferences.fileView,
+            viewMode: options.fileView,
             isVideo: type === 'videos',
             videoTitleSource: type === 'videos' ? videoTitleOf : undefined,
             sortColumns: sortColumns[type],
@@ -2637,28 +2674,12 @@ export function renderComputer(host, deps = {}) {
       return;
     }
 
-    if (type === 'showcase') {
-      const entries = filteredList(collection('movies'), movieSorts[0], movie => movie.title,
-        false, false, movie => movie.entry).entries;
-      screen ||= mountFilmShowcase(results, {
-        ...options, appState, folderDisplayName,
-        onAddToPlaylist: movie => addToLatestPlaylist(collectionDragPayload(movie)),
-      });
-      if (screen.entries !== entries || force || artChange || saved || resetScroll) {
-        screen.entries = entries;
-        screen.update(entries, saved, { reset: resetScroll, restoreFocus: restorePageFocus });
-      }
-      summary.textContent = '';
-      return;
-    }
-
     if (type === 'movies') {
       const choice = movieSorts[preferences.movieSort];
       const entries = filteredList(collection(type), choice, (movie) => movie[choice[1]] ?? movie.entry[choice[1]],
         choice[2], false, (movie) => movie.entry).entries;
       screen ||= mountMovies(results, {
         ...options, overview: movieOverview,
-        onAddToPlaylist: movie => addToLatestPlaylist(collectionDragPayload(movie)),
       });
       if (force || screen.entries !== entries || screen.technical !== technicalDetails || artChange || saved) {
         // Unchanged movie cards stay mounted unless every picture must reload.

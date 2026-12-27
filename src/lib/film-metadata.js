@@ -1,7 +1,10 @@
-import { videoTitle } from './computer-catalog.js';
+import { filmMetadataCacheKey, filmTitle, filmWikipediaTarget, normalize, normalizeFilmGenre as genre, yearOf } from './film-fields.js';
+import { getFilmOverride } from './film-overrides.js';
 import { getJson } from './http.js';
 import { safeExternalUrl } from './item-model.js';
 import { getState } from './state.js';
+
+export { filmMetadataCacheKey, parseImdbInput } from './film-fields.js';
 
 const STORAGE_KEY = 'worldmedia.filmmeta.v1';
 const LIMIT = 200;
@@ -12,79 +15,15 @@ let loaded = false;
 const text = (value, limit = 160) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const qid = value => typeof value === 'string' && /^Q\d+$/.test(value) ? value : '';
 const unique = values => [...new Set(values.filter(Boolean))];
-const known = new Map([
-  'Action', 'Adventure', 'Animation', 'Anime', 'Biography', 'Comedy', 'Crime', 'Documentary',
-  'Drama', 'Family', 'Fantasy', 'Film Noir', 'History', 'Horror', 'Musical', 'Mystery', 'Romance',
-  'Sci-Fi', 'Thriller', 'War', 'Western', 'Classics',
-].map(name => [name.toLowerCase(), name]));
-for (const [key, name] of Object.entries({
-  comedies: 'Comedy', documentaries: 'Documentary', biographies: 'Biography', mysteries: 'Mystery',
-  biopic: 'Biography', biographical: 'Biography', historical: 'History', animated: 'Animation',
-  classic: 'Classics', noir: 'Film Noir', 'sci fi': 'Sci-Fi', scifi: 'Sci-Fi', 'science fiction': 'Sci-Fi',
-  thrillers: 'Thriller', westerns: 'Western', dramas: 'Drama', musicals: 'Musical', adventures: 'Adventure',
-  'comedy-drama': 'Comedy-Drama', 'film-noir': 'Film Noir', 'science-fiction': 'Sci-Fi',
-})) known.set(key, name);
 
-function genre(value, folder = false) {
-  const label = text(value, 80).toLowerCase().replace(/[._\s]+/g, ' ').replace(/ (films?|movies?)$/, '').trim();
-  if (known.has(label)) return known.get(label);
-  if (folder || !label) return '';
-  return label.replace(/(^|[\s-])\p{L}/gu, c => c.toUpperCase());
-}
-
-export function localFilmGenres(movie) {
+export function localFilmGenres(movie, override = getFilmOverride(movie)) {
+  if (Array.isArray(override?.genres)) return [...override.genres];
   const { genre: tags, rel } = movie?.entry || {};
   const folders = String(rel || '').split(/[\\/]/).slice(0, -1);
   return unique([
     ...String(tags || '').split(/[,;/&]/).map(part => genre(part)),
     ...folders.flatMap(part => part.split(/[,;&]/).map(name => genre(name, true))),
   ]);
-}
-
-const videoExtension = /\.(mp4|m4v|mkv|webm|avi|wmv|mov|mpg|mpeg|ts|m2ts|mts|vob|flv|ogv|3gp|divx|asf)$/i;
-
-function hasFolderPrefix(rel, name, slash) {
-  const parts = String(rel || '').split(/[\\/]/);
-  const stem = normalize(parts.pop().replace(videoExtension, ''));
-  const title = normalize(name);
-  if (stem === title || stem.startsWith(title + ' ')) return false;
-  const folder = name.slice(0, slash).trim().toLowerCase();
-  return parts.some(part => part.trim().toLowerCase() === folder);
-}
-
-function filmTitle(movie) {
-  const entry = movie?.entry;
-  const canonical = entry && videoTitle(entry, { titleSource: 'metadata' });
-  const filename = !entry?.title && entry?.rel;
-  const raw = filename || canonical || movie?.title;
-  const name = typeof raw === 'string' ? raw.trim() : '';
-  // Extract the basename before truncation. A single slash can be part of a title like Face/Off.
-  const slash = name.lastIndexOf('/');
-  const drive = /^[a-z]:/i;
-  const pathLike = filename || name.includes('\\') || drive.test(name) || /^(?:~|\.\.?)?\//.test(name)
-    || (slash >= 0 && (slash !== name.indexOf('/') || videoExtension.test(name)
-      || hasFolderPrefix(entry?.rel, name, slash)));
-  const basename = pathLike ? name.slice(Math.max(slash, name.lastIndexOf('\\')) + 1).replace(drive, '') : name;
-  const title = text(basename, 512)
-    .replace(videoExtension, '')
-    .replace(/[._]+/g, ' ').replace(/\s+[\[(]?(?:2160p|1080p|720p|4k|blu-?ray|brrip|web-?dl|[xh]26[45])\b.*$/i, '')
-    .replace(/\s+[\[(](?:18|19|20)\d\d[\])]$/, '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  const year = yearOf(movie);
-  return year && title.endsWith(' ' + year) ? title.slice(0, -5).trim() : title;
-}
-
-function yearOf(movie) {
-  const year = Number(movie?.entry?.year ?? movie?.year);
-  return Number.isInteger(year) && year >= 1888 && year <= 2100 ? year : 0;
-}
-
-const normalize = title => title.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
-  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-
-export function filmMetadataCacheKey(movie) {
-  const title = normalize(filmTitle(movie));
-  const year = yearOf(movie);
-  return title && year ? title + '::' + year : title;
 }
 
 function rating(value) {
@@ -122,9 +61,14 @@ function persist() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...hits])); } catch { /* Memory only. */ }
 }
 
-export function getCachedFilmMetadata(movie, { touch = true } = {}) {
+const wikiKey = title => 'wiki:' + title;
+
+export function getCachedFilmMetadata(movie, { touch = true, override = getFilmOverride(movie) } = {}) {
+  return cached(override?.wikiTitle ? wikiKey(override.wikiTitle) : filmMetadataCacheKey(movie), touch);
+}
+
+function cached(key, touch = true) {
   load();
-  const key = filmMetadataCacheKey(movie);
   const hit = hits.get(key);
   if (hit && touch) {
     hits.delete(key);
@@ -214,6 +158,26 @@ async function lookup(movie, key, signal) {
     page = pickPage(response.query?.pages, title, year);
     if (page) break;
   }
+  return rememberPage(page, key, signal);
+}
+
+async function lookupArticle(target, key, signal) {
+  const response = await request('en.wikipedia.org', {
+    action: 'query', titles: target.title, prop: 'extracts|info|pageprops',
+    exintro: 1, explaintext: 1, exchars: 900, inprop: 'url',
+    ppprop: 'wikibase_item|disambiguation', redirects: 1, formatversion: 2,
+  }, signal);
+  const page = response.query?.pages?.[0];
+  if (!page || page.missing || page.invalid || !text(page.extract) ||
+      Object.hasOwn(page.pageprops || {}, 'disambiguation')) return null;
+  const article = filmWikipediaTarget(page.title) || target;
+  return rememberPage({
+    wikiTitle: article.title, wikiUrl: page.fullurl || article.url,
+    synopsis: page.extract, wikidataId: qid(page.pageprops?.wikibase_item),
+  }, key, signal);
+}
+
+async function rememberPage(page, key, signal) {
   signal.throwIfAborted();
   if (!page) {
     misses.add(key);
@@ -234,18 +198,65 @@ async function lookup(movie, key, signal) {
   return result;
 }
 
-// Each reader owns its cancellation. Only the last reader leaving stops the shared request.
-export async function fetchFilmMetadata(movie, { signal, enabled = true } = {}) {
+// Explicit editor requests always use an exact article. Background readers check settings first.
+export async function fetchFilmByWikipediaTitle(wikiTitle, { signal } = {}) {
   signal?.throwIfAborted();
-  const hit = getCachedFilmMetadata(movie);
-  const key = filmMetadataCacheKey(movie);
-  const settings = getState().settings;
-  if (hit || !key || !enabled || settings.nowPlayingWikipedia === false || settings.wikipedia === false || misses.has(key)) return hit;
+  const target = filmWikipediaTarget(wikiTitle);
+  if (!target) return null;
+  const key = wikiKey(target.title);
+  return cached(key) || sharedLookup(key, signal, inner => lookupArticle(target, key, inner));
+}
+
+// Keep user edits out of the disposable cache, even when two files share a title.
+export function resolveFilmDisplayMetadata(movie, data, override = getFilmOverride(movie)) {
+  if (!override) return data;
+  const result = { ...data };
+  const target = filmWikipediaTarget(override.wikiTitle);
+  if (target && !data?.wikiUrl) {
+    result.wikiTitle = target.title;
+    result.wikiUrl = target.url;
+  }
+  for (const field of ['synopsis', 'tagline', 'rating', 'directors', 'cast']) {
+    if (override[field]?.length) result[field] = override[field];
+  }
+  if (Array.isArray(override.genres)) result.genres = override.genres;
+  if (/^tt\d{5,12}$/.test(override.imdbId)) {
+    result.imdbId = override.imdbId;
+    result.imdbUrl = 'https://www.imdb.com/title/' + override.imdbId + '/';
+  }
+  return result;
+}
+
+export function filmLookupsEnabled(settings) {
+  return settings?.nowPlayingWikipedia !== false && settings?.wikipedia !== false && settings?.showWikipedia !== false;
+}
+
+export async function fetchFilmMetadata(movie, { signal, enabled = true, retryMiss = false } = {}) {
+  signal?.throwIfAborted();
+  const override = getFilmOverride(movie);
+  const allowed = enabled && filmLookupsEnabled(getState().settings);
+  // Existing cache-only callers can still read an automatic hit with the network off.
+  if (!allowed && override) return resolveFilmDisplayMetadata(movie, null, override);
+  let data = getCachedFilmMetadata(movie, { override });
+  if (!data && allowed) {
+    if (override?.wikiTitle) {
+      data = await fetchFilmByWikipediaTitle(override.wikiTitle, { signal });
+    } else {
+      const key = filmMetadataCacheKey(movie);
+      if (retryMiss) misses.delete(key);
+      if (key && !misses.has(key)) data = await sharedLookup(key, signal, inner => lookup(movie, key, inner));
+    }
+  }
+  return resolveFilmDisplayMetadata(movie, data, override);
+}
+
+// Each reader owns its cancellation. Only the last reader leaving stops the shared request.
+function sharedLookup(key, signal, start) {
   let task = pending.get(key);
   if (!task) {
     task = { controller: new AbortController(), readers: 0 };
     pending.set(key, task);
-    task.promise = lookup(movie, key, task.controller.signal).finally(() => {
+    task.promise = start(task.controller.signal).finally(() => {
       if (pending.get(key) === task) pending.delete(key);
     });
   }
