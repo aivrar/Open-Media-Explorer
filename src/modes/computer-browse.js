@@ -583,6 +583,12 @@ export function searchFolders(directories, text, hits) {
 
 export { onFolderSpaceDoubleClick };
 
+const FOLDER_LAYOUTS = [
+  ['inline', 'Inline', 'Folders inline in grid', 'M0 1h3l1 1h3v5H0ZM9 2h6v5H9ZM0 9h7v5H0ZM9 9h6v5H9Z'],
+  ['compact', 'Compact bar', 'Folders in compact bar', 'M0 1h15v3H0ZM0 6h15v1H0ZM0 9h15v1H0ZM0 12h15v1H0Z'],
+  ['cards', 'Top cards', 'Folders as top cards', 'M0 1h4v6H0ZM5.5 1h4v6h-4ZM11 1h4v6h-4ZM0 9h15v1H0ZM0 12h15v1H0Z'],
+];
+
 export function mountFolderBrowser(host, tree, folder, {
   restorePageFocus,
   kind, query = '', open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, missing, onMissing, loadImage, tileActions,
@@ -618,8 +624,10 @@ export function mountFolderBrowser(host, tree, folder, {
   let searchingFolders = false;
   let lastSearchingFolders = false;
   let layout = normalizeComputerFolderLayout(folderLayout);
+  const useThumbnails = isThumbnailFileView(fileView);
+  const effectiveFolderLayout = () => layout === 'inline' && !useThumbnails ? 'compact' : layout;
   let detailHeader;
-  let layoutSelect;
+  let layoutSwitch;
   let headerRename;
 
   function syncFolderRename(visible) {
@@ -680,26 +688,42 @@ export function mountFolderBrowser(host, tree, folder, {
     detailHeader.append(back, crumbs);
     if (currentFolder.offline) detailHeader.append(offlineBadge(doc));
     if (!tileActions) {
-      layoutSelect = element(doc, 'select', 'computer-folder-layout-select');
-      layoutSelect.setAttribute('aria-label', 'Subfolder layout');
-      layoutSelect.title = 'Choose how subfolders appear alongside files';
-      for (const [value, label] of [['inline', 'Inline'], ['compact', 'Compact bar'], ['cards', 'Top cards']]) {
-        const option = element(doc, 'option', '', 'Folders: ' + label);
-        option.value = value;
-        layoutSelect.append(option);
+      layoutSwitch = element(doc, 'div', 'computer-folder-layout-switch');
+      layoutSwitch.setAttribute('role', 'group');
+      layoutSwitch.setAttribute('aria-label', 'Subfolder layout');
+      const svgNode = tag => doc.createElementNS?.('http://www.w3.org/2000/svg', tag) || doc.createElement(tag);
+      for (const [mode, name, label, shape] of FOLDER_LAYOUTS) {
+        const control = element(doc, 'button', 'computer-folder-layout-btn');
+        control.type = 'button';
+        control.dataset.folderLayout = mode;
+        control.setAttribute('data-folder-layout', mode);
+        control.dataset.heroAction = 'layout-' + mode;
+        control.title = 'Folders: ' + name;
+        control.setAttribute('aria-label', label);
+        control.hidden = mode === 'inline' && !useThumbnails;
+        const icon = svgNode('svg');
+        icon.setAttribute('width', '15');
+        icon.setAttribute('height', '15');
+        icon.setAttribute('viewBox', '0 0 15 15');
+        icon.setAttribute('aria-hidden', 'true');
+        const path = svgNode('path');
+        path.setAttribute('fill', 'currentColor');
+        path.setAttribute('d', shape);
+        icon.append(path);
+        control.append(icon);
+        let beforeClick;
+        control.addEventListener('pointerdown', () => { beforeClick = screen.location(); });
+        control.addEventListener('blur', () => { beforeClick = null; });
+        control.addEventListener('click', () => {
+          // List shows Compact for Inline without changing the saved grid preference.
+          if (mode === effectiveFolderLayout()) return;
+          screen.setFolderLayout(mode, beforeClick ?? screen.location());
+          beforeClick = null;
+          onFolderLayoutChange?.(layout);
+        });
+        layoutSwitch.append(control);
       }
-      layoutSelect.value = layout;
-      let beforeSelect;
-      layoutSelect.addEventListener('pointerdown', () => {
-        beforeSelect = screen.location();
-      });
-      layoutSelect.addEventListener('blur', () => { beforeSelect = null; });
-      layoutSelect.addEventListener('change', () => {
-        screen.setFolderLayout(layoutSelect.value, beforeSelect ?? screen.location());
-        beforeSelect = null;
-        onFolderLayoutChange?.(layout);
-      });
-      detailHeader.append(layoutSelect);
+      detailHeader.append(layoutSwitch);
     }
     detailHeader.append(playFolder, shuffleFolder, folderStar.button);
     computerEqControl(detailHeader, detailHeader, folderTarget(currentFolder));
@@ -953,13 +977,12 @@ export function mountFolderBrowser(host, tree, folder, {
     }
   }
 
-  const useThumbnails = isThumbnailFileView(fileView);
   const onFilePlay = (index, entry, options, target) => openBook && !isAudioSnippet(entries[index])
     ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
     : playFolderRow(play, entries, index, currentFolder, options, isVideo || isBooks ? (sort.choice ? sort : null) : sort, target);
   const table = useThumbnails
     ? mountComputerFileGrid(page, {
-      sortHost: detailHeader || null, sortBefore: layoutSelect || playFolder || null,
+      sortHost: detailHeader || null, sortBefore: layoutSwitch || playFolder || null,
       label: folder?.title || 'Folder files',
       folderCoverSource, onOpenFolder: openDirectory, folderCardAction: renameCardAction,
       folderGroupStar: catalogFolderEntries, folderEqTarget: folderTarget, folderShuffleScope: folderScope,
@@ -986,7 +1009,7 @@ export function mountFolderBrowser(host, tree, folder, {
       onPlay: onFilePlay,
     });
   if (detailHeader) tagDetailActions(detailHeader, 'heroAction', {
-    back, play: playFolder, shuffle: shuffleFolder, star: folderStar.button, layout: layoutSelect, rename: headerRename,
+    back, play: playFolder, shuffle: shuffleFolder, star: folderStar.button, rename: headerRename,
   });
   const screen = {
     get alphaList() {
@@ -1001,7 +1024,6 @@ export function mountFolderBrowser(host, tree, folder, {
       const normalized = normalizeComputerFolderLayout(next);
       if (normalized === layout) return;
       layout = normalized;
-      if (layoutSelect) layoutSelect.value = layout;
       screen.updateQuery(query, location);
     },
     hasFiles: () => Boolean(entries?.length),
@@ -1075,9 +1097,15 @@ export function mountFolderBrowser(host, tree, folder, {
       searchingFolders = Boolean(matches) && kind === 'music' && !currentFolder;
       const visible = searchingFolders ? foldersMatching(text) : matches ? [] : directories;
       const mixed = Boolean(currentFolder && !searchingFolders && visible.length && entries.length);
-      if (layoutSelect) layoutSelect.hidden = !mixed;
-      const inline = mixed && layout === 'inline' && useThumbnails;
-      const compact = mixed && !inline && layout !== 'cards';
+      const effectiveLayout = effectiveFolderLayout();
+      if (layoutSwitch) {
+        layoutSwitch.hidden = !mixed;
+        for (const control of layoutSwitch.children) {
+          control.setAttribute('aria-pressed', String(control.dataset.folderLayout === effectiveLayout));
+        }
+      }
+      const inline = mixed && effectiveLayout === 'inline';
+      const compact = mixed && effectiveLayout === 'compact';
       const topCards = inline || compact ? [] : visible;
       grid.viewport.hidden = !topCards.length;
       if (!useThumbnails) table.viewport.hidden = !entries.length;

@@ -5,7 +5,7 @@ import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { loadPlaylists, playlistForStream, playlistName, playlistStreamKey, playlistsLoaded } from './playlists.js';
 import { checkProfileStorageBudget, ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
-import { emit } from './state.js';
+import { emit, getState } from './state.js';
 
 export const STATION_STREAMS_KEY = 'worldmedia.stationstreams.v1';
 export const MAX_BACKUP_STREAMS = 5;
@@ -140,10 +140,18 @@ export function removeUnusedStationStreams(ids) {
   for (const id of unused) emit('station-streams-change', id);
 }
 
+// A recent station may predate an edit or a restore. Its recorded addresses
+// are a fallback only when the favorite is no longer available.
+export function stationStreamSource(item) {
+  if (!item?.__recentPlay || (item.type !== 'radio' && item.type !== 'tv')) return item;
+  return getState().favorites.find(favorite => favorite.id === item.id) ?? item;
+}
+
 export function stationStreamAddresses(item) {
+  item = stationStreamSource(item);
   const edit = stationStreamDocument().edits.get(item?.id);
   const saved = edit && isSavedItem(item.id) ? edit : null;
-  const main = saved?.main || '';
+  const main = saved?.main ?? cleanStreamAddress(item?._extra?.recentMainStreamUrl);
   const imported = item?._extra?.backupStreamUrls;
   const backups = saved?.backups ?? (Array.isArray(imported) ? imported : EMPTY);
   return { main, backups, ordered: Boolean(main || backups.length) };
@@ -158,6 +166,7 @@ export function isPlaceholderFavorite(item) {
 
 /** Canonical addresses in the same numbered order as the editor. */
 export function numberedStationAddresses(item) {
+  item = stationStreamSource(item);
   const { main, backups } = stationStreamAddresses(item);
   return [main || item?.stream_url, ...backups.slice(0, MAX_BACKUP_STREAMS)].map(safeExternalUrl);
 }

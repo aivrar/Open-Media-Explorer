@@ -70,10 +70,13 @@ import {
 } from './hls-recovery.js';
 import { isContentAllowed } from './content-rating.js';
 import { COMPUTER_LOCK_EVENT, isComputerMediaLocked } from './computer-lock.js';
+import { recordRecentPlay } from './recent-plays.js';
 import { expectsPicture, hasPicture } from './video-picture.js';
 import { bindPicturePanel } from './picture-panel.js';
 import { createNowPlayingPoller } from './now-playing.js';
-import { isPlaceholderFavorite, stationAddressIndex, stationStreamAddresses, streamSourceNote } from './station-stream-addresses.js';
+import {
+  isPlaceholderFavorite, stationAddressIndex, stationStreamAddresses, stationStreamSource, streamSourceNote,
+} from './station-stream-addresses.js';
 import {
   createPlayedStreamNote, rememberPlayedStationAddress, streamFactsFromHlsLevel,
 } from './played-streams.js';
@@ -299,10 +302,11 @@ function newPlaySession(token) {
   return {
     token,
     addressSignature: '',
-    orderedAddresses: false,
+    addresses: null,
     directStreamUrl: '',
     candidate: null,
     played: false, // the playhead really moved forward 1 s after a `playing` event
+    recentRecorded: false,
     lastTime: null, // playhead at the last sample; null until `playing`
     lastSampleAt: 0, // wall-clock time of that sample
     progressed: 0,
@@ -1918,7 +1922,7 @@ function notePlaybackProgress(el) {
       // It plays: forget an earlier failure and remember the stream facts.
       startOutcome.played(currentItem?.id);
       playedStreamNote.played(currentItem?.id);
-      if (playSession.orderedAddresses && !partPlayback) {
+      if (playSession.addresses?.ordered && !partPlayback) {
         rememberPlayedStationAddress(currentItem, playSession.candidate?.url);
       }
     }
@@ -2133,6 +2137,39 @@ function syncPartControls() {
   }
 }
 
+function rememberPlayingItem() {
+  if (playSession.recentRecorded || !currentItem) return;
+  playSession.recentRecorded = true;
+  // Store the parent, never the chapter-specific relay/download copy.
+  const { addresses } = playSession;
+  if (partPlayback || hasPartsSource(currentItem) || !addresses
+      || (!addresses.ordered && !currentItem._extra?.backupStreamUrls?.length)) {
+    recordRecentPlay(currentItem);
+    return;
+  }
+  // Keep the order used at connection time even if the favorite is removed.
+  const { main, backups } = addresses;
+  const item = { ...currentItem, _extra: { ...currentItem._extra, backupStreamUrls: backups } };
+  if (addresses.ordered) {
+    delete item.backup_urls;
+    delete item.stream_urls;
+    delete item._extra.streamCandidates;
+    delete item._extra.streams;
+  }
+  if (main) {
+    // An edited address has no provider headers or format hint of its own.
+    item._extra.recentMainStreamUrl = main;
+    item.stream_url = main;
+    item.stream_kind = '';
+    delete item.headers;
+    delete item.capture_headers;
+    delete item.http_referrer;
+    delete item.referrer;
+    delete item.user_agent;
+  }
+  recordRecentPlay(item);
+}
+
 function bindMediaEvents(el, generation, onHlsReady) {
   unbindMediaEvents(el);
   const owned = (handler) => (event) => {
@@ -2152,6 +2189,10 @@ function bindMediaEvents(el, generation, onHlsReady) {
       return;
     }
     if (!seekScrubs && noteComputerCueBoundary(el)) return;
+    // A same-file CUE transition can seek without another playing event.
+    if (!playSession.recentRecorded && computerPlayback?.started && !computerPlayback.finished
+        && currentItem?._extra?.computer?.cueStart != null && !el.paused && !el.seeking && !el.ended && !el.error
+        && el.currentTime > computerPlayback.resumeOrigin) rememberPlayingItem();
     if (wasRecovering && !hlsRecoverySession?.isRecovering && el === elements.video) maybeRevealVideoVeil();
     noteComputerHlsFrame(el);
     if (finishComputerBufferedEnd(el)) return;
@@ -2244,6 +2285,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
   }
   const onPlaying = owned(() => {
     if (el === elements.video && !beginVideoPlaying(el)) return;
+    if (!el.ended && !el.error && !computerPlayback?.finished) rememberPlayingItem();
     if (computerPlayback) return onComputerPlaying();
     if (partPlayback) partPlayback.started = true;
     setMediaPriority(true);
@@ -3223,6 +3265,8 @@ function syncMpvPlaybackUi() {
     scrubbing: isMpvScrubbing(),
     scrubPosition: getMpvScrubPosition(),
   });
+  // Adoption can still be buffering. Wait for native transport confirmation.
+  if (playing && !snap.error && !snap.buffering) rememberPlayingItem();
   if (!mpvFlipInflight && typeof snap.flip_h === 'boolean' && localVideoFlipped !== snap.flip_h) {
     localVideoFlipped = snap.flip_h;
   }
@@ -3379,6 +3423,13 @@ async function routeComputerVideoToMpv(item, options, selection) {
 // When a start commits, playToken guards its media work against later switches.
 // Choosing a station that's waiting to reconnect tries it in the same episode.
 export async function playItem(item, options = {}) {
+  const source = stationStreamSource(item);
+  if (source !== item) {
+    if (!playbackAllowed(item)) return;
+    // Adapters may mutate the playback copy. Keep it out of metadata saves.
+    item = structuredClone(source);
+    item.__recentPlay = true;
+  }
   if (isPlaceholderFavorite(item)) return;
   const video = isComputerItem(item) && item.type === 'video';
   if (video && getState().startingVideoId === item.id && !options.automatic && options.startAt == null
@@ -3443,6 +3494,7 @@ async function playSelection(item, options, selection) {
       computerPlayback.finished = false;
       computerPlayback.standbyAttempted = false;
       computerPlayback.resumeOrigin = position;
+      playSession.recentRecorded = false;
       setComputerQueue(options.computerQueue);
       currentItem = item;
       setCurrentItem(item, getState().currentStream);
@@ -3607,7 +3659,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   if (addresses) {
     playedStreamNote.begin();
     playSession.addressSignature = JSON.stringify(addresses);
-    playSession.orderedAddresses = addresses.ordered;
+    playSession.addresses = addresses;
   }
   const directUrl = !local && !parts ? safeExternalUrl(directStreamUrl) : '';
   if (directUrl) playSession.directStreamUrl = directUrl;

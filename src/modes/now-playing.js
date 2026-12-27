@@ -7,9 +7,8 @@
  *
  * It only reads what other parts of the app keep: the player (the item, the
  * song, the stream it plays), the favorites, the station pictures, the play
- * clock and the shared sound signal. It sends no requests of its own beyond
- * the artwork the player bar asks for too, and it never touches Web Audio.
- * Play, pause and stop stay in the player bar; the video stays in its square.
+ * clock and the shared sound signal. While idle it can replay recent media
+ * and lazily display its thumbnails. It never touches Web Audio.
  *
  * Costs nothing while closed: leaving the tab removes every listener, timer,
  * picture load and the meter's subscription (mountNowPlaying's destroy). While
@@ -26,8 +25,11 @@ import {
   getAudioSignal, getComputerLevellingDetails, getCurrentItem as appCurrentItem,
   getNowPlaying as appNowPlaying, getCurrentPart, getPlaybackActionCount, isBrowserLeadingBar as appIsBrowserLeadingBar,
   getCurrentPlaybackPosition, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent, seekToPosition,
-  beginSeekScrub, endSeekScrub,
+  beginSeekScrub, endSeekScrub, playItem,
 } from '../lib/player.js';
+import { clearRecentPlays, getRecentPlays, onRecentPlaysChange, RECENT_PLAYS_CLEAR_FAILED, recentPlayKey } from '../lib/recent-plays.js';
+import { cueTimingFields } from '../lib/cue-sheet.js';
+import { COMPUTER_LOCK_EVENT } from '../lib/computer-lock.js';
 import {
   endMpvScrub, getMpvScrubPosition, getMpvSnapshot, isMpvPlaybackActive, isMpvScrubbing, MPV_SCRUB_CHANGE,
   noteMpvScrub, subscribeMpvPlayback,
@@ -39,7 +41,8 @@ import { durationText, durationTooltip, entryDurationText } from '../lib/compute
 import { getComputerLibrary as appGetComputerLibrary, subscribeComputerLibrary as appSubscribeComputerLibrary } from '../lib/computer-library.js';
 import {
   describeComputerConversion, describeComputerShuffleScope, isComputerShuffle,
-  onComputerShuffleChange, readBookResumeByKey,
+  onComputerShuffleChange, readBookResumeByKey, playComputerEntries,
+  reportMissingComputerFile, reportOfflineComputerFolder,
 } from '../lib/computer-play.js';
 import { closeBookNotes, openBookNotes } from './book-notes.js';
 import { openBookReader } from './book-reader.js';
@@ -58,7 +61,7 @@ import { getSourceLabel } from '../lib/sources.js';
 import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-quality.js';
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
 import {
-  computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, invalidateExpiredArtwork, isArtworkRelayUrl, loadArtworkImage,
+  computerArtSource, computerArtToken, computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, invalidateExpiredArtwork, isArtworkRelayUrl, loadArtworkImage,
   playlistCoverSourceFor, resolveArtworkRelay, stationImageSourceFor, STATION_IMAGE_CLASS,
 } from '../lib/artwork.js';
 import { onStationImagesChange as appOnStationImagesChange } from '../lib/station-images.js';
@@ -419,6 +422,7 @@ function defaultDeps() {
     win: globalThis.window,
     subscribe: appSubscribe,
     getCurrentItem: appCurrentItem,
+    playItem, playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder,
     getPlaybackPosition: getCurrentPlaybackPosition,
     getPlaybackSession: null,
     seekToPosition,
@@ -549,6 +553,155 @@ export function mountNowPlaying(host, options = {}) {
     make('p', 'np-empty-text', null, NOW_PLAYING_TEXT.emptyText),
     make('p', 'np-empty-text', null, NOW_PLAYING_TEXT.emptyHint),
     append(make('div', 'np-empty-actions'), libraryBtn, tunerBtn));
+
+  const recent = make('section', 'np-recent', { 'aria-labelledby': 'np-recent-heading' });
+  const recentClear = make('button', 'btn np-recent-clear', {
+    type: 'button', 'aria-label': 'Clear recently played',
+  }, 'Clear');
+  const recentGrid = make('div', 'np-recent-grid');
+  const recentStatus = make('div', 'np-recent-status', { role: 'status' });
+  append(recent, append(make('div', 'np-recent-head'),
+    make('h3', '', { id: 'np-recent-heading' }, 'Recently played'), recentClear), recentStatus, recentGrid);
+  append(empty, recent);
+  listen(recentClear, 'click', () => {
+    if (!clearRecentPlays()) {
+      setText(recentStatus, RECENT_PLAYS_CLEAR_FAILED);
+      recentClear.focus();
+      return;
+    }
+    libraryBtn.focus();
+  });
+
+  const recentItems = () => getRecentPlays({ settings: deps.getSettings(), limit: 8 });
+  const offline = (snapshot, folder) => snapshot?.folders?.some(row => row.id === folder && row.available === false);
+  let recentEvents;
+  let recentKey = '';
+  let recentArtChange;
+  let stopLibrary;
+  stops.push(() => {
+    recentEvents?.abort();
+    stopLibrary?.();
+  });
+
+  async function replay(key) {
+    // Recheck the filters and the live library at activation, even if the
+    // library changed between drawing a card and receiving its click.
+    const item = recentItems().find(entry => recentPlayKey(entry) === key);
+    if (!item || destroyed || empty.hidden) return;
+    setText(recentStatus, '');
+    try {
+      if (isComputerItem(item)) {
+        const file = item._extra.computer;
+        const snapshot = deps.getComputerLibrary?.();
+        const live = snapshot?.items?.find(entry => entry.id === file.id);
+        if (live?.offline || offline(snapshot, live?.folder || file.folder)) {
+          setText(recentStatus, 'That folder is not connected.');
+          deps.reportOfflineComputerFolder();
+          return;
+        }
+        if (snapshot?.missingFiles?.has(file.id) || live?.missing || live?.error || (snapshot?.loaded && !live)) {
+          setText(recentStatus, 'That file is unavailable.');
+          deps.reportMissingComputerFile();
+          return;
+        }
+        const cue = cueTimingFields(file);
+        if (cue) return await deps.playComputerEntries([{ ...(live || file), ...cue }], 0);
+        if (live) return await deps.playComputerEntries([live], 0);
+      }
+      await deps.playItem(item);
+    } catch {
+      if (!destroyed && !empty.hidden) setText(recentStatus, 'Could not start playback.');
+    }
+  }
+
+  async function loadRecentImage(image, item, signal) {
+    try {
+      const file = item._extra?.computer;
+      if (!file) await deps.resolveArtwork(item, { signal });
+      if (signal.aborted) return;
+      const source = file ? computerArtSource(file.id) : item.thumbnail;
+      if (source) await deps.loadImage(image, source, { signal, attempts: 1 });
+      else image.hidden = true;
+    } catch {
+      if (!signal.aborted) image.hidden = true;
+    }
+  }
+
+  function recentCard(item, disconnected, signal) {
+    const file = item._extra?.computer;
+    const card = make('button', 'card np-recent-card', { type: 'button' });
+    const key = recentPlayKey(item);
+    card.dataset.recentId = key;
+    const art = make('span', 'np-recent-art', { 'aria-hidden': 'true' }, artworkInitials(item.title));
+    art.style.setProperty('--recent-hue', initialsHue(item.title));
+    if (file?.has_cover || item.thumbnail) {
+      const image = make('img', '', { alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+      image.addEventListener('error', () => { image.hidden = true; }, { signal });
+      append(art, image);
+      // Cached Computer artwork needs a connected image and a control session.
+      queueMicrotask(() => { if (!signal.aborted) void loadRecentImage(image, item, signal); });
+    }
+    const source = getSourceLabel(item.source);
+    const body = append(make('span', 'np-recent-body'),
+      make('span', 'np-recent-title', null, item.title),
+      make('span', 'np-recent-sub', null, item.subtitle || file?.cuePerformer || file?.artist || source),
+      make('span', 'np-recent-meta', null, kindText(item) || source));
+    if (disconnected) append(body, make('span', 'computer-offline-badge is-compact', null, 'Not connected'));
+    card.addEventListener('click', () => replay(key), { signal });
+    return append(card, art, body);
+  }
+
+  function syncRecent() {
+    if (destroyed) return;
+    const items = empty.hidden ? [] : recentItems();
+    const localCards = items.some(isComputerItem);
+    const watchLibrary = localCards || isComputerItem(current);
+    const snapshot = watchLibrary ? deps.getComputerLibrary?.() : null;
+    if (watchLibrary && !stopLibrary && deps.subscribeComputerLibrary) {
+      let lastArtGen = snapshot?.artGeneration ?? 0;
+      stopLibrary = deps.subscribeComputerLibrary(next => {
+        if (destroyed) return;
+        const gen = next?.artGeneration ?? 0;
+        const changed = lastArtGen !== gen;
+        lastArtGen = gen;
+        if (!empty.hidden) syncRecent();
+        else if (changed && isComputerItem(activeItem())) render();
+      });
+    } else if (!watchLibrary && stopLibrary) {
+      stopLibrary();
+      stopLibrary = null;
+    }
+    recent.hidden = !items.length;
+    const disconnected = items.map(item => {
+      const file = item._extra?.computer;
+      if (!file) return false;
+      const live = snapshot?.items?.find(entry => entry.id === file.id);
+      // These are detached copies. The library purges its artwork cache before
+      // publishing, so a new load can use the same authenticated artwork route.
+      if (live) file.has_cover = Boolean(live.has_cover || live.art);
+      return Boolean(live?.offline || offline(snapshot, live?.folder || file.folder));
+    });
+    // Library polling and unrelated settings changes should leave focus and
+    // lazy image requests alone when the visible cards haven't changed.
+    const artChange = localCards ? snapshot?.artChange : null;
+    const changed = artChange !== recentArtChange && items.some(item =>
+      isComputerItem(item) && artChange?.ids?.has(item._extra.computer.id));
+    recentArtChange = artChange;
+    const key = items.length ? JSON.stringify([snapshot?.artGeneration, disconnected, items.map(item => {
+      const file = item._extra?.computer;
+      return [recentPlayKey(item), item.title, item.subtitle, kindText(item), item.source, item.thumbnail,
+        file?.cuePerformer, file?.artist, file?.has_cover, file && computerArtToken(computerArtSource(file.id))];
+    })]) : '';
+    if (!changed && key === recentKey) return;
+    recentKey = key;
+    const focused = doc.activeElement?.dataset?.recentId;
+    recentEvents?.abort();
+    recentEvents = items.length ? new AbortController() : null;
+    setText(recentStatus, '');
+    const cards = items.map((item, i) => recentCard(item, disconnected[i], recentEvents.signal));
+    recentGrid.replaceChildren(...cards);
+    if (focused && !empty.hidden) (cards.find(card => card.dataset.recentId === focused) || libraryBtn).focus();
+  }
 
   const layout = make('div', 'np-layout');
   const art = make('div', 'np-art', { id: 'np-art' });
@@ -2531,6 +2684,21 @@ export function mountNowPlaying(host, options = {}) {
     wideWaveform = null;
   });
 
+  function focusPlaybackControl(item) {
+    const focus = () => {
+      const play = doc.getElementById?.('player-play');
+      const available = play && !play.disabled && !play.hidden && !play.closest?.('[hidden], [inert]')
+        && play.checkVisibility?.({ visibilityProperty: true }) !== false;
+      (available ? play : fav).focus();
+    };
+    // current-item can fire just before setMeta enables the player bar.
+    if (!doc.getElementById?.('player-play')?.disabled) return focus();
+    const active = doc.activeElement;
+    queueMicrotask(() => {
+      if (!destroyed && current === item && doc.activeElement === active) focus();
+    });
+  }
+
   function render() {
     if (destroyed) return;
     const item = activeItem();
@@ -2539,9 +2707,11 @@ export function mountNowPlaying(host, options = {}) {
     partText = v.part || '';
     syncBook(item);
     syncShuffleBadge();
+    const focusWasInEmpty = !v.empty && !empty.hidden && empty.contains(doc.activeElement);
     root.dataset.state = v.empty ? 'empty' : 'playing';
     empty.hidden = !v.empty;
     layout.hidden = v.empty;
+    syncRecent();
     syncMeter();
     if (v.empty) {
       if (copyItem || copyTitle) resetCopy();
@@ -2563,6 +2733,7 @@ export function mountNowPlaying(host, options = {}) {
     setText(category, v.category ? `Category: ${v.category}` : '');
     category.hidden = !v.category;
     renderFavorite(v.favorite, v.category);
+    if (focusWasInEmpty) focusPlaybackControl(item);
     syncArtLocate();
     setText(artInitials, v.initials);
     artInitials.hidden = !v.initials;
@@ -2754,7 +2925,10 @@ export function mountNowPlaying(host, options = {}) {
     tunerBtn.hidden = !isTabShown('tuner', deps.getSettings());
   }
   on(BROWSER_BAR_CHANGE, () => render());
+  stops.push(onRecentPlaysChange(syncRecent));
+  on(COMPUTER_LOCK_EVENT, syncRecent);
   on('settings-change', () => {
+    syncRecent();
     syncPicture(activeItem());
     syncArtLocate();
     syncBackdrop();
@@ -2774,18 +2948,6 @@ export function mountNowPlaying(host, options = {}) {
     if (!destroyed) syncPicture(activeItem());
   });
   if (typeof stopPictures === 'function') stops.push(stopPictures);
-  if (typeof deps.subscribeComputerLibrary === 'function') {
-    let lastArtGen = deps.getComputerLibrary?.()?.artGeneration ?? 0;
-    const stopComputerLib = deps.subscribeComputerLibrary((next) => {
-      if (destroyed) return;
-      const gen = next?.artGeneration ?? 0;
-      if (gen !== lastArtGen) {
-        lastArtGen = gen;
-        if (isComputerItem(activeItem())) render();
-      }
-    });
-    if (typeof stopComputerLib === 'function') stops.push(stopComputerLib);
-  }
   if (typeof deps.subscribeBrowserState === 'function') {
     const stopBrowser = deps.subscribeBrowserState((next, prev) => {
       if (destroyed) return;

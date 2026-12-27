@@ -2152,7 +2152,7 @@ test('docked video keeps a card-height viewport and room after the grid', (t) =>
   select(host, 'Music view', 'albums');
   assert.equal(regions(host, 'Albums').style['--computer-card-height'], '230px');
   const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
-  assert.match(css, /\.computer-root\s*\{[^}]*padding: 16px 20px 12px;/);
+  assert.match(css, /#app\.has-video \.computer-root\s*\{[^}]*--computer-dock-clearance:/);
   assert.match(css, /\.computer-viewport:not\(\.computer-artist-albums\)\s*\{[^}]*padding-bottom: var\(--computer-clearance\);/);
   assert.match(css, /#app\.has-video \.computer-album-scroll[^\n]+\{\s*min-height: var\(--computer-card-height\);/);
 });

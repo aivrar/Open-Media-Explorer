@@ -164,6 +164,8 @@ export function cueTimingFields(source) {
   const fields = {};
   if (bag.cueTitle) fields.cueTitle = String(bag.cueTitle);
   if (bag.cuePerformer) fields.cuePerformer = String(bag.cuePerformer);
+  if (bag.cueAlbum) fields.cueAlbum = String(bag.cueAlbum);
+  if (bag.cueArtist) fields.cueArtist = String(bag.cueArtist);
   if (bag.cueTrack != null && bag.cueTrack !== '') fields.cueTrack = bag.cueTrack;
   const start = Number(bag.cueStart);
   if (bag.cueStart != null && Number.isFinite(start) && start >= 0) fields.cueStart = start;

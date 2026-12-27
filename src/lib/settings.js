@@ -29,6 +29,7 @@ import {
   startComputerPrecache,
 } from './computer-client.js';
 import { notifyArtPurged } from './computer-library.js';
+import { clearRecentPlays, RecentPlaysClearError, RECENT_PLAYS_CLEAR_FAILED } from './recent-plays-store.js';
 import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize } from './tuner-card-size.js';
 import { TOP_TABS, isTabShown } from './top-tabs.js';
 import { TUNER_BACKGROUND_RELEASED, TUNER_BACKGROUND_TEXT } from './tuner-background.js';
@@ -62,7 +63,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.103';
+const VERSION = '0.2.104';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -988,7 +989,7 @@ function buildModal() {
           <div class="row backup-row">
             <div>
               <label>Purge disposable cache</label>
-              <span class="description">Clears catalog snapshots, cached thumbnails, and browser disk cache without touching favorites, playlists, settings, or saved logins.</span>
+              <span class="description">Clears Recently Played history, catalog snapshots, cached thumbnails, and browser disk cache. Keeps favorites, playlists, settings, and saved logins.</span>
               <span class="description backup-status" data-cache-status role="status" aria-live="polite">Checking cache size...</span>
             </div>
             <div class="backup-actions">
@@ -998,7 +999,7 @@ function buildModal() {
           <div class="row">
             <div>
               <label>Reset saved profile &amp; favorites</label>
-              <span class="description">Removes favorites, stream address edits, preferences, equalizer and picture settings, the song log, starred songs, and job history. My Playlists, downloaded media, and FFmpeg tools are kept.</span>
+              <span class="description">Removes favorites, stream address edits, preferences, equalizer and picture settings, Recently Played history, the song log, starred songs, and job history. My Playlists, downloaded media, and FFmpeg tools are kept.</span>
             </div>
             <button class="btn btn-danger" type="button" data-act="clear-cache">Reset profile</button>
           </div>
@@ -1545,7 +1546,7 @@ function buildModal() {
   bindClearCache({
     button: root.querySelector('[data-act="clear-cache"]'),
     status: root.querySelector('[data-clear-cache-status]'),
-    confirmClear: () => confirm('Reset your saved profile? This removes favorites, stream address edits, preferences, equalizer and picture settings, the song log, starred songs, and job history. My Playlists, downloaded media, and FFmpeg tools will be kept.'),
+    confirmClear: () => confirm('Reset your saved profile? This removes favorites, stream address edits, preferences, equalizer and picture settings, Recently Played history, the song log, starred songs, and job history. My Playlists, downloaded media, and FFmpeg tools will be kept.'),
     clear: clearCache,
     onDone: () => close(),
     isDisposed: () => disposed,
@@ -1618,15 +1619,16 @@ function buildModal() {
     if (!cachePurge || cachePurge.disabled) return;
     const seq = ++cacheReqSeq;
     cachePurge.disabled = true;
-    if (cacheStatus) cacheStatus.textContent = 'Purging disposable cache...';
     try {
-      const res = await controlRequest('/api/v1/cache/purge', { method: 'POST', body: {} });
-      if (disposed || seq !== cacheReqSeq) return;
-      notifyArtPurged();
-      void precacheControl.refresh();
-      renderCacheStats(res?.stats, `Purged ${res?.removed_files || 0} files (${formatMb(res?.freed_bytes || 0)}).`);
-    } catch (_) {
-      if (!disposed && seq === cacheReqSeq && cacheStatus) cacheStatus.textContent = 'Could not purge disposable cache.';
+      await runCachePurge({
+        status: cacheStatus,
+        isCurrent: () => !disposed && seq === cacheReqSeq,
+        onPurged(res) {
+          notifyArtPurged();
+          void precacheControl.refresh();
+          renderCacheStats(res?.stats, `Purged ${res?.removed_files || 0} files (${formatMb(res?.freed_bytes || 0)}).`);
+        },
+      });
     } finally {
       if (!disposed) cachePurge.disabled = false;
     }
@@ -1728,6 +1730,31 @@ function buildModal() {
   };
 
   return root;
+}
+
+const CACHE_PURGE_FAILED = 'Could not purge disposable cache.';
+
+export async function runCachePurge({ status, isCurrent = () => true, onPurged }) {
+  if (status) status.textContent = 'Purging disposable cache...';
+  try {
+    const res = await purgeDisposableCache();
+    if (!isCurrent()) return;
+    onPurged(res);
+    if (res.recentPlaysCleared === false && status) status.textContent = RECENT_PLAYS_CLEAR_FAILED;
+  } catch (error) {
+    if (isCurrent() && status) status.textContent = error instanceof RecentPlaysClearError ? error.message : CACHE_PURGE_FAILED;
+  }
+}
+
+export async function purgeDisposableCache() {
+  const recentPlaysCleared = clearRecentPlays();
+  try {
+    const result = await controlRequest('/api/v1/cache/purge', { method: 'POST', body: {} });
+    return { ...result, recentPlaysCleared };
+  } catch (cause) {
+    if (recentPlaysCleared) throw cause;
+    throw new RecentPlaysClearError(CACHE_PURGE_FAILED, { cause });
+  }
 }
 
 export const CLEAR_CACHE_FAILED = 'Cleared in this window, but the saved copy in your data folder could not be cleared, so your favorites and settings could come back. Try Clear cache again before closing World Media.';
@@ -2969,9 +2996,9 @@ export function bindClearCache({ button, status, confirmClear, clear, onDone, is
     try {
       await clear();
       if (!isDisposed()) onDone();
-    } catch (_) {
+    } catch (error) {
       if (isDisposed()) return;
-      status.textContent = CLEAR_CACHE_FAILED;
+      status.textContent = error instanceof RecentPlaysClearError ? error.message : CLEAR_CACHE_FAILED;
       status.dataset.state = 'error';
       status.hidden = false;
     } finally {

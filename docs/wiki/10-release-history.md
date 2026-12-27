@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.104 (2026-12-27)
+
+**Icon Subfolder Layout Switcher, Red Dot/Pill Offline Badges in Folders Pop-Out, Symmetrical Top-Bar Padding, Bold Inline Folder Cards & Recently Played in Empty Now Playing (Discussion #9):**
+Replaced the Computer subfolder layout dropdown with a compact icon-only segmented control (`.computer-folder-layout-switch`) matching the **List / Grid / Large** switcher and automatically hid the `Inline` option in **List** view (while keeping clicks on `Compact bar` idempotent so returning to **Grid** / **Large** keeps a saved `Inline` choice). Brought the consistent red dot/pill **`Not connected`** badge styling into the floating **Folders** pop-out panel, normalized vertical spacing above and below `.computer-top-bar` to a symmetrical `8px`, and gave inline folder cards in **Grid** / **Large** views a bold accent-tinted folder surface, solid folder emblem tab, and folder-tab silhouette so subfolders stand out immediately from file cards. Populated empty **Now Playing** with a responsive grid of clickable **Recently Played** cards (up to 12 locally cached items across online and local media, preserving CUE slices, multipart items, and live/edited station addresses without modifying saved favorites, respecting Computer lock and explicit-content settings, transferring focus smoothly to `#player-play`, and clearing cleanly via **`Clear`**, **`Purge cache`**, and **`Reset profile`**).
+[Release notes](../RELEASE_NOTES_0.2.104.md)
+
 ## v0.2.103 (2026-12-27)
 
 **Zero-Layout-Shift Alert Toast, Horizontal Compact Subfolder Bar, Red Offline Folder Pills, LED Folder Status Bars & Icon-Only View Switcher (Discussion #9):**

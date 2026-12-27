@@ -59,6 +59,7 @@ export function mountComputerFolders(host, {
   header.append(heading, addButton);
   // A floating panel gets its own Close button while it is open (setOpen).
   let open = false;
+  let panelHidden = host.hidden;
   const closeButton = onClose ? button('Close', 'btn computer-folders-close') : null;
   closeButton?.setAttribute('aria-label', 'Close folders');
   closeButton?.addEventListener('click', () => onClose());
@@ -101,6 +102,14 @@ export function mountComputerFolders(host, {
   const list = element('ul', 'computer-folder-list');
   host.replaceChildren(header, alert, form, loading, retry, empty, list);
 
+  function syncOfflineBadge(status, locating) {
+    // Keep closed drawer badges separate from the current detail page's status.
+    const showBadge = !host.hidden && !locating;
+    status.classList.toggle('computer-offline-badge', showBadge);
+    status.classList.toggle('is-compact', showBadge);
+    status.title = showBadge ? 'The folder is not connected.' : '';
+  }
+
   function syncControls() {
     for (const control of [addButton, retry, submit, cancel]) control.disabled = busy;
     if (rescanAllButton) {
@@ -116,6 +125,7 @@ export function mountComputerFolders(host, {
       if (locating) row.setAttribute('aria-busy', 'true');
       else row.removeAttribute('aria-busy');
       status.textContent = locating ? 'Locating...' : 'Not connected';
+      syncOfflineBadge(status, locating);
     }
     input.readOnly = busy;
   }
@@ -403,9 +413,13 @@ export function mountComputerFolders(host, {
       syncControls();
     },
     setOpen(next) {
-      if (signal.aborted || open === Boolean(next)) return;
+      if (signal.aborted || (open === Boolean(next) && panelHidden === host.hidden)) return;
       open = Boolean(next);
+      panelHidden = host.hidden;
       syncHeaderActions();
+      for (const { status, id, available } of rowControls) {
+        if (available === false) syncOfflineBadge(status, id === locatingId);
+      }
     },
     destroy() {
       if (signal.aborted) return;

@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.103. Learn to install the app, browse ten public sources,
+It covers version 0.2.104. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,22 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.103
+## New in 0.2.16 to 0.2.104
+
+- **Icon Subfolder Layout Switcher, Folders Pop-Out Offline Pills, Symmetrical Padding, Bold Inline Folder Cards & Recently Played in Empty Now Playing (v0.2.104):**
+  Replaced the subfolder layout dropdown with a compact icon-only segmented
+  control matching the **List / Grid / Large** view switcher and hid the
+  `Inline` option automatically in **List** view (preserving a saved `Inline`
+  preference when returning to **Grid** / **Large**). Brought the danger-red
+  dot/pill **`Not connected`** aesthetic into the floating **Folders** pop-out
+  panel, unified vertical spacing symmetrically (`8px`) above and below the
+  Computer top bar, and elevated inline folder cards in **Grid** / **Large**
+  views with a distinct accent-tinted folder silhouette and solid folder tab so
+  folders stand out immediately from adjacent media files. Empty **Now Playing**
+  now displays clickable **Recently Played** cards (with artwork, badges,
+  one-click replay preserving CUE tracks, multipart items, and edited station
+  addresses safely, Computer-lock and explicit-content filtering, and a
+  **Clear** action).
 
 - **Zero-Layout-Shift Alert Toast, Horizontal Compact Subfolder Bar, Red Offline Folder Pills, LED Folder Status Bars & Icon-Only View Switcher (v0.2.103):**
   Floated the Computer play-rejection alert toast cleanly below the toolbar

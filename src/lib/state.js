@@ -82,6 +82,7 @@ import { ART_DEFAULTS, normalizeArtSettings } from './now-playing-art.js';
 import { ControlApiError } from './capture-client.js';
 import { listComputerStars, writeComputerStars } from './computer-client.js';
 import { clearPlayedStationAddress, clearPlayedStream, clearPlayedStreams } from './played-streams.js';
+import { clearRecentPlays, RecentPlaysClearError } from './recent-plays-store.js';
 import {
   loadEqState, getEffectiveEq, persistFavoriteEq, deleteFavoriteEq, clearEqState,
   addFavoritesEq, EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY, isEqStation, saveEqState,
@@ -529,7 +530,10 @@ export function normalizeFavoriteItem(value, options = {}) {
     extra.needsResolve = true;
     extra.resolutionStatus = 'unresolved';
   }
-  return repairFiniteMediaFields({ ...value, ...normalized, ...(extra ? { _extra: extra } : {}) });
+  const favorite = { ...value, ...normalized, ...(extra ? { _extra: extra } : {}) };
+  delete favorite.__recentPlay;
+  if (extra && typeof extra === 'object') delete extra.recentMainStreamUrl;
+  return repairFiniteMediaFields(favorite);
 }
 
 const state = {
@@ -1345,6 +1349,8 @@ function keepStreamQuality(next, saved) {
 
 /** Persist adapter resolution/capability metadata without changing favorite order. */
 export function persistFavoriteMetadata(item) {
+  // History snapshots can omit provider headers and alternates or carry an edited URL.
+  if (item?.__recentPlay || item?._extra?.recentMainStreamUrl) return false;
   if (!isFavorite(item?.id)) return false;
   const index = state.favorites.findIndex((favorite) => favorite.id === item.id);
   if (index < 0) return false;
@@ -1815,6 +1821,7 @@ export function clearCache() {
     clearEqState(localStorage);
     localStorage.removeItem(PICTURE_STORAGE_KEY);
   } catch (_) {}
+  const recentPlaysCleared = clearRecentPlays();
   clearPartResume();
   clearBookBookmarks();
   clearWikipediaOverrides({ sync: false });
@@ -1827,7 +1834,13 @@ export function clearCache() {
   // song-log.js, starred-songs.js); they are cleared with it, here and in the
   // data folder.
   const nativeCleared = Promise.all([clearProfileHandoff(), songLog.clear(), starredSongs.clear()])
-    .then(([cleared]) => cleared);
+    .then(([cleared]) => {
+      if (!recentPlaysCleared) throw new RecentPlaysClearError();
+      return cleared;
+    }, cause => {
+      if (recentPlaysCleared) throw cause;
+      throw new RecentPlaysClearError('Could not clear the saved copy in your data folder.', { cause });
+    });
   nativeCleared.catch(() => {}); // Callers that do not wait must not see an unhandled rejection.
   state.favorites = [];
   favoritesCorrupt = false;

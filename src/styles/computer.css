@@ -1,15 +1,14 @@
 .computer-root {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   height: 100%;
   overflow: auto;
   --computer-clearance: max(var(--video-clearance), var(--computer-dock-clearance, 0px));
-  padding: 10px 16px 10px;
+  padding: 8px 16px 10px;
 }
 
 #app.has-video .computer-root {
-  padding: 16px 20px 12px;
   --computer-dock-clearance: calc(var(--video-height, 0px) + var(--video-gap));
 }
 
@@ -398,6 +397,7 @@
   flex: 0 1 auto;
   max-height: min(46%, calc(var(--computer-card-height, 230px) * 2 + 18px));
 }
+.computer-folder-layout-switch,
 .computer-file-view-switch {
   display: inline-flex;
   align-items: center;
@@ -408,7 +408,10 @@
   border-radius: var(--radius-sm);
   background: var(--bg-elev-1);
 }
+.computer-folder-layout-switch[hidden],
+.computer-folder-layout-btn[hidden],
 .computer-file-view-switch[hidden] { display: none; }
+.computer-folder-layout-btn,
 .computer-file-view-btn {
   display: inline-flex;
   align-items: center;
@@ -424,13 +427,16 @@
   font-size: 12px;
   cursor: pointer;
 }
+.computer-folder-layout-btn:hover,
 .computer-file-view-btn:hover { color: var(--text); background: var(--bg-elev-2); }
+.computer-folder-layout-btn[aria-pressed="true"],
 .computer-file-view-btn[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 65%, transparent);
   background: var(--accent-soft);
   color: var(--text);
   font-weight: 600;
 }
+.computer-folder-layout-btn svg,
 .computer-file-view-btn svg { flex: none; }
 .computer-file-grid-wrap {
   display: flex;
@@ -464,7 +470,6 @@
   min-height: 28px;
   min-width: 28px;
 }
-.computer-folder-layout-select,
 .computer-file-sort-select {
   min-width: 0;
   padding: 4px 8px;
@@ -475,8 +480,6 @@
   font: inherit;
   font-size: 12px;
 }
-.computer-folder-layout-select { min-height: 28px; max-width: 100%; }
-.computer-folder-layout-select:hover { border-color: var(--accent); }
 .computer-folder-strip-shell {
   position: relative;
   flex: none;
@@ -581,36 +584,68 @@
   color: var(--accent);
 }
 .computer-file-grid .computer-album-card.is-folder-card {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--border-strong));
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev-1));
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--accent) 72%, var(--border-strong));
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-elev-2));
+  box-shadow: inset 0 4px 0 0 var(--accent), 0 4px 12px rgb(0 0 0 / 22%);
   transition: box-shadow .15s ease, border-color .15s ease;
 }
 .computer-file-grid .computer-album-card.is-folder-card:hover {
   border-color: var(--accent);
-  box-shadow: 0 3px 8px rgb(0 0 0 / 18%);
+  box-shadow: inset 0 4px 0 0 var(--accent), 0 4px 12px rgb(0 0 0 / 32%);
 }
+.computer-file-grid .computer-album-card.is-folder-card.has-error {
+  border-color: color-mix(in srgb, var(--danger) 80%, var(--border-strong));
+}
+.computer-file-grid .computer-album-card.is-folder-card .computer-cover {
+  opacity: 1;
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+}
+/* Carry the inset accent over opaque artwork, beneath the tab and controls. */
+.computer-file-grid .is-folder-card .computer-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.computer-file-grid .computer-album-card.is-folder-card .computer-card-title { font-weight: 700; }
 .computer-file-grid .computer-folder-card > .computer-eq-card { inset-block-start: 36px; }
 .computer-folder-emblem {
   position: absolute;
-  top: 6px;
-  inset-inline-start: 6px;
+  top: 0;
+  inset-inline-start: 0;
   z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 0 0 10px 0;
   font-size: 11px;
-  font-weight: 600;
-  background: color-mix(in srgb, var(--bg-elev-1) 86%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border-strong));
-  color: var(--text);
-  backdrop-filter: blur(4px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--accent);
+  border: 0;
+  color: var(--accent-contrast);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
   pointer-events: none;
 }
 @media (forced-colors: active) {
   .computer-file-grid .computer-album-card.is-folder-card,
-  .computer-folder-emblem, .computer-folder-chip-wrap {
+  .computer-file-grid .computer-album-card.is-folder-card:is(:hover, .has-error) {
+    border: 2px solid Highlight;
+    box-shadow: none;
+  }
+  .computer-folder-emblem {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+    box-shadow: none;
+  }
+  .computer-folder-chip-wrap {
     background: Canvas;
     color: CanvasText;
     border: 1px solid ButtonText;
@@ -653,7 +688,9 @@
   background: color-mix(in srgb, var(--bg-elev-2) 92%, transparent);
 }
 @media (forced-colors: active) {
+  .computer-folder-layout-switch,
   .computer-file-view-switch { border-color: ButtonText; background: Canvas; }
+  .computer-folder-layout-btn[aria-pressed="true"],
   .computer-file-view-btn[aria-pressed="true"] {
     border-color: Highlight;
     color: Highlight;
@@ -1140,8 +1177,8 @@
   color: var(--text);
 }
 
-.computer-folder-status {
-  flex-shrink: 0;
+.computer-folder-status { flex-shrink: 0; }
+.computer-folder-status:not(.computer-offline-badge) {
   color: var(--text-dim);
   font-size: 12px;
 }
@@ -1218,10 +1255,6 @@
 .computer-artist-page .computer-table-scroll { min-height: 108px; }
 
 @media (height < 760px) {
-  .computer-root:has(.computer-artist-page) {
-    gap: 6px;
-    padding-block: 8px;
-  }
   .computer-artist-page { gap: 6px; }
   .computer-artist-page .computer-artist-albums {
     --computer-artist-card-height: 52px;

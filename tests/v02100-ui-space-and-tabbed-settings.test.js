@@ -226,7 +226,7 @@ test('Mixed video folders put Sort before layout, hide it on empty search and re
     for (const mode of ['grid', 'large', 'grid', 'large']) {
       view(mode);
       const bar = inlineBar(host, '.computer-detail-header');
-      assert.ok(bar.nextElementSibling.matches('.computer-folder-layout-select'));
+      assert.ok(bar.nextElementSibling.matches('.computer-folder-layout-switch'));
       assert.equal(bar.nextElementSibling.hidden, false);
       assert.equal(host.querySelector('.computer-folder-strip').hidden, false);
       search.value = 'nothing-matches-this';
@@ -415,7 +415,7 @@ test('Computer chrome wraps as a unit, with compact root spacing and inline sort
   assert.match(styles, /\.computer-top-bar\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*gap: 6px 10px;/);
   assert.match(styles, /\.computer-top-bar > \.computer-toolbar\s*\{[^}]*flex: 1 1 620px;[^}]*min-width: 0;/);
   assert.match(styles, /@media \(width < 1380px\)\s*\{\s*\.computer-top-bar > \.computer-toolbar\s*\{ flex-basis: 100%;/);
-  assert.match(styles, /\.computer-root\s*\{[^}]*gap: 6px;[^}]*padding: 10px 16px 10px;/);
+  assert.match(styles, /\.computer-root\s*\{[^}]*gap: 8px;[^}]*padding: 8px 16px 10px;/);
   assert.match(styles, /\.computer-file-sort-bar\.is-inline\s*\{[^}]*gap: 4px;[^}]*padding: 0;/);
 });
 

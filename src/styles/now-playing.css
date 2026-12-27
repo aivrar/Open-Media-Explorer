@@ -281,8 +281,96 @@
   font-size: clamp(13px, 1.7cqmin, 28px);
   padding: 0.55em 1.2em;
 }
+.np-empty:has(.np-recent:not([hidden])) {
+  width: min(76rem, calc(100% - 32px));
+  padding: clamp(16px, 3cqmin, 40px);
+}
+.np-recent {
+  width: 100%;
+  margin-top: 0.5em;
+  padding-top: 1em;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  text-align: start;
+  font-size: clamp(14px, 1.7cqmin, 18px);
+}
+.np-recent[hidden], .np-recent-art img[hidden] { display: none; }
+.np-recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.np-recent-head h3 { margin: 0; font-size: 1.15em; }
+.np-recent-clear { background: transparent; color: var(--np-dim); }
+.np-recent-status:not(:empty) { margin-bottom: 12px; }
+.np-recent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(11rem, 23%)), 1fr));
+  gap: 12px;
+}
+.card.np-recent-card {
+  padding: 0;
+  color: var(--text);
+  text-align: start;
+  font: inherit;
+  background: var(--bg-elev-2);
+}
+.np-recent-card:hover { border-color: var(--np-accent); }
+.np-recent button:focus-visible { outline: 2px solid var(--np-accent); outline-offset: 2px; }
+.np-recent-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: hsl(var(--recent-hue) 45% 30%);
+  color: white;
+  font-size: clamp(22px, 14cqi, 42px);
+  font-weight: 700;
+}
+.np-recent-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.np-recent-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  flex: 1;
+  padding: 12px;
+}
+.np-recent-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  font-weight: 600;
+}
+.np-recent-sub, .np-recent-meta {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--np-dim);
+  font-size: 0.9em;
+}
+.np-recent-meta {
+  margin-top: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 0.8em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card.np-recent-card:hover { transform: none; }
+}
 @media (forced-colors: active) {
   .np-empty { border-color: CanvasText; box-shadow: none; }
+  .np-recent-card, .np-recent-meta { border-color: ButtonText; }
+  .np-recent button:focus-visible { outline-color: Highlight; }
 }
 
 /* ---- Something playing ---- */

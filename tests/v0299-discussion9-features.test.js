@@ -27,6 +27,8 @@ import { renderComputer, resetComputerSessionViewForTests } from '../src/modes/c
 const settle = () => new Promise(setImmediate);
 const fire = (node, type = 'click', extra = {}) => node.dispatchEvent(Object.assign(new Event(type), extra));
 const src = node => node.getAttribute('src');
+const layoutButton = (group, mode) => group.children.find(btn => btn.dataset.folderLayout === mode);
+const pressedLayout = group => group.children.find(btn => btn.getAttribute('aria-pressed') === 'true').dataset.folderLayout;
 const change = (select, value) => {
   select.value = value;
   fire(select, 'change');
@@ -711,7 +713,7 @@ function browser(t, fileView, folderLayout, { saved, files = videos } = {}) {
   return { host, doc, open, play, loadImage, screen, all, first, folder,
     cards: () => all('computer-album-card'), titles: () => all('computer-card-title').map(n => n.textContent),
     grid: first('computer-album-scroll'), strip: first('computer-folder-strip'),
-    select: first('computer-folder-layout-select') };
+    layout: first('computer-folder-layout-switch') };
 }
 
 test('Folder layouts default to inline and persist only supported values', () => {
@@ -730,8 +732,8 @@ for (const mode of ['grid', 'large']) {
     const b = browser(t, mode);
     assert.equal(b.grid.hidden, true);
     assert.equal(b.strip.hidden, true);
-    assert.equal(b.select.value, 'inline');
-    assert.equal(b.select.hidden, false);
+    assert.equal(pressedLayout(b.layout), 'inline');
+    assert.equal(b.layout.hidden, false);
     assert.deepEqual(b.titles().slice(0, 2), ['Box Set', 'Series']);
     assert.equal(b.all('is-folder-card').length, 2);
     assert.equal(b.all('computer-folder-emblem').length, 2);
@@ -773,7 +775,7 @@ for (const mode of ['grid', 'large']) {
     assert.deepEqual(back.titles(), b.titles());
     b.screen.updateQuery('Midnight');
     assert.deepEqual(b.titles(), ['Midnight']);
-    assert.equal(b.select.hidden, true);
+    assert.equal(b.layout.hidden, true);
     assert.equal(b.strip.hidden, true);
   });
 }
@@ -796,7 +798,7 @@ for (const [mode, layout] of [['list', 'inline'], ['list', 'compact'], ['grid', 
     assert.equal(saved.key, chip.dataset.folderKey);
     const back = browser(t, mode, layout, { saved });
     assert.equal(back.doc.activeElement, back.first('computer-folder-chip'));
-    change(b.select, 'cards');
+    fire(layoutButton(b.layout, 'cards'));
     assert.equal(b.strip.hidden, true);
     assert.equal(b.grid.hidden, false);
     assert.equal(b.grid.querySelectorAll('.computer-album-card').length, 2);
@@ -810,7 +812,7 @@ for (const [mode, layout] of [['list', 'inline'], ['list', 'compact'], ['grid', 
 test('Folders without direct files always use full cards and hide layout controls', t => {
   for (const layout of ['inline', 'compact', 'cards']) {
     const b = browser(t, 'grid', layout, { files: videos.slice(0, 3) });
-    assert.equal(b.select.hidden, true);
+    assert.equal(b.layout.hidden, true);
     assert.equal(b.grid.hidden, false);
     assert.equal(b.strip.hidden, true);
     assert.equal(b.first('computer-file-grid-wrap').hidden, true);
@@ -857,7 +859,7 @@ test('A rescan keeps compact chip focus, actions and rename anchor until removal
   assert.equal(chip.isConnected, false);
   fire(b.strip.querySelector('.computer-folder-rename'));
   assert.ok(popover());
-  change(b.select, 'inline');
+  fire(layoutButton(b.layout, 'inline'));
   assert.equal(popover(), null);
 });
 
@@ -917,7 +919,7 @@ test('Only matching compact and inline folders show shuffle, and removed chips u
   b.screen.syncShuffle();
   assert.equal(chip.getAttribute('aria-description'), 'Shuffling Box Set');
   assert.equal(b.all('computer-shuffle-indicator').length, 1);
-  change(b.select, 'inline');
+  fire(layoutButton(b.layout, 'inline'));
   assert.equal(chip.getAttribute('aria-description'), null);
   assert.equal(b.first('is-folder-card').getAttribute('aria-description'), 'Shuffling Box Set');
   assert.equal(b.all('computer-shuffle-indicator').length, 1);
@@ -1033,16 +1035,16 @@ async function openVideoFolder(t, items = videos) {
 test('Computer saves the chosen layout and follows external settings changes in place', async t => {
   const { host, storage, destroy } = await openVideoFolder(t);
   try {
-    const layout = host.querySelector('.computer-folder-layout-select');
-    assert.equal(layout.value, 'inline');
-    change(layout, 'compact');
+    const layout = host.querySelector('.computer-folder-layout-switch');
+    assert.equal(pressedLayout(layout), 'inline');
+    fire(layoutButton(layout, 'compact'));
     assert.equal(getState().settings.computerFolderLayout, 'compact');
     const saved = JSON.parse(storage.get(STORAGE_KEYS.settings));
     assert.equal(saved.computerFolderLayout, 'compact');
     assert.equal(saved.checkUpdatesOnStartup, true);
     assert.equal(host.querySelector('.computer-folder-strip').hidden, false);
     saveSettings({ computerFolderLayout: 'cards', checkUpdatesOnStartup: false });
-    assert.equal(layout.value, 'cards');
+    assert.equal(pressedLayout(layout), 'cards');
     assert.equal(host.querySelector('.computer-folder-strip').hidden, true);
     assert.equal(host.querySelector('.computer-album-scroll').hidden, false);
     assert.equal(JSON.parse(storage.get(STORAGE_KEYS.settings)).checkUpdatesOnStartup, false);
@@ -1078,7 +1080,7 @@ test('Top cards keep folder focus and the exact scrolled file offset from Grid t
   }));
   const { doc, host, destroy } = await openVideoFolder(t, [...videos.slice(0, 3), ...files]);
   try {
-    change(host.querySelector('.computer-folder-layout-select'), 'cards');
+    fire(layoutButton(host.querySelector('.computer-folder-layout-switch'), 'cards'));
     const grid = host.querySelector('.computer-file-grid');
     // Five video cards per row, scrolled seven pixels into the row starting at file 50.
     grid.scrollTop = 10 * (214 + 12) + 7;
@@ -1105,33 +1107,33 @@ test('Folder 72 of 90 stays visible and focused across layouts and Back from a c
   files.push(videos[3], { ...videos[1], id: 'child', rel: 'Drama/Folder 72/Child/Film.mp4' });
   const { doc, host, destroy } = await openVideoFolder(t, files);
   try {
-    const layout = () => host.querySelector('.computer-folder-layout-select');
+    const layout = () => host.querySelector('.computer-folder-layout-switch');
     const title = () => doc.activeElement?.querySelector('.computer-card-title')?.textContent;
     const visible = () => doc.activeElement?.closest('.computer-album-scroll')?.scrollTop > 0;
-    change(layout(), 'cards');
+    fire(layoutButton(layout(), 'cards'));
     const grid = host.querySelector('.computer-album-scroll');
     grid.scrollTop = parseFloat(grid.querySelector('.computer-grid-space').style.height) * 0.75;
     fire(grid, 'scroll');
     await new Promise(resolve => doc.defaultView.requestAnimationFrame(resolve));
     const card = host.querySelectorAll('.computer-card-title').find(node => node.textContent === 'Folder 72');
     card.closest('.computer-album-card').focus();
-    fire(layout(), 'pointerdown');
-    layout().focus();
-    change(layout(), 'inline');
+    fire(layoutButton(layout(), 'inline'), 'pointerdown');
+    layoutButton(layout(), 'inline').focus();
+    fire(layoutButton(layout(), 'inline'));
     assert.equal(title(), 'Folder 72');
     assert.ok(visible());
-    change(layout(), 'compact');
+    fire(layoutButton(layout(), 'compact'));
     assert.equal(doc.activeElement.querySelector('.computer-folder-chip-title').textContent, 'Folder 72');
-    change(layout(), 'cards');
+    fire(layoutButton(layout(), 'cards'));
     assert.equal(title(), 'Folder 72');
     assert.ok(visible());
     fire(doc.activeElement);
     await settle();
     assert.equal(host.querySelector('.computer-detail-title').textContent, 'Folder 72');
-    change(layout(), 'inline');
+    fire(layoutButton(layout(), 'inline'));
     fire(host.querySelectorAll('button').find(btn => btn.textContent === 'Back'));
     await settle();
-    assert.equal(layout().value, 'inline');
+    assert.equal(pressedLayout(layout()), 'inline');
     assert.equal(title(), 'Folder 72');
     assert.ok(visible());
   } finally {

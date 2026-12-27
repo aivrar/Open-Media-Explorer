@@ -448,13 +448,12 @@ test('chip resize, shuffle and favorite updates refresh overflow and release rem
   strip.scrollWidth = 1200;
   emit('current-item');
   assert.ok(!prev.hidden && !next.hidden && !next.disabled);
-  const layout = one('.computer-folder-layout-select');
-  layout.value = 'cards';
-  fire(layout, 'change');
+  const layout = mode => all(one('.computer-folder-layout-switch'), '.computer-folder-layout-btn')
+    .find(btn => btn.dataset.folderLayout === mode);
+  fire(layout('cards'));
   assert.ok(wraps.every(wrap => !observers.has(wrap)));
   assert.ok(observers.get(strip) === observer && prev.hidden && next.hidden);
-  layout.value = 'compact';
-  fire(layout, 'change');
+  fire(layout('compact'));
   assert.ok(!prev.hidden && !next.hidden);
   const mounted = one('.computer-folder-chip-wrap');
   assert.ok(observers.get(mounted) === observer);

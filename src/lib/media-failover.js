@@ -3,7 +3,7 @@
 import { expireMedia, registerMedia } from './capture-client.js';
 import { detectStreamKind, safeExternalUrl, sanitizeCaptureHeaders } from './item-model.js';
 import { rankStreams } from './best-stream.js';
-import { stationStreamAddresses } from './station-stream-addresses.js';
+import { stationStreamAddresses, stationStreamSource } from './station-stream-addresses.js';
 
 export const MAX_MEDIA_CANDIDATES = 8;
 // HLS registration can require a master manifest, a child manifest, and a
@@ -132,8 +132,13 @@ export function playedStream(itemOrId) {
  *  the item's own stream always keeps a place within the limit.
  *  Explicit station addresses always keep their order. */
 export function streamCandidatesForItem(item, {
-  preferBest, extraStreams = [], addresses = stationStreamAddresses(item),
+  preferBest, extraStreams = [], addresses,
 } = {}) {
+  // An active connection supplies its own item and address snapshot.
+  if (!addresses) {
+    item = stationStreamSource(item);
+    addresses = stationStreamAddresses(item);
+  }
   const extra = item?._extra || {};
   const last = preferBest === undefined ? playedStreams.get(item?.id) : null;
   // An edit can be changed or removed since the last playback.
@@ -608,6 +613,7 @@ function isTransientSingleRetry(error) {
  *  block backups. Directory candidates can race in pairs, with a head start for
  *  the better stream when `preferBest` is enabled. */
 export async function connectMediaRelay(item, options = {}) {
+  if (!options.addresses) item = stationStreamSource(item);
   const directUrl = safeExternalUrl(options.directStreamUrl);
   const savedAddresses = options.addresses ?? stationStreamAddresses(item);
   const addresses = directUrl ? { main: directUrl, backups: [], ordered: true } : savedAddresses;
