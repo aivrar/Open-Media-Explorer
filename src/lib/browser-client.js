@@ -2,7 +2,7 @@
  * Authenticated client and live state coordinator for the Browser tab.
  */
 
-import { controlRequest, getControlSession, invalidateControlSession } from './capture-client.js';
+import { controlRequest, fetchAudioPcm } from './capture-client.js';
 import { makeItem, safeExternalUrl } from './item-model.js';
 
 const DEFAULT_STATE = Object.freeze({
@@ -725,48 +725,8 @@ export async function restoreDefaultBrowserBookmarks(requestImpl = controlReques
   return Array.isArray(data?.bookmarks) ? data.bookmarks : [];
 }
 
-export async function fetchBrowserAudioPcm(sinceSeq = -1, fetchImpl = fetch, { signal } = {}) {
-  const query = sinceSeq >= 0 ? `?since=${sinceSeq}` : '';
-  const runOnce = async (invalidatedToken = '') => {
-    if (invalidatedToken) invalidateControlSession(invalidatedToken);
-    const controller = new AbortController();
-    const onCallerAbort = () => controller.abort();
-    if (signal) {
-      if (signal.aborted) {
-        controller.abort();
-      } else {
-        signal.addEventListener('abort', onCallerAbort, { once: true });
-      }
-    }
-    const timeoutId = setTimeout(() => controller.abort(), 1500);
-    try {
-      const session = await getControlSession({ fetchImpl, signal: controller.signal });
-      const response = await fetchImpl(`/api/v1/browser/audio-pcm${query}`, {
-        method: 'GET',
-        credentials: 'omit',
-        cache: 'no-store',
-        signal: controller.signal,
-        headers: { 'X-WorldMedia-Token': session.token },
-      });
-      if (response.status === 403 || response.status === 204 || !response.ok) {
-        return { status: response.status, ok: response.ok, buffer: null, token: session.token };
-      }
-      const buffer = await response.arrayBuffer();
-      return { status: response.status, ok: true, buffer, token: session.token };
-    } finally {
-      clearTimeout(timeoutId);
-      if (signal) signal.removeEventListener('abort', onCallerAbort);
-    }
-  };
-  let attempt = await runOnce('');
-  if (attempt.status === 403) {
-    attempt = await runOnce(attempt.token);
-  }
-  if (attempt.status === 204) return null;
-  if (!attempt.ok) {
-    throw new Error(`PCM fetch failed (${attempt.status})`);
-  }
-  return attempt.buffer;
+export function fetchBrowserAudioPcm(sinceSeq, fetchImpl, options) {
+  return fetchAudioPcm('browser', sinceSeq, fetchImpl, options);
 }
 
 const previewArtCache = new Map(); // cleanUrl -> { relayUrl, artworkUrl, expiresAt }

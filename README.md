@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.104 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.104/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.104/WorldMediaWindows-0.2.104-portable.zip)
-&middot; [What's new in v0.2.104](docs/RELEASE_NOTES_0.2.104.md)
+[**Download v0.2.105 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.105/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.105/WorldMediaWindows-0.2.105-portable.zip)
+&middot; [What's new in v0.2.105](docs/RELEASE_NOTES_0.2.105.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.104:** **Icon Subfolder Layout Switcher, Red Dot/Pill Offline Badges in Folders Pop-Out, Symmetrical Top-Bar Padding, Bold Inline Folder Cards & Recently Played in Empty Now Playing (Discussion #9)**
-> (Replaced the `Folders:` dropdown with an icon-only segmented control that hides `Inline` in `List` view; brought the red dot/pill `Not connected` aesthetic into the floating **Folders** pop-out panel; made vertical padding symmetrical above and below the Computer top bar; gave inline folder cards bolder folder styling vs file cards in `Grid` / `Large` views; and added clickable **Recently Played** cards when **Now Playing** is empty).
-> See the [v0.2.104 Release Notes](docs/RELEASE_NOTES_0.2.104.md)
+> **New in v0.2.105:** **Live LED Audio Bars & Visualizer for Embedded MPV Videos + Dedicated Local Film Showcase with Cover-Flow Carousel & Wikipedia/Wikidata Details (Issue #10 & Discussion #9)**
+> (Wired Windows WASAPI Process Loopback into native embedded MPV playback so local HEVC/MKV/5.1 movies drive the **Now Playing** LED bars, bottom **Player Bar** LED meter, and **Visualizer** live; and added a new **Film showcase** view under **Computer -> Videos** featuring a 5-slot Cover-Flow poster carousel, zero-API-key Wikipedia + Wikidata synopsis/director/cast/genres/IMDb & Wikipedia links, live **Resume**/**Favorite**/**Playlist** actions, and a bottom **`A–Z` / `Genre`** filter bar).
+> See the [v0.2.105 Release Notes](docs/RELEASE_NOTES_0.2.105.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

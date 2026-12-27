@@ -45,6 +45,7 @@ import {
 } from './computer-browse.js';
 import { ALPHA_MIN_ITEMS, mountAlphaScrubber } from './computer-alpha-scrubber.js';
 import { mountComputerFavorites } from './computer-favorites.js';
+import { mountFilmShowcase } from './computer-film-showcase.js';
 import { mountComputerFolders } from './computer-folders.js';
 import { mountComputerMusicPanel } from './computer-music-panel.js';
 import { toggleFocusedComputerFavorite } from './computer-star.js';
@@ -67,7 +68,7 @@ const SEARCH_JUMP_DELAY_MS = 180;
 const AVAILABILITY_POLL_MS = 8_000;
 const AVAILABILITY_MIN_GAP_MS = 1_000;
 const isSong = (entry) => entry.kind === 'audio' && !isAudiobook(entry) && !isAudioSnippet(entry);
-const videoViews = [['movies', 'Movies'], ['shows', 'Shows'], ['videos', 'All videos'], ['folders', 'Folders']];
+const videoViews = [['movies', 'Movies'], ['showcase', 'Film showcase'], ['shows', 'Shows'], ['videos', 'All videos'], ['folders', 'Folders']];
 const videoTitleViews = [['metadata', 'Titles: Metadata'], ['filename', 'Titles: File name']];
 const bookViews = [['books', 'Books'], ['authors', 'Authors'], ['genres', 'Genres'], ['folders', 'Folders']];
 const bookSorts = [
@@ -2636,6 +2637,21 @@ export function renderComputer(host, deps = {}) {
       return;
     }
 
+    if (type === 'showcase') {
+      const entries = filteredList(collection('movies'), movieSorts[0], movie => movie.title,
+        false, false, movie => movie.entry).entries;
+      screen ||= mountFilmShowcase(results, {
+        ...options, appState, folderDisplayName,
+        onAddToPlaylist: movie => addToLatestPlaylist(collectionDragPayload(movie)),
+      });
+      if (screen.entries !== entries || force || artChange || saved || resetScroll) {
+        screen.entries = entries;
+        screen.update(entries, saved, { reset: resetScroll, restoreFocus: restorePageFocus });
+      }
+      summary.textContent = '';
+      return;
+    }
+
     if (type === 'movies') {
       const choice = movieSorts[preferences.movieSort];
       const entries = filteredList(collection(type), choice, (movie) => movie[choice[1]] ?? movie.entry[choice[1]],
@@ -2832,6 +2848,7 @@ export function renderComputer(host, deps = {}) {
   });
   const unsubscribeStarOrder = onState('computer-stars-order', refreshFavorites);
   const unsubscribeSettings = onState('settings-change', (_settings, keys) => {
+    if (!keys || keys.includes('nowPlayingWikipedia') || keys.includes('wikipedia')) screen?.syncLookups?.();
     if (!keys || keys.includes('computerFolderLayout')) {
       const next = normalizeComputerFolderLayout(_settings?.computerFolderLayout);
       if (next !== preferences.folderLayout) {

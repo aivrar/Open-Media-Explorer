@@ -23,6 +23,7 @@ from pathlib import Path
 from worldmedia_computer import _disk_path
 from worldmedia_computer_library import VIDEO_EXTENSIONS
 from worldmedia_computer_subtitles import sidecar_subtitles
+from worldmedia_loopback import ProcessAudioLoopback
 from worldmedia_mpv import mpv_picture_properties
 from worldmedia_mpv_player import (
     MAX_SUBTITLES,
@@ -225,9 +226,14 @@ def _require_track(value: object, *, allow_off: bool):
 class MpvVideoHost:
     """Child-panel HWND host plus the authenticated playback commands."""
 
-    def __init__(self, mpv_manager, player: MpvPlayer | None = None, panel_factory=None) -> None:
+    def __init__(self, mpv_manager, player: MpvPlayer | None = None, panel_factory=None,
+                 loopback: ProcessAudioLoopback | None = None) -> None:
         self._manager = mpv_manager
-        self._player = player if player is not None else MpvPlayer(executable_provider=mpv_manager.mpv_executable)
+        self._player = player if player is not None else MpvPlayer(
+            executable_provider=mpv_manager.mpv_executable, on_state_change=self._on_player_state,
+        )
+        self._loopback = loopback if loopback is not None else ProcessAudioLoopback()
+        self._loopback_pid = 0
         self._panel_factory = panel_factory or create_video_panel
         self.operation_lock = threading.RLock()
         self._lock = threading.RLock()
@@ -242,7 +248,7 @@ class MpvVideoHost:
         self._wid: int | None = None
         self._visible = False
         self._want_visible = False
-        self._accept_bounds = True
+        self._accept_updates = True
         self._suspended_for_minimize = False
         self._browser_visible = False
         self._last_css = None
@@ -375,7 +381,8 @@ class MpvVideoHost:
             if not self._claim_command_seq_locked(client_id, seq):
                 return None
             self._player.cancel_load()
-            self._accept_bounds = False
+            self._accept_updates = False
+            self._stop_loopback_locked()
             return self._command_token
 
     def load_computer_file(
@@ -469,7 +476,7 @@ class MpvVideoHost:
             if cancelled := cancelled_status():
                 return cancelled
             self._item_id = entry_id
-            self._accept_bounds = not self._closing
+            self._accept_updates = not self._closing
         if parsed_bounds is not None:
             self._ui(lambda: self._apply_bounds_on_ui(*parsed_bounds))
         return self.status()
@@ -557,12 +564,53 @@ class MpvVideoHost:
             return self._control_bounds(params)
         return self.status()
 
-    def status(self) -> dict:
+    @staticmethod
+    def _audio_pid(state: dict) -> int:
+        pid = state.get("pid")
+        if (not state.get("running") or not state.get("active") or not state.get("playing")
+                or state.get("paused") or state.get("eof") or state.get("muted") or (state.get("volume") or 0) <= 0
+                or type(pid) is not int or pid <= 0):
+            return 0
+        return pid
+
+    def _stop_loopback_locked(self) -> None:
+        if self._loopback_pid:
+            self._loopback_pid = 0
+            self._loopback.request_stop()
+
+    def _player_state_locked(self) -> dict:
         try:
-            data = dict(self._player.state())
+            return self._player.state()
         except Exception:
-            data = {"running": False, "error": "mpv status is unavailable."}
+            return {"running": False, "error": "mpv status is unavailable."}
+
+    def _on_player_state(self, state: dict) -> None:
+        # Native clicks, EOF and IPC disconnects can arrive between HTTP polls.
+        if not self._audio_pid(state):
+            with self._lock:
+                # A queued notification can belong to an earlier load.
+                if self._loopback_pid and not self._audio_pid(self._player_state_locked()):
+                    self._stop_loopback_locked()
+
+    def audio_pcm_packet(self, since_seq: int | None = None) -> bytes | None:
+        # Serialize activation with stop/close so a late poll cannot restart capture.
         with self._lock:
+            if self._closing or self._disposed or not self._accept_updates or not self._loopback.available:
+                return None
+            pid = self._audio_pid(self._player_state_locked())
+            if not pid:
+                self._stop_loopback_locked()
+                return None
+            if pid != self._loopback_pid:
+                self._loopback.set_target_pid(pid, wait=False)
+                self._loopback_pid = pid
+            return self._loopback.encode_binary_packet(pid=pid, since_seq=-1 if since_seq is None else since_seq)
+
+    def status(self) -> dict:
+        with self._lock:
+            data = dict(self._player_state_locked())
+            if self._loopback_pid and not self._audio_pid(data):
+                self._stop_loopback_locked()
             item_id = self._item_id
             visible = self._visible
             dblclick_seq = self._dblclick_seq
@@ -570,6 +618,7 @@ class MpvVideoHost:
             native_fullscreen_seq = self._native_fullscreen_seq
         embedded = bool(self.embedded_supported)
         data["embedded_supported"] = embedded
+        data["loopback_available"] = bool(self._loopback.available)
         data["visible"] = bool(visible) and embedded
         data["item_id"] = item_id
         data["dblclick_seq"] = dblclick_seq
@@ -647,6 +696,7 @@ class MpvVideoHost:
         with self._lock:
             start_shutdown = not self._closing
             self._closing = True
+            self._loopback.close_async()
             self._want_visible = False
             self._suspended_for_minimize = False
         self._cancel_click_timer()
@@ -674,6 +724,7 @@ class MpvVideoHost:
         with self._lock:
             self._closing = True
             self._want_visible = False
+        capture_stopped = self._loopback.stop(timeout=timeout, permanent=True)
         self._cancel_click_timer()
         if self._shown_hooked:
             try:
@@ -699,7 +750,7 @@ class MpvVideoHost:
             self._window = None
             self._item_id = None
             self._visible = False
-        return stopped and detached
+        return stopped and detached and capture_stopped
 
     def _control_bounds(self, params: dict) -> dict:
         required = {"left", "top", "width", "height"}
@@ -894,7 +945,8 @@ class MpvVideoHost:
 
     def _hide_playback(self) -> None:
         with self._lock:
-            self._accept_bounds = False
+            self._stop_loopback_locked()
+            self._accept_updates = False
             self._want_visible = False
             self._last_css = None
         if self._get_form() is None:
@@ -1164,7 +1216,7 @@ class MpvVideoHost:
         controls_w=0, controls_h=0, corner_radius=0.0,
     ) -> None:
         with self._lock:
-            if self._closing or not self._accept_bounds:
+            if self._closing or not self._accept_updates:
                 return
             self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h,
                               controls_w, controls_h, corner_radius)

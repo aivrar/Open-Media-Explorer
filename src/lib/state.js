@@ -124,6 +124,7 @@ import {
 import { clearBookBookmarks } from './book-bookmarks.js';
 import { clearPartResume, removeComputerResumePaths } from './part-resume.js';
 import { clearWikipediaOverrides } from './wikipedia-overrides.js';
+import { clearFilmMetadataCache } from './film-metadata.js';
 
 export const STORAGE_KEYS = {
   favorites: 'worldmedia.favorites.v1',
@@ -389,7 +390,7 @@ export function normalizeSettings(value) {
     computerMusicView: ['albums', 'artists', 'songs', 'genres', 'folders'].includes(source.computerMusicView)
       ? source.computerMusicView
       : DEFAULT_SETTINGS.computerMusicView,
-    computerVideoView: ['movies', 'shows', 'videos', 'folders'].includes(source.computerVideoView)
+    computerVideoView: ['movies', 'showcase', 'shows', 'videos', 'folders'].includes(source.computerVideoView)
       ? source.computerVideoView
       : DEFAULT_SETTINGS.computerVideoView,
     computerVideoTitles: ['metadata', 'filename'].includes(source.computerVideoTitles)
@@ -1793,6 +1794,7 @@ export async function initState() {
  *  when the native copy has also been cleared (rejects if it was not), so the
  *  caller can wait before reporting done. Not awaiting it is safe. */
 export function clearCache() {
+  clearFilmMetadataCache();
   const previousExplicit = state.settings.showExplicitContent === true;
   const currentItem = state.currentItem;
   const local = state.favorites.filter(isLocalFileFavorite);

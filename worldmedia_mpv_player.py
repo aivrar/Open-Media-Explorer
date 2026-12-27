@@ -901,6 +901,7 @@ class MpvPlayer:
                     event.set()
                 self._pending.clear()
             if not self._stopping.is_set():
+                self._queue_callback()
                 try:
                     self._terminate_process(proc)
                 finally:

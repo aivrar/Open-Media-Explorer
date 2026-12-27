@@ -49,7 +49,8 @@ import {
   setBrowserVideoFlip, syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
 } from './browser-client.js';
 import { isVideoSeekKey, seekKeyTarget } from './seek-keys.js';
-import { decideEmbeddedMpv, embeddedMpvDecision } from './mpv-client.js';
+import { createBrowserAudioBridge } from './browser-audio.js';
+import { decideEmbeddedMpv, embeddedMpvDecision, fetchMpvAudioPcm } from './mpv-client.js';
 import {
   beginMpvPlayback, bindMpvPlayback, controlMpvPlayback, endMpvScrub, getMpvScrubPosition,
   getMpvSnapshot, isMpvPlaybackActive, isMpvScrubbing, mpvLoadIsLive, noteMpvScrub, releaseMpvPlayback,
@@ -212,19 +213,26 @@ function clearAudioStarts() {
   audioEngine.updateIdle();
 }
 
-// The sound for visuals (the player-bar meter), read from the engine's side
-// tap. Only same-origin playback attached to a running graph is read.
-// Nothing here creates or resumes the context.
+// Native playback bypasses the Web Audio graph. Each process has its own
+// loopback sequence and shares one virtual analyser across all visuals.
+const mpvAudioBridge = createBrowserAudioBridge({ fetchPcm: fetchMpvAudioPcm });
+let mpvLoopbackAvailable = false;
 let gaplessSignalSource;
+function nativeSignalSourceKey() {
+  if (isBrowserPlayingAudio() && !getState().isPlaying) return getBrowserSourceKey();
+  return isMpvPlaybackActive() ? `mpv:${playToken}` : null;
+}
 const signalSourceKey = () => gaplessSignalSource?.generation === playback.generation
   ? gaplessSignalSource.key
-  : isBrowserPlayingAudio() && !getState().isPlaying
-    ? getBrowserSourceKey()
-    : `${playToken}:${playback.generation}`;
+  : nativeSignalSourceKey() ?? `${playToken}:${playback.generation}`;
 
 const audioSignal = createAudioSignal({
   source: {
-    isPlaying: () => getState().isPlaying === true || isBrowserPlayingAudio(),
+    // Native status changes wake the signal, so unsupported MPV sessions
+    // need no repeated probes for a Web Audio tap.
+    isPlaying: () => getState().isPlaying === true
+      ? !isMpvPlaybackActive() || mpvLoopbackAvailable
+      : isBrowserPlayingAudio(),
     // Muted or turned all the way down (by hand or a sleep-timer fade): the
     // meter rests. Both elements are muted and set together (setMuted,
     // setVolume); a volumechange on either calls refresh() (initPlayer).
@@ -236,8 +244,11 @@ const audioSignal = createAudioSignal({
     // The volume the tap hears the sound at (it is after the element's
     // volume); read once per frame, so the visualizer can make up for it.
     getVolume: () => {
-      if (getState().isPlaying !== true && isBrowserPlayingAudio()) {
-        return elements?.vol ? clampVolume(elements.vol.value) / 100 : 1;
+      const playing = getState().isPlaying === true;
+      if (playing ? isMpvPlaybackActive() : isBrowserPlayingAudio()) {
+        const observed = playing ? getMpvSnapshot()?.volume : null;
+        if (Number.isFinite(observed) && observed >= 0 && observed <= 100) return observed / 100;
+        return clampVolume(elements?.vol?.value ?? 100) / 100;
       }
       const el = playback.activeElement || elements?.audio;
       const volume = Number(el?.volume);
@@ -247,11 +258,18 @@ const audioSignal = createAudioSignal({
       const el = playback.activeElement;
       if (el && activePlaybackRelayed && !playbackProblem && ((!el.paused && !el.ended) || readyComputerStandby(el))) {
         browserAudioBridge.release();
+        mpvAudioBridge.release();
         // Pre-EQ (default) or post-EQ, as the Visualizer setting says; a
         // change lets go of the old tap (a gap: tapVersion).
         audioEngine.setVisualTapMode(normalizeVisualizerAudioTap(getState().settings?.visualizerAudioTap));
         return audioEngine.visualTapFor(el);
       }
+      if (isMpvPlaybackActive() && getState().isPlaying === true && !playbackProblem && mpvLoopbackAvailable) {
+        audioEngine.releaseVisualTap();
+        browserAudioBridge.release();
+        return mpvAudioBridge.getAnalyser();
+      }
+      mpvAudioBridge.release();
       if (getState().isPlaying !== true && isBrowserAudible() && getBrowserState().loopback_available === true) {
         audioEngine.releaseVisualTap();
         return browserAudioBridge.getAnalyser();
@@ -261,6 +279,7 @@ const audioSignal = createAudioSignal({
     release: () => {
       audioEngine.releaseVisualTap();
       browserAudioBridge.release();
+      mpvAudioBridge.release();
     },
     // A gapless handoff keeps reading the same visual tap.
     getSourceKey: signalSourceKey,
@@ -3238,6 +3257,9 @@ function syncMpvPicture(snap) {
 }
 
 function hideMpvStage({ keepVideo = false } = {}) {
+  mpvLoopbackAvailable = false;
+  mpvAudioBridge.release();
+  audioSignal.refresh();
   localFlipSeq++;
   cancelMpvOpening();
   const app = $('app');
@@ -3280,7 +3302,12 @@ function syncMpvPlaybackUi() {
   // An outgoing poll must not overwrite a newer selection's opening state.
   const starting = getState().startingVideoId;
   if (!starting || starting === currentItem?.id) syncStartingVideo(snap);
+  mpvLoopbackAvailable = snap.loopback_available === true;
+  if (playing) browserAudioBridge.release();
+  else mpvAudioBridge.release();
   if (getState().isPlaying !== playing) setPlaying(playing);
+  syncPlayerSilence();
+  audioSignal.refresh();
   setMediaAdvancing(playing);
   syncPartControls();
   syncBarWaveform(hasDuration ? currentItem : null, shown, duration);
@@ -4294,7 +4321,7 @@ export function volumeText(volumePct) {
 export function isPlayerSilent() {
   if (isMpvPlaybackActive()) {
     const snap = getMpvSnapshot();
-    return Boolean(snap?.muted || Math.round(Number(snap?.volume) || 0) <= 0);
+    return Boolean(snap?.muted || (snap?.volume ?? elements?.vol?.value ?? 100) <= 0);
   }
   const el = getActiveEl();
   return Boolean(el && (el.muted || el.volume === 0));

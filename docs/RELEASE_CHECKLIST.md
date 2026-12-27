@@ -3,9 +3,9 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.104 (2026-12-27)
+## Current release: v0.2.105 (2026-12-27)
 
-See [the v0.2.104 release notes](RELEASE_NOTES_0.2.104.md) for what changed.
+See [the v0.2.105 release notes](RELEASE_NOTES_0.2.105.md) for what changed.
 This release brings embedded MPV video to all video-dock tabs (Computer,
 Tuner, Library, Archive, Books, Podcasts, TV, and Now Playing), fixes the
 false EQ Suspended alert on MPV local videos, stabilizes Computer artwork

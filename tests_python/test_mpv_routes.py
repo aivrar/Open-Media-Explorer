@@ -370,6 +370,64 @@ class HostTests(unittest.TestCase):
         panel = self.panel_box[-1]
         return panel, form, window
 
+    def test_loopback_follows_only_audible_live_mpv_processes(self):
+        capture = mock.Mock(available=True)
+        capture.encode_binary_packet.return_value = b"pcm"
+        self.host = MpvVideoHost(self.manager, player=self.player, loopback=capture)
+        self.manager.executable = Path("mpv-test.exe")
+        self.attach()
+        self.host.load_computer_file(self.folders, VIDEO_ID, volume=40)
+        self.assertIsNone(self.host.audio_pcm_packet())  # no PID yet
+        self.player._state["pid"] = 1234
+        self.assertEqual(self.host.audio_pcm_packet(0), b"pcm")
+        capture.encode_binary_packet.assert_called_once_with(pid=1234, since_seq=0)
+
+        for action, params, resume, restored in (
+            ("pause", {}, "play", {}),
+            ("mute", {"muted": True}, "mute", {"muted": False}),
+            ("volume", {"value": 0}, "volume", {"value": 25}),
+        ):
+            with self.subTest(action=action):
+                capture.reset_mock()
+                self.host.control(action, **params)
+                capture.request_stop.assert_called_once()
+                self.assertIsNone(self.host.audio_pcm_packet())
+                capture.encode_binary_packet.assert_not_called()
+                self.host.control(resume, **restored)
+                self.assertEqual(self.host.audio_pcm_packet(), b"pcm")
+        for state in ({"running": False}, {"active": False}, {"playing": False}, {"pid": 0}):
+            with mock.patch.dict(self.player._state, state):
+                capture.reset_mock()
+                self.assertIsNone(self.host.audio_pcm_packet())
+                capture.request_stop.assert_called_once()
+            self.assertEqual(self.host.audio_pcm_packet(), b"pcm")
+
+        capture.reset_mock()
+        self.host.control("stop")
+        capture.request_stop.assert_called_once()
+        self.assertIsNone(self.host.audio_pcm_packet())
+        self.player._state["pid"] = 5678
+        self.host.load_computer_file(self.folders, VIDEO_ID, volume=50)
+        self.assertEqual(self.host.audio_pcm_packet(), b"pcm")
+        capture.encode_binary_packet.assert_called_once_with(pid=5678, since_seq=-1)
+        capture.reset_mock()
+        self.host.release_player()
+        capture.request_stop.assert_called_once()
+        self.assertIsNone(self.host.audio_pcm_packet())
+
+    def test_loopback_close_prevents_late_activation_and_shutdown_joins_capture(self):
+        capture = mock.Mock(available=True)
+        self.player._state.update(running=True, active=True, playing=True, pid=42, volume=20)
+        host = MpvVideoHost(self.manager, player=self.player, loopback=capture)
+        self.assertIsNotNone(host.audio_pcm_packet())
+        host.begin_close_on_ui()
+        capture.close_async.assert_called_once()
+        self.assertIsNone(host.audio_pcm_packet())
+        capture.stop.return_value = False
+        self.assertFalse(host.shutdown(timeout=1))
+        capture.stop.assert_called_once_with(timeout=1, permanent=True)
+        capture.encode_binary_packet.assert_called_once()
+
     def test_scale_matches_browser_client_ratio_and_clamps(self) -> None:
         for scale in (1, 1.25, 1.5, 1.75, 2.25):
             self.assertEqual(scale_css_rect(4, 8, 100, 40, 1, int(800 * scale), int(600 * scale), 800, 600),
@@ -1130,6 +1188,41 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.player.commands, [])
         self.assertEqual(self.player.loads, [])
         self.assertEqual(self.folders.library.calls, [])
+
+    def test_mpv_pcm_requires_auth_and_returns_uncached_binary_packets(self):
+        path = "/api/v1/mpv/audio-pcm"
+        headers = {"X-WorldMedia-Token": self.token}
+        capture = mock.Mock(available=True)
+        packet = b"\x01\x00\xff\x00"
+        capture.encode_binary_packet.side_effect = [packet, None]
+        self.player._state.update(running=True, active=True, playing=True, pid=42, volume=50)
+        host = MpvVideoHost(self.manager, player=self.player, loopback=capture)
+        self.enterContext(mock.patch.object(worldmedia_server, "MPV_HOST", host))
+        response, payload = self.request("GET", "/api/v1/mpv/player/status", headers=headers)
+        self.assertIs(payload["data"]["loopback_available"], True)
+        capture.available = False
+        self.assertIs(host.status()["loopback_available"], False)
+        self.assertIsNone(host.audio_pcm_packet())
+        capture.available = True
+        self.enterContext(mock.patch.object(worldmedia_server, "rate_limit", return_value=False))
+        for invalid in ({}, {"X-WorldMedia-Token": "wrong"}, {**headers, "Origin": "https://other.test"}):
+            response, _ = self.request("GET", path, headers=invalid)
+            self.assertEqual(response.status, 403)
+        for invalid in ("-1", "1.5", "xyz", "%EF%BC%91"):
+            response, payload = self.request("GET", path + "?since=" + invalid, headers=headers)
+            self.assert_api_error(response, payload, 400, "INVALID_QUERY")
+        response, payload = self.request("POST", path, headers=self.mutation_headers(), body=b"{}")
+        self.assert_api_error(response, payload, 405, "METHOD_NOT_ALLOWED")
+        capture.encode_binary_packet.assert_not_called()
+        for since, status, expected in ((0, 200, packet), (1, 204, b"")):
+            response, raw = self.request("GET", f"{path}?since={since}", headers=headers)
+            self.assertEqual(response.status, status)
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            self.assertEqual(raw, expected)
+            if status == 200:
+                self.assertEqual(response.getheader("Content-Type"), "application/octet-stream")
+                self.assertEqual(response.getheader("Content-Length"), str(len(packet)))
+            capture.encode_binary_packet.assert_called_with(pid=42, since_seq=since)
 
     def test_status_reports_tool_state_and_embedded_support(self) -> None:
         for path in ("/api/v1/mpv/status", "/api/v1/mpv/player/status"):

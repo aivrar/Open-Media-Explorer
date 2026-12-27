@@ -319,6 +319,7 @@ class ProcessAudioLoopback:
         self._target_pid = 0
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._retired_workers: set[threading.Thread] = set()
         self._last_read = 0.0
         self._active = False
         self._closed = False
@@ -340,22 +341,28 @@ class ProcessAudioLoopback:
         with self._lock:
             return self._last_error
 
+    def _retire_worker_locked(self) -> threading.Thread | None:
+        self._stop_event.set()
+        thread = self._thread
+        self._thread = None
+        self._active = False
+        self._ring.clear()
+        if thread is not None:
+            self._retired_workers.add(thread)
+        self._retired_workers = {worker for worker in self._retired_workers if worker.is_alive()}
+        return thread
+
     def set_target_pid(self, pid: int, *, wait: bool = True) -> None:
         new_pid = int(pid) if pid and int(pid) > 0 else 0
-        thread_to_join = None
         with self._lock:
             if new_pid == self._target_pid:
                 return
             self._target_pid = new_pid
             self._fail_count = 0
             self._retry_after = 0.0
-            self._stop_event.set()
-            thread_to_join = self._thread
-            self._thread = None
-            self._active = False
+            thread_to_join = self._retire_worker_locked()
         if wait and thread_to_join is not None and thread_to_join.is_alive():
             thread_to_join.join(timeout=1.0)
-        self._ring.clear()
 
     def ensure_running(self, pid: int | None = None) -> bool:
         if not self._supported:
@@ -369,8 +376,10 @@ class ProcessAudioLoopback:
             if now < self._retry_after:
                 return False
             self._last_read = now
-            if self._thread is not None and self._thread.is_alive() and not self._stop_event.is_set():
+            if self._thread is not None and self._thread.is_alive():
                 return True
+            # An idle worker can exit without being explicitly retired.
+            self._ring.clear()
             self._stop_event = threading.Event()
             stop_event = self._stop_event
             target_pid = self._target_pid
@@ -403,36 +412,40 @@ class ProcessAudioLoopback:
     def request_stop(self) -> None:
         """Signal capture shutdown without blocking the caller (e.g. UI thread)."""
         with self._lock:
-            self._stop_event.set()
-            self._active = False
-        self._ring.clear()
+            self._retire_worker_locked()
 
     def close_async(self) -> None:
         """Permanently prevent new capture threads without blocking the caller."""
         with self._lock:
             self._closed = True
-            self._stop_event.set()
-            self._active = False
-        self._ring.clear()
+            self._retire_worker_locked()
 
     def stop(self, timeout: float = 2.0, *, permanent: bool = False) -> bool:
+        deadline = time.monotonic() + max(0.0, float(timeout))
         with self._lock:
             if permanent:
                 self._closed = True
-            self._stop_event.set()
-            thread = self._thread
-            self._thread = None
-            self._active = False
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=max(0.1, float(timeout)))
-            alive = thread.is_alive()
-        else:
-            alive = False
-        self._ring.clear()
-        return not alive
+            self._retire_worker_locked()
+            workers = self._retired_workers.copy()
+        for worker in workers:
+            worker.join(timeout=max(0.0, deadline - time.monotonic()))
+        with self._lock:
+            finished = {worker for worker in workers if not worker.is_alive()}
+            self._retired_workers.difference_update(finished)
+            return finished == workers
+
+    def _write_samples(self, raw: bytes, *, silent: bool) -> bool:
+        # Keep the ownership check and write atomic with session changes and ring clears.
+        with self._lock:
+            if self._thread is not threading.current_thread() or self._stop_event.is_set():
+                return False
+            self._ring.write_bytes(raw, silent=silent)
+            return True
 
     def _record_failure(self, message: str) -> None:
         with self._lock:
+            if self._thread is not threading.current_thread():
+                return
             self._last_error = message
             self._fail_count += 1
             delay = min(5.0, 0.5 * (2 ** min(self._fail_count - 1, 4)))
@@ -616,24 +629,15 @@ class ProcessAudioLoopback:
                         pkt_frames.value = 0
                         break
                     frames_got = int(num_frames.value)
-                    lost_ownership = False
                     try:
-                        if frames_got > 0 and not stop_event.is_set():
-                            with self._lock:
-                                still_owner = self._thread is current_thread
-                            if not still_owner:
-                                lost_ownership = True
-                            else:
-                                silent = bool(buf_flags.value & _AUDCLNT_BUFFERFLAGS_SILENT)
-                                byte_len = frames_got * 4
-                                if silent or not data_ptr.value:
-                                    self._ring.write_bytes(b"\x00" * byte_len, silent=True)
-                                else:
-                                    self._ring.write_bytes(ctypes.string_at(data_ptr.value, byte_len), silent=False)
+                        if frames_got > 0:
+                            silent = bool(buf_flags.value & _AUDCLNT_BUFFERFLAGS_SILENT) or not data_ptr.value
+                            byte_len = frames_got * 4
+                            raw = b"\x00" * byte_len if silent else ctypes.string_at(data_ptr.value, byte_len)
+                            if not self._write_samples(raw, silent=silent):
+                                break
                     finally:
                         _vtbl_call(capture, 4, ctypes.c_long, (wintypes.UINT, frames_got))  # ReleaseBuffer
-                    if lost_ownership:
-                        break
                     hr = _vtbl_call(
                         capture,
                         5,
@@ -668,7 +672,6 @@ class ProcessAudioLoopback:
             with self._lock:
                 if self._thread is current_thread:
                     self._active = False
-                    self._thread = None
             if com_inited:
                 try:
                     ole32.CoUninitialize()

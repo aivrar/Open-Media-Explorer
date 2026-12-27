@@ -7,7 +7,6 @@ time, so patches and reassignments on worldmedia_server stay in effect.
 from __future__ import annotations
 
 import math
-import urllib.parse
 from http import HTTPStatus
 
 from worldmedia_security import ApiError
@@ -20,31 +19,7 @@ def handle_get(handler, server, path: str, query: str):
     if path == "/api/v1/browser/bookmarks":
         return handler._send_api_success({"bookmarks": server.BROWSER_BOOKMARKS.list()})
     if path == "/api/v1/browser/audio-pcm":
-        since = -1
-        if query:
-            params = urllib.parse.parse_qs(query, keep_blank_values=False)
-            raw_since = (params.get("since") or [""])[0]
-            if raw_since:
-                if not (raw_since.isascii() and raw_since.isdigit()):
-                    raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_QUERY", "Invalid since sequence number.")
-                since = int(raw_since)
-        packet = server.BROWSER_HOST.read_audio_pcm(since_seq=since)
-        if packet is None:
-            handler.send_response(HTTPStatus.NO_CONTENT)
-            handler.send_header("Cache-Control", "no-store")
-            handler.end_headers()
-            return None
-        handler.send_response(HTTPStatus.OK)
-        handler.send_header("Content-Type", "application/octet-stream")
-        handler.send_header("Cache-Control", "no-store")
-        handler.send_header("Content-Length", str(len(packet)))
-        handler.end_headers()
-        try:
-            handler.wfile.write(packet)
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            # The visualizer stopped polling mid-packet; nothing to answer.
-            handler._abort_relay_response()
-        return None
+        return handler._send_audio_pcm(query, server.BROWSER_HOST.read_audio_pcm)
     if path in {"/api/v1/browser/action", "/api/v1/browser/bookmarks/save", "/api/v1/browser/bookmarks/remove", "/api/v1/browser/bookmarks/reorder", "/api/v1/browser/bookmarks/restore-defaults", "/api/v1/browser/preview-artwork"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     return server.ROUTE_NOT_HANDLED

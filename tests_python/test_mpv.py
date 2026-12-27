@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ from unittest import mock
 
 import unittest
 
+from worldmedia_loopback import ProcessAudioLoopback
 from worldmedia_media import MediaError, ResolvedTarget
 from worldmedia_mpv import (
     ASSET_MAX_BYTES,
@@ -1785,6 +1787,92 @@ class ManagerTests(TempRuntimeTest):
         self.assertTrue(manager.shutdown(timeout=1))
 
 
+class LoopbackSessionTests(unittest.TestCase):
+    def test_same_pid_restart_after_natural_exit_clears_pcm(self):
+        capture = ProcessAudioLoopback()
+        capture._supported = True
+        self.addCleanup(capture.stop)
+        old = struct.pack("<f", 0.5)
+        fresh = struct.pack("<f", 0.25)
+        capture._capture_loop = lambda pid, stop_event: capture._write_samples(old, silent=False)
+        self.assertTrue(capture.ensure_running(pid=42))
+        capture._thread.join(2)
+        self.assertFalse(capture._thread.is_alive())
+        old_seq, samples, ready = capture._ring.snapshot()
+        self.assertTrue(ready)
+        self.assertEqual(samples[-4:], old)
+
+        send_audio = threading.Event()
+        written = threading.Event()
+
+        def restart(pid, stop_event):
+            if send_audio.wait(5):
+                capture._write_samples(fresh, silent=False)
+                written.set()
+                stop_event.wait(5)
+
+        self.addCleanup(send_audio.set)
+        capture._capture_loop = restart
+        packet = capture.encode_binary_packet(pid=42)
+        self.assertIsNotNone(packet)
+        self.assertEqual(packet[8:], bytes(len(samples)))
+        seq = struct.unpack_from("<I", packet)[0]
+        self.assertGreater(seq, old_seq)
+        self.assertFalse(capture._ring.snapshot()[2])
+        send_audio.set()
+        self.assertTrue(written.wait(2))
+        packet = capture.encode_binary_packet(pid=42, since_seq=seq)
+        self.assertGreater(struct.unpack_from("<I", packet)[0], seq)
+        self.assertEqual(packet[8:], bytes(len(samples) - 4) + fresh)
+
+    def test_replaced_workers_cannot_write_and_remain_joinable_until_shutdown(self):
+        capture = ProcessAudioLoopback()
+        capture._supported = True
+        ready = threading.Event()
+        retry = threading.Event()
+        release = threading.Event()
+        results = queue.Queue()
+
+        def capture_loop(pid, stop_event):
+            raw = struct.pack("<f", pid / 10)
+            capture._write_samples(raw, silent=False)
+            ready.set()
+            if stop_event.wait(5) and retry.wait(5):
+                results.put(capture._write_samples(raw, silent=False))
+                release.wait(5)
+
+        capture._capture_loop = capture_loop
+        workers = []
+        try:
+            for pid in (1, 2, 2):
+                ready.clear()
+                if pid == capture._target_pid:
+                    capture.request_stop()
+                else:
+                    capture.set_target_pid(pid, wait=False)
+                self.assertTrue(capture.ensure_running())
+                self.assertTrue(ready.wait(2))
+                workers.append(capture._thread)
+
+            snapshot = capture._ring.snapshot()
+            self.assertTrue(snapshot[2])
+            retry.set()
+            for _ in workers[:-1]:
+                self.assertFalse(results.get(timeout=2))
+            self.assertEqual(capture._ring.snapshot(), snapshot)
+            self.assertFalse(capture.stop(timeout=0))
+            self.assertEqual(capture._retired_workers, set(workers))
+            release.set()
+            self.assertTrue(capture.stop(timeout=2, permanent=True))
+            self.assertFalse(any(worker.is_alive() for worker in workers))
+            self.assertFalse(capture._retired_workers)
+            self.assertFalse(capture.ensure_running())
+        finally:
+            retry.set()
+            release.set()
+            capture.stop(permanent=True)
+
+
 class PlayerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -2464,6 +2552,29 @@ class PlayerTests(unittest.TestCase):
             ])
             reset()
             self.assertEqual(player.state()["chapters"], [])
+
+    def test_loopback_stops_on_native_pause_eof_and_disconnect_without_http_polls(self):
+        media = self.base / "movie.mp4"
+        media.touch()
+        stopped = threading.Event()
+        capture = mock.Mock(available=True)
+        capture.request_stop.side_effect = stopped.set
+        capture.encode_binary_packet.return_value = b"pcm"
+        with mock.patch("worldmedia_mpv_host.MpvPlayer", side_effect=self.player):
+            host = MpvVideoHost(mock.Mock(), loopback=capture)
+        self.addCleanup(host.shutdown)
+        player = host._player
+        for event in (b'{"event":"property-change","name":"pause","data":true}\n',
+                      b'{"event":"end-file","reason":"eof"}\n', b""):
+            with self.subTest(event=event):
+                player.load(media, volume=40)
+                wait_state(player, lambda s: s["playing"] and s["volume"] == 40)
+                stopped.clear()
+                self.assertEqual(host.audio_pcm_packet(7), b"pcm")
+                capture.encode_binary_packet.assert_called_with(pid=self.processes[-1].pid, since_seq=7)
+                self.ipcs[-1].inject(event)
+                self.assertTrue(stopped.wait(2))
+                self.assertIsNone(host.audio_pcm_packet())
 
     def test_eof_replacement_utf8_chunks_and_crash_recovery(self):
         player = self.player()

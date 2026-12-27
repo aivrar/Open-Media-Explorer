@@ -89,6 +89,50 @@ export function resetControlSession() {
   for (const { controller } of previous.pending.values()) controller.abort();
 }
 
+export async function fetchAudioPcm(source, sinceSeq = -1, fetchImpl = fetch, { signal } = {}) {
+  const query = sinceSeq >= 0 ? `?since=${sinceSeq}` : '';
+  const runOnce = async (invalidatedToken = '') => {
+    if (invalidatedToken) invalidateControlSession(invalidatedToken);
+    const controller = new AbortController();
+    const onCallerAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+    const timeoutId = setTimeout(() => controller.abort(), 1500);
+    try {
+      const session = await getControlSession({ fetchImpl, signal: controller.signal });
+      const response = await fetchImpl(`/api/v1/${source}/audio-pcm${query}`, {
+        method: 'GET',
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: controller.signal,
+        headers: { 'X-WorldMedia-Token': session.token },
+      });
+      if (response.status === 204 || !response.ok) {
+        return { status: response.status, ok: response.ok, buffer: null, token: session.token };
+      }
+      const buffer = await response.arrayBuffer();
+      return { status: response.status, ok: true, buffer, token: session.token };
+    } finally {
+      clearTimeout(timeoutId);
+      if (signal) signal.removeEventListener('abort', onCallerAbort);
+    }
+  };
+  let attempt = await runOnce('');
+  if (attempt.status === 401 || attempt.status === 403) {
+    attempt = await runOnce(attempt.token);
+  }
+  if (attempt.status === 204) return null;
+  if (!attempt.ok) {
+    throw new Error(`PCM fetch failed (${attempt.status})`);
+  }
+  return attempt.buffer;
+}
+
 export function listCaptureJobs(options = {}) {
   return getCaptureJobs(options).then((data) => data?.jobs || []);
 }

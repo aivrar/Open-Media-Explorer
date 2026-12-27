@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.104. Learn to install the app, browse ten public sources,
+It covers version 0.2.105. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,19 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.104
+## New in 0.2.16 to 0.2.105
+
+- **Live MPV LED Audio Bars & Local Film Showcase View (v0.2.105):**
+  Wired Windows WASAPI Process Loopback capture directly to native embedded
+  MPV playback so local HEVC/MKV/5.1 movies bounce both the **Now Playing**
+  LED audio bars and the bottom **Player Bar** LED meter (and drive all
+  **Visualizer** scenes) live with zero re-encoding. Added a dedicated
+  **Film showcase** view under **Computer → Videos** with a 5-slot Cover-Flow
+  poster carousel, a left movie detail card powered by free zero-API-key
+  **Wikipedia + Wikidata** lookups (synopsis, director, cast, genres, MPAA
+  rating, plus direct **Wikipedia** and **IMDb** links cached locally), live
+  **Resume** / **Play** / **Favorite** / **+ Playlist** buttons, and a bottom
+  **`A–Z`** alphabet scrubber and **`Genre`** filter bar.
 
 - **Icon Subfolder Layout Switcher, Folders Pop-Out Offline Pills, Symmetrical Padding, Bold Inline Folder Cards & Recently Played in Empty Now Playing (v0.2.104):**
   Replaced the subfolder layout dropdown with a compact icon-only segmented

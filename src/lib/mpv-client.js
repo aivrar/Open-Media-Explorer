@@ -1,6 +1,6 @@
 /** Optional embedded MPV control client. */
 
-import { controlRequest } from './capture-client.js';
+import { controlRequest, fetchAudioPcm } from './capture-client.js';
 
 export const MPV_SEEK_DELAY_MS = 80;
 export const MPV_BOUNDS_DELAY_MS = 40;
@@ -183,6 +183,10 @@ export function uninstallMpv(destination, options = {}) {
 
 export function getMpvPlayerStatus(options = {}) {
   return controlRequest('/api/v1/mpv/player/status', options);
+}
+
+export function fetchMpvAudioPcm(sinceSeq, fetchImpl, options) {
+  return fetchAudioPcm('mpv', sinceSeq, fetchImpl, options);
 }
 
 const LOAD_FIELDS = ['item_id', 'start', 'paused', 'volume', 'muted', 'bounds', 'picture', 'flip_h'];

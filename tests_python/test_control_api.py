@@ -20,6 +20,11 @@ from worldmedia_security import MAX_JSON_BODY
 
 
 class ControlApiTests(unittest.TestCase):
+    def test_film_metadata_proxy_hosts(self) -> None:
+        self.assertIn("en.wikipedia.org", worldmedia_server.ALLOWED_HOSTS)
+        self.assertIn("www.wikidata.org", worldmedia_server.ALLOWED_HOSTS)
+        self.assertNotIn("www.imdb.com", worldmedia_server.ALLOWED_HOSTS)
+
     def test_shutdown_response_precedes_cleanup_and_worker_exits_after_cleanup(self) -> None:
         with mock.patch.object(worldmedia_server, 'shutdown_services') as cleanup, \
              mock.patch.object(worldmedia_server, 'schedule_process_exit') as schedule:

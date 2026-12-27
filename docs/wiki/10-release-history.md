@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.105 (2026-12-27)
+
+**Live MPV LED Audio Bars & Visualizer + Dedicated Local Film Showcase View (Issue #10 & Discussion #9):**
+Wired Windows WASAPI Process Loopback (`worldmedia_loopback.py` -> `/api/v1/mpv/audio-pcm`) into embedded native MPV playback so local movies drive the **Now Playing** LED audio bars, bottom **Player Bar** LED meter, and **Visualizer** live via the shared 2048-point FFT virtual `AnalyserNode` bridge (with observed MPV volume scaling, atomic worker-ownership synchronization, clean buffer reset on same-PID worker restarts, and full pause/mute/stop/shutdown cleanup). Added a new **Film showcase** view under **Computer → Videos** (`computerVideoView: 'showcase'`) featuring an O(1) 5-slot Cover-Flow poster carousel, a rich left detail sidebar powered by zero-API-key **Wikipedia + Wikidata** lookups (year-aware synopsis, directors, cast, genres, MPAA rating, validated IMDb & Wikipedia links, path-privacy sanitization preserving slash titles like *Face/Off* and *50/50*, and a bounded 200-entry disposable cache), live **Resume** / **Play** / **Favorite** / **+ Playlist** buttons, and a bottom **`A–Z` / `Genre`** scrubber and filter bar with focus/scroll continuity and docked-video clearance across all themes.
+[Release notes](../RELEASE_NOTES_0.2.105.md)
+
 ## v0.2.104 (2026-12-27)
 
 **Icon Subfolder Layout Switcher, Red Dot/Pill Offline Badges in Folders Pop-Out, Symmetrical Top-Bar Padding, Bold Inline Folder Cards & Recently Played in Empty Now Playing (Discussion #9):**

@@ -229,11 +229,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.104"
+APP_VERSION = "0.2.105"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.104 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.105 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -247,6 +247,7 @@ ALLOWED_HOSTS = frozenset(
         "commons.wikimedia.org",
         "upload.wikimedia.org",
         "en.wikipedia.org",
+        "www.wikidata.org",
         "itunes.apple.com",
         "api.deezer.com",
         "librivox.org",
@@ -1099,7 +1100,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             )
         if parsed.path.startswith(COMPUTER_MEDIA_ROUTE):
             return self._handle_computer_media(method, parsed.path[len(COMPUTER_MEDIA_ROUTE):], parsed.query)
-        if parsed.path == "/api/v1/browser/audio-pcm":
+        if parsed.path in {"/api/v1/browser/audio-pcm", "/api/v1/mpv/audio-pcm"}:
             return self._handle_control_api(method, parsed.path, parsed.query)
         if not rate_limit(self.client_address[0]):
             if parsed.path == "/api/v1" or parsed.path.startswith("/api/v1/"):
@@ -1463,6 +1464,36 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
     def _send_upstream_safety_headers(self) -> None:
         self.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
+
+    def _send_audio_pcm(self, query: str, read_packet) -> None:
+        since = -1
+        if query:
+            params = urllib.parse.parse_qs(query, keep_blank_values=False)
+            raw_since = (params.get("since") or [""])[0]
+            if raw_since:
+                if not (raw_since.isascii() and raw_since.isdigit()):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_QUERY", "Invalid since sequence number.")
+                try:
+                    since = int(raw_since)
+                except ValueError as error:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_QUERY", "Invalid since sequence number.") from error
+        packet = read_packet(since_seq=since)
+        if packet is None:
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return None
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(packet)))
+        self.end_headers()
+        try:
+            self.wfile.write(packet)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The visualizer stopped polling mid-packet; nothing to answer.
+            self._abort_relay_response()
+        return None
 
     def _send_api_success(self, data, status: HTTPStatus = HTTPStatus.OK, *, compress: bool = False) -> None:
         self._send_json(success_envelope(data, getattr(self, "request_id", new_request_id())),

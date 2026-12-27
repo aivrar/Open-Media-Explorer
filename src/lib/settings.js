@@ -7,6 +7,7 @@ import {
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
 } from './state.js';
 import { clearCachedUpdateCheck, getCachedUpdateCheck, hasAvailableUpdate, runSharedUpdateCheck, subscribeUpdateStatus } from './update-status.js';
+import { clearFilmMetadataCache } from './film-metadata.js';
 import { bindTourReplay } from './guided-tour.js';
 import {
   COMPUTER_LOCK_EVENT, createComputerMediaLock, hasComputerMediaLock, isComputerMediaLocked,
@@ -63,7 +64,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.104';
+const VERSION = '0.2.105';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -1747,6 +1748,7 @@ export async function runCachePurge({ status, isCurrent = () => true, onPurged }
 }
 
 export async function purgeDisposableCache() {
+  clearFilmMetadataCache();
   const recentPlaysCleared = clearRecentPlays();
   try {
     const result = await controlRequest('/api/v1/cache/purge', { method: 'POST', body: {} });

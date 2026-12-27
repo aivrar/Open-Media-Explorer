@@ -225,7 +225,8 @@ export function updateMpvPicture(picture) {
 
 export function controlMpvPlayback(payload) {
   if (!sessionActive) return Promise.resolve();
-  const changesTransport = payload?.action === 'pause' || payload?.action === 'play';
+  // A stale poll must not restart the visual signal after mute or volume zero.
+  const changesTransport = ['pause', 'play', 'mute', 'volume'].includes(payload?.action);
   const revision = changesTransport ? ++transportRevision : 0;
   if (revision) pendingTransport = revision;
   if (payload?.action === 'pause') {

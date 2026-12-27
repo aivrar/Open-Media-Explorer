@@ -21,6 +21,7 @@ _POST_ONLY = {
     "/api/v1/mpv/player/control",
 }
 _GET_ONLY = {
+    "/api/v1/mpv/audio-pcm",
     "/api/v1/mpv/status",
     "/api/v1/mpv/player/status",
 }
@@ -39,6 +40,8 @@ def handle_get(handler, server, path: str, query: str):
         return handler._send_api_success(data)
     if path == "/api/v1/mpv/player/status":
         return handler._send_api_success(server.MPV_HOST.status())
+    if path == "/api/v1/mpv/audio-pcm":
+        return handler._send_audio_pcm(query, server.MPV_HOST.audio_pcm_packet)
     return server.ROUTE_NOT_HANDLED
 
 

@@ -385,8 +385,9 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
   }
 
   function release() {
+    if (!active && !hasPacket) return;
     // A later getAnalyser() starts a new run of data: a gap (tapVersion).
-    if (active || hasPacket) tapEpoch += 1;
+    tapEpoch += 1;
     active = false;
     generation += 1;
     hasPacket = false;
