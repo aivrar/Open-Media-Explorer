@@ -185,7 +185,7 @@ test('Issue #10: an in-page drag clears an abandoned external hover, and text dr
 });
 
 test('Issue #10: the playlist view fills the Computer column instead of one row', async () => {
-  const css = await read('src/styles/computer.css');
+  const css = await readCss('src/styles/computer.css');
   const root = block(css, '.computer-root');
   assert.match(root, /display:\s*flex/);
   assert.match(root, /flex-direction:\s*column/);
@@ -206,7 +206,7 @@ test('Issue #10: the playlist view fills the Computer column instead of one row'
 });
 
 test('Issue #10: an active playlist pill count inherits the chip text color', async () => {
-  const css = await read('src/styles/computer.css');
+  const css = await readCss('src/styles/computer.css');
   const library = await read('src/styles/library.css');
   const base = await readCss('src/styles/base.css');
   assert.match(css, /\.computer-playlist-pill \.computer-playlist-count\s*\{\s*color:\s*inherit;/);

@@ -416,7 +416,7 @@ test('EQ drop overlay covers artwork, leaves the category label intact and outli
   const overlay = css.match(/\.is-eq-drop-target > \.eq-drop-border\s*\{([^}]+)\}/)[1];
   for (const rule of ['position: absolute', 'inset: 0', 'z-index: 20', 'pointer-events: none',
     'border-radius: inherit', 'border: 3px solid']) assert.ok(overlay.includes(rule));
-  assert.match(readFileSync('src/styles/computer.css', 'ascii'), /tr\.is-eq-drop-target::after\s*\{[^}]+border: 3px solid/);
+  assert.match(readCssSync('src/styles/computer.css'), /tr\.is-eq-drop-target::after\s*\{[^}]+border: 3px solid/);
   assert.match(css, /forced-colors: active[^}]*--eq-drop-color: Highlight/);
   assert.match(readFileSync('src/styles/library.css', 'ascii'), /category-chip\.is-eq-pinned::after/);
 });

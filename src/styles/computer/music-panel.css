@@ -1,0 +1,463 @@
+/* Albums, Artists, Genres and Folders keep a docked rail on the right of a
+   results area at least 720px wide. computer-music-panel.js measures the area
+   and sets --computer-grid-w to a whole number of tile columns plus the
+   scrollbar gutter, so the grid has no dead strip; the rail takes the rest.
+   Only a resize or the Large video switch changes those widths, so pinning,
+   swapping or closing a tile never reflows the grid. Narrower areas drop the
+   rail and a picked tile opens a full-area sheet over the grid. */
+.computer-results-layout {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  --computer-music-panel-bottom: calc(var(--computer-clearance) + 14px);
+}
+.computer-results-layout.has-docked-rail { gap: 12px; }
+.has-docked-rail[data-rail="music"] > .computer-results { flex: 0 0 var(--computer-grid-w); }
+
+/* A-Z index (computer-alpha-scrubber.js): a slim column just right of the
+   list's scrollbar, never over cards or the scrollbar. The slot is
+   --computer-alpha-w wide (ALPHA_INDEX_WIDTH); a docked grid always keeps it,
+   so the grid and rail widths never move when the index comes or goes. */
+.computer-results {
+  position: relative;
+  --computer-alpha-w: 24px;
+}
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-viewport,
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-file-grid-wrap > .computer-viewport,
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-album-page > .computer-album-scroll,
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-movies > .computer-viewport {
+  margin-right: var(--computer-alpha-w);
+}
+.computer-alpha-index {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: var(--computer-alpha-w);
+  padding: 2px 0 2px 3px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.computer-alpha-index[hidden] { display: none; }
+.computer-alpha-index.is-too-short { visibility: hidden; }
+.computer-alpha-letters {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* Tall lists: the letters stop growing and sit centred beside the list. */
+  max-height: 560px;
+  margin-block: auto;
+  border-radius: 999px;
+  transition: background-color 120ms ease-out;
+}
+.computer-alpha-index:hover .computer-alpha-letters,
+.computer-alpha-index.is-scrubbing .computer-alpha-letters {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.computer-alpha-letter {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  font: 650 10px/1 var(--font-sans);
+  cursor: pointer;
+}
+.computer-alpha-letter:hover { color: var(--text); }
+.computer-alpha-letter.is-empty { color: var(--text-mute); opacity: 0.45; }
+.computer-alpha-letter.is-active { background: var(--accent); color: var(--accent-contrast); }
+.computer-alpha-letter:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Short lists of letters: every other one becomes a dot, spacing unchanged. */
+.computer-alpha-index.is-compact .computer-alpha-letter:nth-child(even) { font-size: 0; }
+.computer-alpha-index.is-compact .computer-alpha-letter:nth-child(even)::before {
+  content: '';
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.computer-alpha-callout {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 10px);
+  display: grid;
+  place-items: center;
+  min-width: 46px;
+  height: 46px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg-elev-2);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font: 650 24px/1 var(--font-sans);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.computer-alpha-callout[hidden] { display: none; }
+@media (forced-colors: active) {
+  .computer-alpha-letter { color: ButtonText; }
+  .computer-alpha-letter.is-empty { color: GrayText; opacity: 1; }
+  .computer-alpha-letter.is-active { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .computer-alpha-callout { border-color: CanvasText; }
+}
+
+/* Narrow sheet (the default when the rail is not docked). */
+.computer-music-panel {
+  position: absolute;
+  inset: 8px 12px var(--computer-music-panel-bottom) 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: auto;
+  min-height: 0;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev-1);
+  box-shadow: var(--shadow-2);
+  container-type: inline-size;
+  animation: computer-music-panel-in 160ms ease-out;
+}
+.computer-music-panel[hidden] { display: none; }
+.computer-music-panel.is-restored { animation: none; }
+.computer-music-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Docked rail: a column beside the grid, never over it. With a video playing
+   it ends above the docked video, which sits at its bottom. */
+.has-docked-rail > .computer-music-panel {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  box-shadow: none;
+  animation: none;
+}
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail > .computer-music-panel { margin-bottom: var(--computer-clearance); }
+/* Floating video uses scroll room where it still crosses the rail. */
+.has-docked-rail[data-video-over-rail] :is(.computer-music-panel.is-overview,
+  .computer-music-panel .computer-viewport:not(.computer-artist-albums), .computer-movie-side) {
+  padding-bottom: calc(var(--computer-clearance) + 9px);
+  scroll-padding-bottom: var(--computer-clearance);
+}
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums)::after {
+  height: 0;
+}
+
+/* Same right edge and width for the docked video as for the rail (the
+   values live on #app because the dock is a sibling of the view). */
+#view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) {
+  right: var(--computer-rail-right, 20px);
+  width: var(--computer-rail-w, var(--video-w));
+  max-width: none;
+}
+#view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) video:where(:not(.video-fit-fill)) {
+  object-fit: contain;
+}
+
+@keyframes computer-music-panel-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .computer-music-panel { animation: none; transition: none; }
+}
+
+@media (forced-colors: active) {
+  .computer-music-panel { border-color: CanvasText; }
+}
+
+/* Rail overview (nothing pinned or playing) for music and movies. */
+.computer-music-panel.is-overview { overflow: auto; }
+.computer-rail-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.computer-rail-title { margin: 0; font-size: 16px; }
+.computer-rail-subtitle { margin: 6px 0 0; color: var(--text-dim); font-size: 12px; font-weight: 600; }
+.computer-rail-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.computer-rail-recent {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.computer-rail-recent > li { min-width: 0; }
+.computer-rail-card {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.computer-rail-card > .computer-cover,
+.computer-movie-side .computer-rail-card > .computer-poster {
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.computer-rail-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.computer-rail-card-title,
+.computer-rail-card-artist {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.computer-rail-card-artist { color: var(--text-dim); }
+
+.computer-music-panel-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.computer-music-panel-header .btn {
+  min-height: 28px;
+  padding: 3px 7px;
+}
+.computer-music-panel-header .btn.computer-tree-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.computer-music-panel-header .btn.computer-tree-btn[hidden] { display: none; }
+.computer-music-panel > .computer-album-page {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.computer-music-panel .computer-album-hero {
+  flex: none;
+  align-items: center;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.computer-music-panel .computer-album-hero > .computer-music-panel-header {
+  align-self: end;
+}
+@container (width < 440px) {
+  .computer-music-panel .computer-album-hero {
+    grid-template-columns: 64px minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .computer-music-panel .computer-album-hero > .computer-music-panel-header { grid-column: 1 / -1; }
+}
+.computer-music-panel .computer-album-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.computer-music-panel .computer-album-details h2 {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.computer-music-panel .computer-album-details > :not(h2, .computer-album-actions) { font-size: 12px; }
+.computer-music-panel .computer-album-details > .computer-album-actions {
+  flex: 1 1 100%;
+  margin-top: 4px;
+}
+.computer-music-panel .computer-album-actions { flex-wrap: wrap; }
+.computer-music-panel .computer-table-scroll { min-height: 0; }
+.computer-album-card[aria-expanded="true"] { border-color: var(--accent); }
+@media (forced-colors: active) {
+  .computer-album-card[aria-expanded="true"] { border-color: Highlight; }
+}
+
+.computer-movies {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, clamp(210px, 30%, 320px));
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  gap: 12px;
+}
+/* Movies use the same docked rail: whole poster columns on the left and a
+   details side lined up with the docked video on the right. */
+.has-docked-rail[data-rail="movies"] .computer-movies {
+  grid-template-columns: var(--computer-grid-w) minmax(0, 1fr);
+}
+#app.has-video:not(:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]))) .has-docked-rail[data-rail="movies"] .computer-movies > .computer-viewport {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+#app.has-video:has(#video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .has-docked-rail .computer-movie-side { margin-bottom: 0; }
+.computer-movie-side .computer-rail-overview { padding: 3px; }
+.computer-movie-side {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 9px;
+  margin-bottom: var(--computer-clearance);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev-1);
+}
+.computer-movie-side .computer-poster { width: min(100%, 184px); margin: 8px 0; border-radius: var(--radius-sm); }
+.computer-movie-side :is(.computer-poster, .computer-detail-title)[draggable="true"] { cursor: grab; }
+.computer-movie-side .computer-album-actions { flex-wrap: wrap; }
+.computer-movie-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 9px 0 0;
+  font-size: 12px;
+}
+.computer-movie-facts dt { color: var(--text-dim); }
+.computer-movie-facts dd { grid-column: 2; margin: 0; }
+.computer-poster-scroll .computer-card-body { grid-template-rows: 32px auto auto; }
+.computer-card-facts.computer-badges { display: flex; flex-wrap: wrap; gap: 2px 3px; }
+.computer-badge {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0 3px;
+  line-height: 13px;
+}
+.computer-album-card[aria-pressed="true"] { border-color: var(--accent); }
+
+@media (forced-colors: active) {
+  .computer-root .has-error { color: GrayText; }
+  .computer-folder-mark { color: ButtonText; }
+  .computer-folder-toggle:focus-visible,
+  .computer-folder-open:focus-visible,
+  .computer-tree-btn:focus-visible { outline-color: Highlight; }
+  .computer-toolbar .computer-expand-lock[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+  .computer-folder-tree { --computer-tree-guide: CanvasText; }
+  .computer-folder-tree tr.computer-directory-row.is-expanded {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  .computer-folder-tree tr.computer-directory-row.is-expanded :is(
+    .computer-folder-chevron,
+    .computer-folder-mark,
+    .computer-quiet,
+    .computer-folder-toggle,
+    .computer-folder-open
+  ) {
+    color: HighlightText;
+  }
+  .computer-folder-tree tr.is-expanded[data-tree-depth]::before { background: HighlightText; }
+  .computer-badge { border-color: GrayText; }
+  .computer-album-card[aria-pressed="true"] { border-color: Highlight; }
+}
+
+.computer-results-layout:not(.has-docked-rail) .computer-movies { grid-template-columns: minmax(0, 1fr); }
+.computer-results-layout:not(.has-docked-rail) .computer-movies.has-details {
+  grid-template-rows: minmax(150px, 1fr) calc(150px + var(--computer-clearance));
+}
+.computer-results-layout:not(.has-docked-rail) .computer-movies.is-empty:not(.has-details),
+.computer-results-layout:not(.has-docked-rail) .computer-movies:not(.has-details) > .computer-movie-side { display: none; }
+
+.computer-video-resume {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 8px;
+  min-height: 26px;
+  border: 1px solid var(--accent);
+  border-radius: 20px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font: 600 12px/1.2 var(--font-sans, sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.computer-video-resume::before {
+  content: "";
+  border: 5px solid transparent;
+  border-left: 8px solid currentColor;
+  border-right: 0;
+}
+.computer-video-resume:hover,
+.computer-video-resume:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.computer-table td:has(> .computer-video-resume) { position: relative; padding-inline-end: 148px; }
+.computer-table td > .computer-video-resume {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.computer-file-card:has(> .computer-video-resume) {
+  container-type: inline-size;
+}
+.computer-file-card > .computer-video-resume {
+  position: absolute;
+  inset-inline: 4px;
+  top: var(--computer-resume-top, max(4px, calc(150cqw - 38px)));
+  z-index: 2;
+  margin: auto;
+  width: fit-content;
+  max-width: calc(100% - 8px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.computer-rail-recent:has(.computer-video-resume) { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); }
+.computer-rail-recent .computer-video-resume { margin-top: 4px; }
+@media (forced-colors: active) {
+  .computer-video-resume { color: ButtonText; background: ButtonFace; border-color: ButtonText; }
+  .computer-video-resume:focus-visible { outline-color: Highlight; }
+}
+

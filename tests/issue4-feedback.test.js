@@ -87,7 +87,7 @@ test('the floating video scales with the window and has a size button', async ()
 
 test('a visible video leaves room in the other tabs even in fullscreen', async () => {
   const [base, library, computer, about, visualizer, player] = await Promise.all([
-    readCss('src/styles/base.css'), read('src/styles/library.css'), read('src/styles/computer.css'),
+    readCss('src/styles/base.css'), read('src/styles/library.css'), readCss('src/styles/computer.css'),
     read('src/styles/about.css'), read('src/visualizer/visualizer.css'), readPlayerSource(),
   ]);
 

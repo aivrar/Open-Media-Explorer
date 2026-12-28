@@ -1,8 +1,8 @@
+import { readCssSync } from './helpers/read-css.js';
 import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { closestTagOrClass, createPlayerDom, FakeElement } from './helpers/fake-dom.js';
 import { fakeComputerStars } from './helpers/fake-computer-stars.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
@@ -30,7 +30,7 @@ import { mountNowPlaying } from '../src/modes/now-playing.js';
 
 const settle = () => new Promise(setImmediate);
 const fire = (node, type = 'click') => node.dispatchEvent(new Event(type));
-const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+const css = readCssSync('src/styles/computer.css');
 const lock = { v: 1, salt: '1'.repeat(32), hash: '2'.repeat(64) };
 const folder = { id: 'drive', path: 'D:\\Media', available: true };
 const file = { id: 'song', title: 'My Song', kind: 'audio', rel: 'My Song.mp3', folder: 'drive',

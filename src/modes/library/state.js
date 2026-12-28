@@ -23,6 +23,8 @@ export const AUTO_CHAIN_MIN_GAP_MS = 100;
 export const CHAIN_RENDER_MIN_GAP_MS = 250;
 
 export const view = {
+  surfaceMode: 'library',
+  lockedSource: null,
   query: '',
   // Favorites also has `category`: '' (all), a category id, or ':none'.
   personalFilters: { favorites: { query: '', type: [], category: '' }, playlists: { query: '', type: [] } },

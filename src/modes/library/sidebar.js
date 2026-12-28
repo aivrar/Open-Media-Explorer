@@ -153,6 +153,7 @@ export function syncSidebarSources(enabledSources, list = ui.sidebar?.querySelec
 }
 
 export function selectSource(sourceId) {
+  if (view.lockedSource && sourceId !== view.lockedSource) return;
   view.locatedStation = null;
   const sourceOff = getState().settings.enabledSources[sourceId] === false;
   if (view.activeSource !== sourceId) resetFavoriteReorder();

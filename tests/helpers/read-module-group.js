@@ -77,3 +77,18 @@ export function readLibraryRenderSource() {
 export function readLibraryRenderSourceSync() {
   return readFilesSync(libraryRenderFiles);
 }
+
+const computerFiles = [
+  'src/modes/computer.js',
+  ...['surface', 'lock-gate', 'drag-drop', 'play-feedback', 'catalog-view',
+    'browse', 'folder-rename', 'groups', 'folder-browser', 'book-page', 'video-pages']
+    .map(name => 'src/modes/computer-' + name + '.js'),
+];
+
+export function readComputerSource() {
+  return readFiles(computerFiles);
+}
+
+export function readComputerSourceSync() {
+  return readFilesSync(computerFiles);
+}

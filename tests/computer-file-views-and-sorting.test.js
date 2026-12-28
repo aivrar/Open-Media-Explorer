@@ -1,6 +1,6 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { folderTree, showsOf } from '../src/lib/computer-catalog.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
 import {
@@ -538,7 +538,7 @@ test('Computer file view switches between List, Grid, and Large thumbnails, load
   assert.equal(normalizeSettings({ computerFileView: 'large' }).computerFileView, 'large');
   assert.equal(normalizeSettings({ computerFileView: 'bogus' }).computerFileView, 'list');
 
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-results\.has-alpha-index[^}]*> \.computer-file-grid-wrap > \.computer-viewport/);
 
   const items = [
@@ -664,7 +664,7 @@ test('Computer file view switches between List, Grid, and Large thumbnails, load
 });
 
 test('Folder split-view gap, video Resume pill positioning, and walking status without premature 0 found', async (t) => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(
     css,
     /\.computer-album-page > \.computer-album-scroll:not\(\.computer-artist-albums\):has\(~ :is\(\.computer-folder-table-scroll, \.computer-file-grid-wrap\):not\(\[hidden\]\)\)\s*\{[^}]*flex:\s*0 1 auto;[^}]*max-height:\s*min\(46%/,

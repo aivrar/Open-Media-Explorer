@@ -1,0 +1,503 @@
+.computer-content,
+.computer-results,
+.computer-album-page {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.computer-viewport {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 80px;
+  overflow: auto;
+  overflow-anchor: none;
+  scroll-behavior: auto;
+  scrollbar-gutter: stable;
+}
+
+.computer-viewport:not(.computer-artist-albums) {
+  padding-bottom: var(--computer-clearance);
+  scroll-padding-bottom: var(--computer-clearance);
+}
+.computer-music-panel .computer-viewport {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+
+/* Keep dock clearance off split-view flex items so enlarging the video dock
+   never inflates one pane and shrinks the other; reserve bottom scroll room
+   inside the lower table instead. */
+.computer-album-page > .computer-album-scroll:has(~ .computer-folder-table-scroll:not([hidden])) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+.computer-album-page > .computer-album-scroll:has(~ :is(.computer-file-grid-wrap, .computer-folder-files):not([hidden])) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+/* Size the subfolder strip to its rendered rows (capped below half the page)
+   so folders with one row of subfolders never leave a huge empty gap above
+   the files list or thumbnail grid. */
+.computer-album-page > .computer-album-scroll:has(~ .computer-folder-files:not([hidden])),
+.computer-album-page > .computer-album-scroll:not(.computer-artist-albums):has(~ :is(.computer-folder-table-scroll, .computer-file-grid-wrap):not([hidden])) {
+  flex: 0 1 auto;
+  max-height: min(46%, calc(var(--computer-card-height, 230px) * 2 + 18px));
+}
+.computer-folder-layout-switch,
+.computer-file-view-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-1);
+}
+.computer-folder-layout-switch[hidden],
+.computer-folder-layout-btn[hidden],
+.computer-file-view-switch > button[hidden],
+.computer-file-view-switch[hidden] { display: none; }
+.computer-folder-layout-btn,
+.computer-file-view-switch > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.computer-folder-layout-btn:hover,
+.computer-file-view-switch > button:hover { color: var(--text); background: var(--bg-elev-2); }
+.computer-folder-layout-btn[aria-pressed="true"],
+.computer-file-view-switch > button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.computer-folder-layout-btn svg,
+.computer-file-view-switch > button svg { flex: none; }
+.computer-file-grid-wrap {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.computer-file-grid-wrap[hidden] { display: none; }
+.computer-file-sort-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding: 0 2px;
+}
+.computer-file-sort-bar[hidden] { display: none; }
+.computer-file-sort-bar.is-inline {
+  gap: 4px;
+  padding: 0;
+  flex: none;
+  max-width: 100%;
+}
+.computer-file-sort-bar.is-inline .computer-file-sort-select {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.computer-file-sort-bar.is-inline .computer-file-sort-dir {
+  min-height: 28px;
+  min-width: 28px;
+}
+.computer-file-sort-select {
+  min-width: 0;
+  padding: 4px 8px;
+  background: var(--bg-elev-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.computer-folder-strip-shell {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  /* Keep chip actions clear of both arrows without changing the overflow threshold on toggle. */
+  padding-inline: 28px;
+}
+.computer-folder-strip-shell[hidden] { display: none; }
+.computer-folder-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  padding: 2px 0 4px;
+}
+.computer-folder-strip[hidden] { display: none; }
+.computer-folder-strip-nav {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 18%);
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.computer-folder-strip-nav.is-prev { left: 0; }
+.computer-folder-strip-nav.is-next { right: 0; }
+.computer-folder-strip-nav:hover:enabled { border-color: var(--accent); }
+.computer-folder-strip-nav:disabled {
+  color: var(--text-dim);
+  box-shadow: none;
+  cursor: default;
+}
+.computer-folder-chip-wrap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  min-height: 28px;
+  max-width: min(300px, 75vw);
+  padding-inline-end: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-1);
+}
+.computer-folder-chip-wrap.is-offline {
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border-strong));
+}
+.computer-folder-chip-wrap:is(:hover, :focus-within) { border-color: var(--accent); }
+.computer-folder-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.computer-folder-chip:hover { background: var(--accent-soft); }
+.computer-folder-chip > svg { flex: none; color: var(--accent); }
+.computer-folder-chip > .computer-shuffle-indicator {
+  position: static;
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.computer-folder-chip-actions { display: flex; align-items: center; flex: none; }
+.computer-folder-chip-actions > .computer-eq-card {
+  position: static;
+  padding-inline: 4px;
+  box-shadow: none;
+}
+.computer-folder-chip-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.computer-folder-chip-count { flex: none; white-space: nowrap; font-size: 11px; }
+.computer-folder-chip-count:not(.computer-offline-badge) { color: var(--text-dim); }
+.computer-folder-chip-actions > :is(.computer-star, .computer-folder-rename) {
+  position: static;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+}
+.computer-folder-chip-actions > :is(.computer-star, .computer-folder-rename):hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.computer-file-grid .computer-album-card.is-folder-card {
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--accent) 72%, var(--border-strong));
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-elev-2));
+  box-shadow: inset 0 4px 0 0 var(--accent), 0 4px 12px rgb(0 0 0 / 22%);
+  transition: box-shadow .15s ease, border-color .15s ease;
+}
+.computer-file-grid .computer-album-card.is-folder-card:hover {
+  border-color: var(--accent);
+  box-shadow: inset 0 4px 0 0 var(--accent), 0 4px 12px rgb(0 0 0 / 32%);
+}
+.computer-file-grid .computer-album-card.is-folder-card.has-error {
+  border-color: color-mix(in srgb, var(--danger) 80%, var(--border-strong));
+}
+.computer-file-grid .computer-album-card.is-folder-card .computer-cover {
+  opacity: 1;
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+}
+/* Carry the inset accent over opaque artwork, beneath the tab and controls. */
+.computer-file-grid .is-folder-card .computer-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.computer-file-grid .computer-album-card.is-folder-card .computer-card-title { font-weight: 700; }
+.computer-file-grid .computer-folder-card > .computer-eq-card { inset-block-start: 36px; }
+.computer-folder-emblem {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 0 0 10px 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--accent);
+  border: 0;
+  color: var(--accent-contrast);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .computer-file-grid .computer-album-card.is-folder-card,
+  .computer-file-grid .computer-album-card.is-folder-card:is(:hover, .has-error) {
+    border: 2px solid Highlight;
+    box-shadow: none;
+  }
+  .computer-folder-emblem {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+    box-shadow: none;
+  }
+  .computer-folder-chip-wrap {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid ButtonText;
+  }
+  .computer-folder-chip-wrap:focus-within { border-color: Highlight; }
+}
+.computer-file-sort-dir {
+  min-width: 30px;
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 13px;
+}
+.computer-file-grid { --computer-resume-top: max(4px, calc(100cqw - 34px)); }
+.computer-file-grid.computer-file-grid-video { --computer-resume-top: max(4px, calc(75cqw - 34px)); }
+.computer-file-grid-video .computer-cover.card-thumb {
+  aspect-ratio: 4 / 3;
+  background: var(--bg-elev-2);
+}
+.computer-file-grid-video .computer-cover img { object-fit: contain; }
+.computer-file-grid-video .computer-cover:has(img.loaded) > .placeholder { visibility: hidden; }
+.computer-file-grid .computer-album-card.is-playing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--bg-elev-2);
+}
+.computer-file-grid .computer-album-card.is-multi-selected {
+  border-color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev-1));
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.computer-file-card:has(> .computer-row-lists) .computer-album-card {
+  padding-bottom: 30px;
+}
+.computer-file-card > .computer-row-lists {
+  position: absolute;
+  bottom: 6px;
+  inset-inline-start: 8px;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  background: color-mix(in srgb, var(--bg-elev-2) 92%, transparent);
+}
+@media (forced-colors: active) {
+  .computer-folder-layout-switch,
+  .computer-file-view-switch { border-color: ButtonText; background: Canvas; }
+  .computer-folder-layout-btn[aria-pressed="true"],
+  .computer-file-view-switch > button[aria-pressed="true"] {
+    border-color: Highlight;
+    color: Highlight;
+    background: Canvas;
+  }
+  .computer-file-grid .computer-album-card.is-playing,
+  .computer-file-grid .computer-album-card.is-multi-selected {
+    border-color: Highlight;
+    box-shadow: none;
+    outline: 2px solid Highlight;
+  }
+}
+.computer-album-page > .computer-folder-table-scroll,
+.computer-artist-page > .computer-table-scroll {
+  padding-bottom: 0;
+}
+.computer-album-page > .computer-folder-table-scroll::after,
+.computer-artist-page > .computer-table-scroll::after {
+  content: '';
+  display: block;
+  height: var(--computer-clearance);
+}
+
+/* Keep one card row visible only on very short windows when the docked video
+   player is open. On normal desktop heights, keep grids and the Movies side
+   pane independently scrollable so starting/stopping playback never switches
+   scroll containers or resets scroll position. */
+@media (max-height: 520px) {
+  #app.has-video .computer-album-scroll:not(.computer-artist-albums) {
+    min-height: var(--computer-card-height);
+  }
+  #app.has-video :is(.computer-content, .computer-results-layout, .computer-results, .computer-album-page):has(.computer-album-scroll:not([hidden], .computer-artist-albums)) {
+    min-height: min-content;
+  }
+  #app.has-video .computer-movies { grid-template-rows: minmax(min-content, 1fr); }
+}
+
+.computer-grid-space { position: relative; }
+.computer-album-grid {
+  position: absolute;
+  inset-inline: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.computer-album-card {
+  height: 230px;
+  padding: 0;
+  background: var(--bg-elev-1);
+  color: var(--text);
+  text-align: start;
+  font: inherit;
+  transition: none;
+  content-visibility: visible;
+}
+
+.computer-album-card:hover { transform: none; box-shadow: none; }
+.computer-cover.card-thumb { display: block; aspect-ratio: 1; }
+.computer-album-card .computer-cover { flex: none; width: 100%; }
+.computer-cover.card-thumb.computer-poster { aspect-ratio: 2 / 3; }
+.computer-poster img { object-fit: contain; }
+.computer-poster:has(img.loaded) > .placeholder { visibility: hidden; }
+.computer-cover img { transition: none; }
+.computer-cover img, .computer-album-card img, .computer-rail-card img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+:is(.computer-album-hero, .computer-movie-side, .computer-rail-card) .computer-poster:has(> img.loaded) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+}
+:is(.computer-album-hero, .computer-movie-side, .computer-rail-card) .computer-poster > img.loaded {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-sm);
+}
+.computer-album-hero .computer-poster > img.loaded {
+  border-radius: var(--radius);
+}
+
+.computer-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 32px 14px 26px;
+  min-width: 0;
+  padding-inline: 9px;
+}
+
+.computer-album-grid:not(.computer-artist-albums *) .computer-card-body { row-gap: 1px; }
+
+.computer-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.computer-card-artist,
+.computer-card-facts { color: var(--text-dim); }
+
+.computer-card-artist {
+  font-size: 12px;
+  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.computer-card-facts {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 13px;
+}
+.computer-detail-drop-region {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.computer-album-back { align-self: start; }
+.computer-album-hero {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+
+.computer-album-hero .computer-cover {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.computer-album-details { display: grid; justify-items: start; gap: 5px; }
+.computer-album-details > * { max-width: 100%; }
+.computer-album-details h2 {
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.15;
+}
+
+.computer-album-artist { color: var(--text-dim); }
+.computer-album-format { font-size: 13px; }
+.computer-album-actions { margin-top: 3px; flex-wrap: wrap; }
+

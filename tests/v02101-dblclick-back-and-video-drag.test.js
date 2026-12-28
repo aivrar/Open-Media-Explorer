@@ -1,7 +1,7 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { computerArtSource, loadArtworkImage, purgeComputerArtworkCaches } from '../src/lib/artwork.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { albumsOf, artistsOf, genresOf } from '../src/lib/computer-catalog.js';
@@ -242,7 +242,7 @@ test('artist, genre and full album pages handle blank space, embedded albums lea
 });
 
 test('hero labels fit their content, progress keeps its width, the panel stays flex and images cannot drag', () => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-album-details\s*\{[^}]*justify-items:\s*start;/);
   assert.match(css, /\.computer-album-details > \*\s*\{[^}]*max-width:\s*100%;/);
   assert.match(css, /\.computer-book-progress-row\s*\{[^}]*\swidth:\s*100%;[^}]*max-width:\s*420px;/);

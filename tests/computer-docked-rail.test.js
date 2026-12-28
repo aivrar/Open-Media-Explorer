@@ -1295,7 +1295,7 @@ test('Issue #6 hardening: Videos folder pages and Movies view keep untouched thu
 });
 
 test('the docked video and rail share one right edge and width in Computer CSS', () => {
-  const css = read('src/styles/computer.css');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-results-layout\.has-docked-rail \{ gap: 12px; \}/);
   assert.match(css, /\.has-docked-rail\[data-rail="music"\] > \.computer-results \{ flex: 0 0 var\(--computer-grid-w\); \}/);
   assert.match(css, /#view-host\[data-mode="computer"\]:has\(\.computer-results-layout\.has-docked-rail\) ~ \.video-dock:not\(:fullscreen\):not\(\[data-dock-position="bottom-left"\], \[data-dock-position="bottom-center"\]\) \{\s*right: var\(--computer-rail-right, 20px\);\s*width: var\(--computer-rail-w, var\(--video-w\)\);/);
@@ -1311,7 +1311,7 @@ test('Computer and Tuner windowed dock rules cannot constrain fullscreen geometr
   const base = readCssSync('src/styles/base.css');
   assert.match(base, /#video-dock:fullscreen \{[^}]*position: fixed;[^}]*inset: 0;[^}]*width: 100%;[^}]*height: 100%;[^}]*max-width: none;/);
   for (const path of ['src/styles/computer.css', 'src/styles/tuner.css']) {
-    const css = read(path);
+    const css = readCssSync(path);
     const rules = [...css.matchAll(/(^[^{}\r\n]*~ \.video-dock[^{}\r\n]*) \{/gm)].map(([, selector]) => selector);
     assert.ok(rules.length > 1, path);
     for (const selector of rules) assert.match(selector, /\.video-dock(?::not\(:fullscreen\)|:where\(:not\(:fullscreen\)\))/, path);
@@ -1697,10 +1697,13 @@ test('rail files are ASCII with consistent line endings and no trailing spaces',
   }
   for (const path of [
     'src/modes/computer-music-panel.js', 'src/modes/computer.js', 'src/modes/computer-browse.js',
+    ...['surface', 'lock-gate', 'drag-drop', 'play-feedback', 'catalog-view',
+      'folder-rename', 'groups', 'folder-browser', 'book-page', 'video-pages']
+      .map(name => 'src/modes/computer-' + name + '.js'),
     'src/modes/computer-window.js', 'src/modes/computer-alpha-scrubber.js', 'src/styles/computer.css',
     'tests/computer-docked-rail.test.js', 'tests/computer-alpha-scrubber.test.js', 'tests/computer-browser.test.js',
   ]) {
-    const source = read(path);
+    const source = path.endsWith('.css') ? readCssSync(path) : read(path);
     const crlf = (source.match(/\r\n/g) || []).length;
     const lf = (source.match(/\n/g) || []).length;
     assert.equal(crlf, lf, `${path} uses CRLF`);

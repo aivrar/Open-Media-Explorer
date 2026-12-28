@@ -1,0 +1,104 @@
+.computer-file-card { position: relative; min-width: 0; border-radius: var(--radius); }
+.computer-file-card .computer-album-card { width: 100%; }
+.computer-star svg { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.computer-star.is-fav svg { fill: currentColor; }
+.computer-star:not(.computer-file-card > .computer-star) {
+  position: static;
+  background: transparent;
+  color: var(--text);
+}
+.computer-star.is-fav:not(.computer-file-card > .computer-star) { color: var(--accent); }
+.computer-table .computer-star-column { width: 34px; padding: 0; text-align: center; }
+.computer-missing-title { display: flex; align-items: center; gap: 5px; }
+.computer-missing-title > :last-child { flex-shrink: 0; }
+
+/* A secondary touchscreen should not change hover behavior for a mouse. */
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+  .computer-file-card:not(:hover):not(:focus-within) > .computer-star:not(.is-fav),
+  .computer-folder-card:not(:hover):not(:focus-within) > .computer-folder-rename,
+  :is(.computer-file-card, .computer-rail-recent > li):not(:hover):not(:focus-within) > .computer-eq-card:not(.is-pinned):not(.is-inherited),
+  .computer-table tr:not(:hover):not(:focus-within) .computer-eq-row:not(.is-pinned):not(.is-inherited) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.computer-file-card > .computer-star {
+  right: auto;
+  inset-inline-end: 8px;
+  transition: opacity 0.14s ease, transform 0.12s ease;
+}
+.computer-folder-card > .computer-star { inset-inline-end: 42px; }
+.computer-file-card > .computer-star:not(.is-fav) {
+  color: var(--text);
+  background: var(--bg-elev-1);
+}
+.computer-star:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.computer-folder-rename {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-elev-1);
+  color: var(--text);
+  cursor: pointer;
+  transition: opacity 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+.computer-folder-rename:hover,
+.computer-folder-rename:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-elev-2);
+}
+@media (forced-colors: active) {
+  .computer-star.card-star, .computer-folder-rename { border: 1px solid ButtonText; }
+}
+
+.computer-rename-popover {
+  position: fixed;
+  left: 8px;
+  top: 8px;
+  z-index: 1010;
+  width: min(300px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elev-1);
+  box-shadow: var(--shadow-2);
+  display: grid;
+  gap: 8px;
+}
+.computer-rename-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.computer-rename-note { font-size: 11px; color: var(--text-dim); line-height: 1.35; }
+.computer-rename-form { display: grid; gap: 10px; }
+.computer-rename-input,
+.computer-folder-rename-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.computer-rename-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.computer-folder-info { flex: 1 1 180px; min-width: 0; display: grid; gap: 2px; }
+.computer-folder-label { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.computer-folder-rename-form {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+.computer-folder-rename-form .computer-folder-rename-input { flex: 1 1 180px; }
+

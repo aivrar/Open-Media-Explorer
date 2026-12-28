@@ -1,7 +1,7 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import { getEventListeners } from 'node:events';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { arrangeComputerFavorites, normalizeComputerFavoritesOrder } from '../src/lib/computer-favorites-order.js';
@@ -25,7 +25,7 @@ import { clearComputerQueue } from '../src/lib/computer-play.js';
 import { FakeElement } from './helpers/fake-dom.js';
 import { fakeComputerStars } from './helpers/fake-computer-stars.js';
 
-const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+const css = readCssSync('src/styles/computer.css');
 
 test('a playlist reorder outlines the row, not the whole playlist view', () => {
   assert.match(css, /\.computer-playlist-view > \.computer-viewport\.is-drop-target \{/);

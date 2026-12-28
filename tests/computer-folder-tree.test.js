@@ -1,6 +1,6 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { purgeComputerArtworkCaches, purgeComputerArtworkFor } from '../src/lib/artwork.js';
 import { getState, initState, normalizeSettings, saveSettings, STORAGE_KEYS } from '../src/lib/state.js';
 import {
@@ -411,7 +411,7 @@ test('expanded child tracks indent the whole row and expanded folders take the a
   assert.equal(deeper.style['--computer-tree-depth'], '2');
   assert.equal(hasClass(deeper, 'is-expanded'), false);
 
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-folder-tree tr\[data-tree-depth\] \{[^}]*padding-inline-start: var\(--computer-tree-indent\);/);
   assert.match(css, /--computer-tree-step: 32px;/);
   assert.match(css, /--computer-tree-cap: 96px;/);
@@ -574,7 +574,7 @@ test('computerFoldersExpandLock defaults off and round-trips in saved settings',
   assert.equal(normalizeSettings({ computerFoldersExpandLock: true }).computerFoldersExpandLock, true);
   assert.equal(normalizeSettings({ computerFoldersExpandLock: 'yes' }).computerFoldersExpandLock, false);
 
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-folder-toggle\[aria-expanded="true"\] \.computer-folder-chevron \{ transform: rotate\(90deg\); \}/);
   assert.match(css, /\.computer-folder-tree tr\[data-tree-depth\] \{[^}]*padding-inline-start: var\(--computer-tree-indent\);/);
   assert.match(css, /\.computer-music-panel-header \.btn\.computer-tree-btn\[hidden\] \{ display: none; \}/);
@@ -1303,7 +1303,7 @@ test('repeated reorder hints restart the fallback timer and closing the folder c
 });
 
 test('Custom reorder hint pulses twice with static reduced-motion and forced-colors alternatives', () => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-folder-sort \.btn\.is-reorder-hint \{[^}]*animation: computer-folder-sort-blink [^;]* 2;/);
   assert.match(css, /@keyframes computer-folder-sort-blink \{[^}]*var\(--accent\)[^}]*var\(--accent-contrast\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.computer-folder-sort \.btn\.is-reorder-hint \{[^}]*animation: none;[^}]*background: var\(--accent\)/);
@@ -1311,6 +1311,6 @@ test('Custom reorder hint pulses twice with static reduced-motion and forced-col
 });
 
 test('folder song counts reserve a fixed column so Year badges align vertically across rows', () => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-directory-name \.computer-quiet \{[^}]*flex: 0 0 84px;[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/);
 });

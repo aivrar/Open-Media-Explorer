@@ -55,7 +55,12 @@ export function buildShell() {
   ui.root = el('div', { className: 'library-root' });
 
   ui.sidebar = el('aside', { className: 'library-sidebar' });
-  buildSidebar();
+  if (view.lockedSource) {
+    // Keep the grid's first track empty, including the narrow stacked layout.
+    ui.root.style.setProperty('--library-sidebar-width', '0px');
+    ui.sidebar.style.border = '0';
+    ui.sidebar.setAttribute('aria-hidden', 'true');
+  } else buildSidebar();
 
   const searchBar = el('div', { className: 'library-search-bar' });
   const wrap = el('div', { className: 'search-input-wrap' });

@@ -27,7 +27,7 @@ import { isComputerItem } from '../../lib/item-model.js';
 import { view, renderedIds, thumbHydration } from './state.js';
 import { buildShell, disconnectShellObservers } from './shell.js';
 import {
-  runSearch, reconcileEnabledSources, pauseCatalogWork, resumeCatalogWork,
+  runSearch, reconcileEnabledSources, pauseCatalogWork, resumeCatalogWork, syncSnapshotVisibility,
   reconcileContentPreference,
 } from './chain.js';
 import {
@@ -59,6 +59,8 @@ import { mountFavoriteTitles } from './favorite-titles.js';
 import { bindCollectionEqMenus } from './eq-pins.js';
 
 const subs = [];
+const catalogModes = new Set(['library', 'radio', 'tv']);
+let libraryPlace = null;
 
 // The settings the grid, the sidebar and the detail panel are drawn from.
 // tabsShown decides whether the panel offers "Show in Computer".
@@ -67,9 +69,17 @@ const LIBRARY_SETTING_KEYS = new Set([
   'hideFavoriteMoveButtons', 'showTechnicalDetails', 'tabsShown', 'computerMediaLock',
 ]);
 
-function tearDown() {
+function tearDown(keepCatalog = false) {
   resetFavoriteReorder();
-  pauseCatalogWork();
+  if (keepCatalog) {
+    // Cancel the old input's debounce, but let the next shell inherit the
+    // same scheduler generation, including any unfinished first pages.
+    view.searchDebounced?.cancel?.();
+    view.searchDebounced = null;
+    queueMicrotask(() => {
+      if (!subs.length) pauseCatalogWork();
+    });
+  } else pauseCatalogWork();
   while (subs.length) {
     const off = subs.pop();
     try { off(); } catch (_) {}
@@ -91,10 +101,19 @@ function tearDown() {
   // item belongs to the session. Preserve that identity so returning to
   // Library can rebuild the same panel.
   closeDetail({ preserveSelection: true });
+  if (keepCatalog || view.lockedSource) ui.root?.remove();
+  if (libraryPlace) {
+    const { type, ...place } = libraryPlace;
+    Object.assign(view, place);
+    view.filters.type = type;
+    libraryPlace = null;
+  }
+  view.lockedSource = null;
+  view.surfaceMode = 'library';
 }
 
 export function nextBrokenItem(item = getState().currentItem) {
-  if (getState().mode !== 'library') return null;
+  if (getState().mode !== view.surfaceMode) return null;
   const activeId = item?.id || view.currentId || null;
   const next = nextPlayableLibraryItem(filteredItemsForCurrentView(libraryPool()), activeId);
   if (!next || (activeId && next.id === activeId)) return null;
@@ -114,6 +133,7 @@ function tryNext() {
 
 // Use the same selection and window shift as a sidebar click and a favorite move.
 export function locateStation({ item, source, playlistId }) {
+  if (view.lockedSource && item.type !== view.filters.type) return;
   if (isComputerItem(item) && isComputerMediaLocked(getState().settings)) return;
   const personal = view.personalFilters[source];
   if (playlistId) view.playlistId = playlistId;
@@ -154,6 +174,10 @@ let startTabChosen = false;
  *  Used when a playlist file is dropped on the window from another mode. */
 export function showMyPlaylists() {
   startTabChosen = true;
+  if (libraryPlace) {
+    Object.assign(libraryPlace, { activeSource: 'playlists', type: '', detailItemId: null });
+    return;
+  }
   if (ui.sidebar?.isConnected) {
     selectSource('playlists');
     return;
@@ -168,6 +192,10 @@ export function showFavorites(groupId = '') {
   view.personalFilters.favorites.category = String(groupId || '');
   view.personalFilters.favorites.type = [];
   view.personalFilters.favorites.query = '';
+  if (libraryPlace) {
+    Object.assign(libraryPlace, { activeSource: 'favorites', type: '', detailItemId: null });
+    return;
+  }
   if (ui.sidebar?.isConnected) {
     selectSource('favorites');
     return;
@@ -188,11 +216,25 @@ export function chooseLibraryStartTab(favoriteCount = getState().favorites.lengt
 // Marker for cache-bust verification (build id changes whenever this string
 // changes, so the WebView2 has to fetch a fresh bundle on next launch).
   // build-id: 2026-11-08-favorites-first
-export function renderLibrary(host, { showInComputer } = {}) {
+export function renderLibrary(host, { showInComputer, surfaceMode = 'library', lockedSource = null } = {}) {
   console.info('[library] build 2026-11-08-favorites-first loaded');
-  tearDown();
+  if (subs.length) tearDown(view.surfaceMode !== surfaceMode || Boolean(lockedSource));
+  const continuing = view.catalogActive;
   resetThumbnailHydrationScope();
-  chooseLibraryStartTab();
+  view.surfaceMode = surfaceMode;
+  view.lockedSource = lockedSource;
+  if (lockedSource) {
+    // Only park navigation. Items, indices, favorites and query progress
+    // stay on the shared Library view.
+    libraryPlace = {
+      activeSource: view.activeSource, type: view.filters.type,
+      detailItemId: view.detailItemId, locatedStation: view.locatedStation,
+    };
+    view.activeSource = lockedSource;
+    view.filters.type = lockedSource.slice('type:'.length);
+    view.detailItemId = null;
+    view.locatedStation = null;
+  } else chooseLibraryStartTab();
   host.appendChild(buildShell());
   subs.push(bindCollectionEqMenus(ui.root));
   subs.push(bindLibraryVideoClearance(ui.resultsHost.parentNode));
@@ -207,7 +249,8 @@ export function renderLibrary(host, { showInComputer } = {}) {
   // buildShell() created a fresh resultsHost - so any ids we tracked as
   // "mounted" from a previous visit no longer have a real card in the DOM.
   renderedIds.clear();
-  resumeCatalogWork();
+  if (continuing) syncSnapshotVisibility();
+  else resumeCatalogWork();
   reconcileEnabledSources();
   let snapshot = getComputerLibrary();
   view.currentId = getState().currentItem?.id || null;
@@ -258,7 +301,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
   const pendingQuery = (view.query || '').trim() !== (view.lastQuery || '').trim();
   if (preferenceChanged) {
     reconcileContentPreference(previousPreference, mountedPreference);
-  } else if (view.items.length === 0 || pendingQuery) {
+  } else if ((!continuing && view.items.length === 0) || pendingQuery) {
     runSearch();
   } else {
     renderResults();
@@ -351,9 +394,9 @@ export function renderLibrary(host, { showInComputer } = {}) {
   }));
   subs.push(registerBrokenNextProvider((item) => Boolean(nextBrokenItem(item))));
   subs.push(subscribe('player-broken-next', () => {
-    if (getState().mode === 'library') tryNext();
+    if (getState().mode === surfaceMode) tryNext();
   }));
   subs.push(subscribe('mode-change', (mode) => {
-    if (mode !== 'library') tearDown();
+    if (mode !== surfaceMode) tearDown(catalogModes.has(mode));
   }));
 }

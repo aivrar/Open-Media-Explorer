@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -1753,7 +1754,7 @@ test('a short artist page windows one sideways row of albums and keeps 36px song
   assert.equal(restored.scrollLeft, left);
   assert.equal(klass(doc.activeElement, 'computer-card-title').textContent, 'Record 99');
 
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-card-facts\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*white-space:\s*normal;/);
   assert.match(css, /\.computer-artist-albums\s*\{[^}]*max-height: calc\(var\(--computer-artist-card-height\) \* 2 \+ 12px\);[^}]*overflow-y: auto;/);
   assert.match(css, /@media \(height < 760px\)[\s\S]*\.computer-artist-albums \.computer-album-grid \{ grid-auto-flow: column; \}/);
@@ -2151,14 +2152,14 @@ test('docked video keeps a card-height viewport and room after the grid', (t) =>
   event(text(host, 'Music 1'));
   select(host, 'Music view', 'albums');
   assert.equal(regions(host, 'Albums').style['--computer-card-height'], '230px');
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /#app\.has-video \.computer-root\s*\{[^}]*--computer-dock-clearance:/);
   assert.match(css, /\.computer-viewport:not\(\.computer-artist-albums\)\s*\{[^}]*padding-bottom: var\(--computer-clearance\);/);
   assert.match(css, /#app\.has-video \.computer-album-scroll[^\n]+\{\s*min-height: var\(--computer-card-height\);/);
 });
 
 test('split folder and artist views keep pane heights independent of video dock clearance', () => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(
     css,
     /\.computer-album-page > \.computer-album-scroll:has\(~ \.computer-folder-table-scroll:not\(\[hidden\]\)\)\s*\{\s*padding-bottom: 0;\s*scroll-padding-bottom: 0;\s*\}/,
@@ -2178,7 +2179,7 @@ test('split folder and artist views keep pane heights independent of video dock 
 });
 
 test('album cards reserve two title lines and Library uses one high-contrast starred style', () => {
-  const computer = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const computer = readCssSync('src/styles/computer.css');
   const library = readFileSync(new URL('../src/styles/library.css', import.meta.url), 'utf8');
   assert.match(computer, /\.computer-card-body\s*\{[^}]*grid-template-rows: 32px 14px 26px;/);
   assert.match(computer, /\.computer-album-grid[^\n]*\.computer-card-body\s*\{[^}]*row-gap: 1px;/);
@@ -3383,7 +3384,7 @@ test('the floating Folders panel stays inside the page, above the video, and rem
   assert.equal(style['--computer-folders-left'], '192px');
 
   // The panel sits above the video dock (z-index 20).
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   const rule = css.match(/\.computer-folders\[data-floating="true"\] \{[^}]*\}/)[0];
   assert.ok(Number(rule.match(/z-index: (\d+)/)[1]) > 20, rule);
 
@@ -3881,7 +3882,7 @@ test('Folders button surfaces offline folders with a class and tooltip and Locat
 });
 
 test('folder breadcrumbs truncate long names on a single line without line-clamp padding bleed', (t) => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.doesNotMatch(
     css,
     /\.computer-breadcrumbs\s+button[^{]*\{[^}]*-webkit-line-clamp:\s*2/,
@@ -4258,7 +4259,7 @@ test('Track sort follows numbered search hits and ignores clicks without a valid
 });
 
 test('Computer card actions and row EQ hide only at rest on fine hover pointers outside forced colors', () => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'ascii').replace(/\s+/g, ' ');
+  const css = readCssSync('src/styles/computer.css').replace(/\s+/g, ' ');
   const hide = css.match(/@media \(hover: hover\) and \(pointer: fine\) and \(forced-colors: none\) \{ ([^{}]+) \{ ([^{}]+) \} \}/);
   assert.ok(hide, 'primary mouse capabilities govern visibility even with a secondary touchscreen');
   const idle = ':not(:hover):not(:focus-within)';
@@ -4341,7 +4342,7 @@ test('music group cards, heroes and subfolders share partial and full favorites'
     event(text(panel, 'Close'));
   }
   assert.equal(play.mock.callCount(), 0);
-  const css = readFileSync('src/styles/computer.css', 'ascii');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-folder-card > \.computer-star \{ inset-inline-end: 42px;/);
   assert.match(css, /\.computer-folder-rename \{[^}]+inset-inline-end: 8px;[^}]+width: 28px;/);
   assert.match(css, /\.computer-eq-card \{[^}]+inset-inline-start: 6px;/);

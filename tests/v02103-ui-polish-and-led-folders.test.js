@@ -1,11 +1,11 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { renderComputer, resetComputerSessionViewForTests } from '../src/modes/computer.js';
 import { closestTagOrClass, FakeElement } from './helpers/fake-dom.js';
 
-const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+const css = readCssSync('src/styles/computer.css');
 function rule(selector) {
   const start = css.indexOf(selector + ' {');
   assert.notEqual(start, -1, selector);

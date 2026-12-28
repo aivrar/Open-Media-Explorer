@@ -1,8 +1,8 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { readFileSync } from 'node:fs';
-import { closestTagOrClass, FakeElement } from './helpers/fake-dom.js';
+import { createMediaDom as environment } from './helpers/fake-dom.js';
 import { fakeComputerStars } from './helpers/fake-computer-stars.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { recordRecentPlay, resetRecentPlaysForTests } from '../src/lib/recent-plays.js';
@@ -26,81 +26,6 @@ function fire(el, type = 'click', fields = {}) {
   Object.assign(event, fields);
   el.dispatchEvent(event);
   return event;
-}
-
-class Element extends FakeElement {
-  closest = closestTagOrClass;
-  clientWidth = 1024;
-  clientHeight = 520;
-  scrollTop = 0;
-  scrollLeft = 0;
-  style = { setProperty(key, value) { this[key] = value; }, removeProperty(key) { delete this[key]; } };
-  get className() { return [...this.classList.values].join(' '); }
-  set className(value) { this.classList.values = new Set(value.split(/\s+/)); }
-  get textContent() { return this.text + this.children.map(el => el.textContent).join(''); }
-  set textContent(value) { this.text = value; this.children?.splice(0); }
-  get isConnected() { return this.ownerDocument.body?.contains(this); }
-  get parentNode() { return this.parentElement; }
-  appendChild(child) { return this.insertBefore(child, null); }
-  append(...children) { for (const child of children) this.appendChild(child); }
-  insertBefore(child, next) {
-    child.remove();
-    child.parentElement = this;
-    this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child);
-    return child;
-  }
-  replaceChildren(...children) {
-    for (const child of [...this.children]) child.remove();
-    this.append(...children);
-  }
-  remove() {
-    const siblings = this.parentElement?.children;
-    if (siblings) siblings.splice(siblings.indexOf(this), 1);
-    this.parentElement = null;
-  }
-  contains(el) { return el === this || this.children.some(child => child.contains(el)); }
-  focus() {
-    if (this.ownerDocument.activeElement === this) return;
-    this.ownerDocument.activeElement = this;
-    this.dispatchEvent(new Event('focus'));
-  }
-  querySelectorAll(selector) {
-    return this.children.flatMap(el => [
-      ...(el.closest(selector) === el ? [el] : []), ...el.querySelectorAll(selector),
-    ]);
-  }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-}
-
-function environment(t) {
-  const previous = globalThis.localStorage;
-  const storage = new Map();
-  globalThis.localStorage = {
-    getItem: key => storage.get(key) ?? null,
-    setItem: (key, value) => storage.set(key, value),
-    removeItem: key => storage.delete(key),
-  };
-  t.after(() => { globalThis.localStorage = previous; });
-  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
-  doc.createElement = tag => Object.assign(new Element('', tag), { ownerDocument: doc });
-  doc.createElementNS = (_, tag) => doc.createElement(tag);
-  doc.body = doc.createElement('body');
-  doc.documentElement = doc.createElement('html');
-  doc.documentElement.append(doc.body);
-  doc.querySelector = selector => doc.body.querySelector(selector);
-  doc.getElementById = () => null;
-  const win = doc.defaultView = Object.assign(new EventTarget(), {
-    document: doc, innerWidth: 1280, innerHeight: 800,
-    requestAnimationFrame: fn => setTimeout(fn, 0), cancelAnimationFrame: clearTimeout,
-    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
-    getComputedStyle: () => ({}),
-  });
-  const host = doc.createElement('main');
-  doc.body.append(host);
-  const one = selector => host.querySelector(selector);
-  const all = selector => host.querySelectorAll(selector);
-  const button = name => all('button').find(el => el.textContent === name);
-  return { doc, win, host, one, all, button, storage };
 }
 
 const station = (id, title, thumbnail = '') => ({
@@ -291,7 +216,7 @@ test('horizontal scrubbing snaps ties in travel direction, captures one pointer 
 });
 
 test('narrow alphabet strips keep 24px targets and scrub in scrolled content coordinates', t => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   assert.match(css, /\.computer-showcase-choices\s*\{[^}]*scrollbar-width:\s*thin/);
   const rule = css.match(/\.computer-showcase-choices:not\(\.is-genres\) button\s*\{([^}]*)\}/)[1];
   assert.match(rule, /min-width:\s*24px/);

@@ -158,7 +158,7 @@ test('frozen player and settings DOM contract matches source markup', async () =
 });
 
 test('EQ drag keeps a row hit surface when its descendants ignore pointer events', async () => {
-  const css = await read('src/styles/computer.css');
+  const css = await readCss('src/styles/computer.css');
   const row = css.match(/\.is-eq-preset-dragging tr\[data-eq-drop-zone="true"\]::after\s*\{([^}]+)\}/)?.[1];
   assert.ok(row);
   assert.match(row, /position:\s*absolute/);
@@ -407,7 +407,8 @@ test('EQ overlay contract exposes automatic, scoped, keyboard-accessible control
 test('Library mode tears down detached work and preserves detail identity across navigation', async () => {
   const library = await read('src/modes/library/index.js');
   const detail = await read('src/modes/library/detail.js');
-  assert.match(library, /subscribe\(['"]mode-change['"][\s\S]*?mode\s*!==\s*['"]library['"][\s\S]*?tearDown\(\)/);
+  assert.match(library, /renderLibrary\(host, \{[^}]*surfaceMode\s*=\s*'library'[^}]*lockedSource\s*=\s*null/);
+  assert.match(library, /subscribe\(['"]mode-change['"][\s\S]*?mode\s*!==\s*surfaceMode\s*\)\s*tearDown\(catalogModes\.has\(mode\)\)/);
   assert.match(library, /closeDetail\(\{\s*preserveSelection:\s*true\s*\}\)/);
   assert.match(library, /getRestorableDetailItem\([\s\S]*?state\.currentItem/);
   assert.match(detail, /view\.detailItemId\s*=\s*item\.id/);

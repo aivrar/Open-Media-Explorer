@@ -96,6 +96,8 @@ export function mountFilmShowcase(host, {
   let list = [];
   let index = 0;
   let byGenre = false;
+  let lastBarMode;
+  let activeChip;
   let filter = '';
   let letters;
   let selected;
@@ -186,6 +188,17 @@ export function mountFilmShowcase(host, {
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     choices.addEventListener(type, endScrub, { signal });
   }
+  choices.addEventListener('wheel', event => {
+    if (!byGenre || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    const max = choices.scrollWidth - choices.clientWidth;
+    if (max <= 0) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? choices.clientWidth : 1;
+    const left = choices.scrollLeft || 0;
+    const next = Math.max(0, Math.min(max, left + event.deltaY * unit));
+    if (next === left) return;
+    event.preventDefault();
+    choices.scrollLeft = next;
+  }, { passive: false, signal });
   choices.addEventListener('keydown', event => {
     if (byGenre || event.altKey || event.ctrlKey || event.metaKey) return;
     const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
@@ -212,6 +225,11 @@ export function mountFilmShowcase(host, {
 
   function drawBar() {
     endScrub();
+    if (lastBarMode !== byGenre) {
+      choices.scrollLeft = 0;
+      lastBarMode = byGenre;
+    }
+    activeChip = null;
     az.setAttribute('aria-pressed', String(!byGenre));
     genreMode.setAttribute('aria-pressed', String(byGenre));
     choices.classList.toggle('is-genres', byGenre);
@@ -224,9 +242,15 @@ export function mountFilmShowcase(host, {
     replaceGenreButtons(choices, [['', all.length], ...sorted].map(([name, count]) => {
       const chip = button((name || 'All') + ' (' + count + ')', () => selectGenre(name));
       chip.dataset.genre = name;
+      if (name === filter) activeChip = chip;
       chip.setAttribute('aria-pressed', String(name === filter));
       return chip;
     }));
+    if (filter) revealGenre();
+  }
+
+  function revealGenre() {
+    activeChip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   function highlightLetter() {
@@ -240,7 +264,10 @@ export function mountFilmShowcase(host, {
   }
 
   function selectGenre(name, showGenres = true) {
-    if (name === filter && byGenre === showGenres) return;
+    if (name === filter && byGenre === showGenres) {
+      if (byGenre) revealGenre();
+      return;
+    }
     onNavigate?.();
     byGenre = showGenres;
     if (name === filter) return drawBar();
@@ -248,6 +275,7 @@ export function mountFilmShowcase(host, {
     const key = list[index]?.key;
     filter = name;
     applyFilter(key);
+    if (byGenre && !filter) revealGenre();
     if (restoreFocus) selected?.center.focus?.({ preventScroll: true });
   }
 

@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -411,7 +412,7 @@ test('Standalone grids keep their sort row and inline visibility follows both se
 });
 
 test('Computer chrome wraps as a unit, with compact root spacing and inline sort controls', () => {
-  const styles = css('computer.css');
+  const styles = readCssSync('src/styles/computer.css');
   assert.match(styles, /\.computer-top-bar\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*gap: 6px 10px;/);
   assert.match(styles, /\.computer-top-bar > \.computer-toolbar\s*\{[^}]*flex: 1 1 620px;[^}]*min-width: 0;/);
   assert.match(styles, /@media \(width < 1380px\)\s*\{\s*\.computer-top-bar > \.computer-toolbar\s*\{ flex-basis: 100%;/);

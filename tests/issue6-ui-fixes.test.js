@@ -1,3 +1,4 @@
+import { readComputerSourceSync } from './helpers/read-module-group.js';
 import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -248,9 +249,8 @@ test('Issue 6: playing an audiobook never shuffles, even when asked to', async (
 });
 
 test('Issue 6: Audiobooks folders have no Shuffle and Computer Shuffle all skips books', () => {
-  const browse = read('modes/computer-browse.js');
-  assert.match(browse, /shuffleFolder\.hidden = isBooks;/);
-  const computer = read('modes/computer.js');
+  const computer = readComputerSourceSync();
+  assert.match(computer, /shuffleFolder\.hidden = isBooks;/);
   assert.match(read('lib/computer-play.js'), /const useShuffle = [^;]+&& !entries\.some\(isAudiobook\);/);
   assert.match(computer, /const shufflable = \(entry\) => playable\(entry\) && !isAudiobook\(entry\);/);
   assert.match(computer, /const entries = shuffleSource\(\)\.filter\(shufflable\);/);
@@ -800,7 +800,7 @@ test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round 
   assert.match(detailCustom, /margin: 0 auto;/);
   assert.match(detailCustom, /border-radius: var\(--radius\);/);
 
-  const computer = read('styles/computer.css');
+  const computer = readCssSync('src/styles/computer.css');
   assert.match(computer, /\.computer-artist-albums \.computer-cover \{\s*border-radius: var\(--radius-sm\);\s*\}/);
   assert.match(computer, /:is\(\.computer-album-hero, \.computer-movie-side, \.computer-rail-card\) \.computer-poster:has\(> img\.loaded\) \{[^}]*display: flex;/);
   assert.match(computer, /:is\(\.computer-album-hero, \.computer-movie-side, \.computer-rail-card\) \.computer-poster > img\.loaded \{[^}]*width: auto;[^}]*height: auto;[^}]*border-radius: var\(--radius-sm\);/);
@@ -808,7 +808,7 @@ test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round 
 });
 
 test('Issue 6: Computer Folders popup paths inherit the UI sans-serif font instead of monospace', () => {
-  const computer = read('styles/computer.css');
+  const computer = readCssSync('src/styles/computer.css');
   const folderPath = computer.split('\n.computer-folder-path {')[1]?.split('}')[0];
   assert.ok(folderPath);
   assert.match(folderPath, /font-family: inherit;/);
@@ -821,7 +821,7 @@ test('Issue 6: Computer Folders popup paths inherit the UI sans-serif font inste
 });
 
 test('Issue 6: Videos split-folder single-files panel height stays independent of docked video size', () => {
-  const computer = read('styles/computer.css');
+  const computer = readCssSync('src/styles/computer.css');
   assert.match(
     computer,
     /\.computer-album-page > \.computer-album-scroll:has\(~ \.computer-folder-table-scroll:not\(\[hidden\]\)\)\s*\{\s*padding-bottom: 0;\s*scroll-padding-bottom: 0;\s*\}/,

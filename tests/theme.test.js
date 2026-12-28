@@ -1,7 +1,6 @@
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 import {
   THEME_IDS,
@@ -106,7 +105,7 @@ test('the seek and volume controls stand out from the player bar in the light pa
 
 test('Computer search shortcuts have visible boundaries and focus in light and forced colors', async () => {
   const base = await readCss('src/styles/base.css');
-  const css = await readFile(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = await readCss('src/styles/computer.css');
   const rule = css.match(/\.computer-search-jump \{([^}]*)\}/s)[1];
   const focus = css.match(/\.computer-search-jump:focus-visible \{([^}]*)\}/s)[1];
   const borderToken = rule.match(/border: 1px solid var\((--[\w-]+)\)/)[1];

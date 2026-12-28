@@ -1,6 +1,6 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { videoTitle } from '../src/lib/computer-catalog.js';
 import {
@@ -506,7 +506,7 @@ test('async Wikidata genres keep focus on the matching detail button while the f
 });
 
 test('showcase scrollers keep focused controls above docked video in wide and stacked layouts', () => {
-  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/computer.css');
   const clearance = 'scroll-padding-bottom: var(--computer-clearance, 0px);';
   for (const selector of ['.computer-showcase', '.computer-showcase-detail', '.computer-showcase-main']) {
     const rules = css.split(selector + ' {').slice(1).map(block => block.split('}')[0]);

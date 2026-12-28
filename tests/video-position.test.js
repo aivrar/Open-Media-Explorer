@@ -8,7 +8,7 @@ import { FakeElement } from './helpers/fake-dom.js';
 
 test('only Tuner and fullscreen hide the move button, Now Playing can move, and only the right dock takes rail width', () => {
   const base = readCssSync('src/styles/base.css');
-  const computer = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const computer = readCssSync('src/styles/computer.css');
   const npOptions = readFileSync(new URL('../src/styles/now-playing-options.css', import.meta.url), 'utf8');
   assert.match(base, /#view-host\[data-mode="tuner"\] ~ \.video-dock,\s*\.video-dock:fullscreen \{\s*--dock-position-display: none;\s*--dock-position-count: 0;/);
   assert.equal(base.match(/--dock-position-display: none/g).length, 1);
