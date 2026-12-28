@@ -1,0 +1,411 @@
+
+/* ============ Topbar ============ */
+
+.topbar {
+  --topbar-control-height: 32px;
+  --topbar-gap: 8px;
+  --topbar-radius: var(--radius-sm);
+  --topbar-line-height: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--topbar-gap);
+  min-height: var(--topbar-h);
+  padding: 0 18px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+  z-index: 10;
+}
+
+.modes {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--topbar-gap);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--bg-elev-2);
+  padding: 5px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+
+.modes::-webkit-scrollbar { display: none; }
+
+.mode-btn {
+  appearance: none;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 13px;
+  flex: none;
+  padding: 0 14px;
+  cursor: pointer;
+  /* A tab's name never wraps ("Now Playing" is the two-word one). */
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.mode-btn:hover { color: var(--text); }
+.mode-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.topbar-tools {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: var(--topbar-gap);
+}
+
+.topbar-update-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--topbar-control-height);
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.topbar-update-btn[hidden] { display: none; }
+.topbar-update-btn:hover { border-color: var(--accent); }
+.topbar-update-dot,
+#settings-btn.has-update::after {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+#settings-btn.has-update { position: relative; }
+#settings-btn.has-update::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  inset-inline-end: 2px;
+  box-shadow: 0 0 0 1px var(--chrome);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .topbar-update-dot, #settings-btn.has-update::after { border: 2px solid ButtonText; }
+}
+
+/* Keep seven tabs beside the brand and the full Sleep countdown down to
+   1081 px. The strip scrolls if the font needs more room. */
+@media (min-width: 1081px) and (max-width: 1240px) {
+  .topbar { padding: 0 12px; }
+  .mode-btn { padding: 0 4px; }
+}
+
+.icon-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.icon-btn:hover { background: var(--bg-elev-2); color: var(--text); }
+
+.shutdown-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--topbar-control-height);
+  gap: var(--topbar-gap);
+  /* Used once per session: a quiet outline that only turns red on hover. */
+  background: transparent;
+  color: var(--text-dim);
+  padding: 0 7px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, filter 0.06s ease;
+}
+.shutdown-btn:active { filter: brightness(0.92); }
+.shutdown-btn[disabled] { opacity: 0.5; cursor: default; }
+
+.sleep-timer {
+  font-size: 12px;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  gap: var(--topbar-gap);
+}
+
+.sleep-timer label {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  /* The 20px icon, 8px gap, and 76px countdown keep their full width. */
+  min-width: 104px;
+  gap: var(--topbar-gap);
+  cursor: pointer;
+  line-height: var(--topbar-line-height);
+}
+
+.sleep-timer label span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sleep-timer select {
+  appearance: none;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  width: 88px;
+  padding: 0 22px 0 8px;
+  font: inherit;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: calc(100% - 10px) 50%, calc(100% - 6px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+
+.mode-btn,
+.topbar-tools > .icon-btn,
+.shutdown-btn,
+.sleep-timer select {
+  height: var(--topbar-control-height);
+  border: 1px solid transparent;
+  border-radius: var(--topbar-radius);
+  line-height: var(--topbar-line-height);
+}
+
+.topbar-tools > .icon-btn {
+  width: var(--topbar-control-height);
+  padding: 0;
+}
+
+.topbar-tools > .recording-count {
+  flex: none;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+}
+.recording-count::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.recording-popover {
+  position: fixed;
+  inset: 52px 8px auto auto;
+  margin: 0;
+  width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 60px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev-1);
+  color: var(--text);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 28%);
+}
+.recording-heading { margin: 0 0 10px; font-size: 1rem; }
+.recording-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.recording-details { flex: 1; min-width: 0; }
+.recording-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recording-state {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.recording-row > .btn { flex: none; min-height: 32px; }
+.recording-row > .btn[aria-disabled="true"] { opacity: .65; cursor: default; }
+
+.sleep-timer select,
+.shutdown-btn {
+  border-color: var(--border);
+}
+
+.shutdown-btn:hover,
+.shutdown-btn:focus-visible {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.tuner-filter select,
+.modal select,
+.picture-panel select {
+  appearance: none;
+  background-color: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  padding: 6px 28px 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: calc(100% - 12px) 50%, calc(100% - 8px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+
+.modal select,
+.picture-panel select { min-height: 34px; }
+
+.tuner-filter select option,
+.modal select option,
+.picture-panel select option {
+  background-color: var(--bg-elev-2);
+  color: var(--text);
+}
+
+.tuner-filter select optgroup,
+.modal select optgroup,
+.picture-panel select optgroup {
+  background-color: var(--bg-elev-1);
+  color: var(--text-dim);
+}
+
+.tuner-filter select option:disabled,
+.modal select option:disabled,
+.picture-panel select option:disabled {
+  background-color: var(--bg-elev-2);
+  color: var(--text-mute);
+}
+
+@media (forced-colors: active) {
+  .picture-panel select { appearance: auto; }
+}
+
+.sleep-timer select:enabled:hover,
+.tuner-filter select:enabled:hover,
+.modal select:enabled:hover,
+.picture-panel select:enabled:hover,
+.modal input[type="number"]:enabled:hover,
+.eq-preset-row input[type="text"]:enabled:hover,
+.eq-station-controls input[type="search"]:enabled:hover {
+  background-color: var(--bg-elev-3);
+  border-color: var(--border-strong);
+}
+
+/* Number boxes in Settings match the dropdowns beside them. */
+.modal input[type="number"] {
+  background-color: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  min-height: 34px;
+  width: 96px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.modal input[type="number"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ============ View host ============ */
+
+.view-host {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 4%, transparent), transparent 36vw),
+    var(--bg);
+  min-height: 0;
+  /* Shared by every "nothing here yet" panel (see Empty states below). */
+  --empty-surface: color-mix(in srgb, var(--bg-elev-1) 86%, var(--bg));
+}
+
+/* ============ Empty states ============
+   One look for the panels that say "nothing here yet": Library results,
+   Computer folders, Now Playing and Browser Home. A framed surface, this soft
+   accent badge, a title, one calm sentence and (where there is one) a button.
+   Each tab's own sheet sets that panel's size and spacing. */
+:is(.empty-state, .computer-folders-empty, .np-empty, .browser-dash-empty)::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 6px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  background:
+    radial-gradient(circle at center, var(--accent) 0 4px, transparent 5px),
+    var(--accent-soft);
+}
+@media (forced-colors: active) {
+  :is(.empty-state, .computer-folders-empty, .np-empty, .browser-dash-empty)::before {
+    border-color: CanvasText;
+    background: none;
+  }
+}
+
+.boot-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 16px;
+  color: var(--text-dim);
+}
+
+.boot-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.error-pane {
+  padding: 24px;
+  color: var(--text-dim);
+}
+.error-pane pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  color: var(--danger);
+  max-height: 320px;
+  overflow: auto;
+}

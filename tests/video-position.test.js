@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { getState } from '../src/lib/state.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 test('only Tuner and fullscreen hide the move button, Now Playing can move, and only the right dock takes rail width', () => {
-  const base = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const base = readCssSync('src/styles/base.css');
   const computer = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
   const npOptions = readFileSync(new URL('../src/styles/now-playing-options.css', import.meta.url), 'utf8');
   assert.match(base, /#view-host\[data-mode="tuner"\] ~ \.video-dock,\s*\.video-dock:fullscreen \{\s*--dock-position-display: none;\s*--dock-position-count: 0;/);

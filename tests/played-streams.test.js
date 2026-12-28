@@ -1,3 +1,4 @@
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -399,7 +400,7 @@ test('nothing is remembered for a start that does not play', () => {
 });
 
 test('the player ties the facts to its start: begin with each start, played after a second of play', async () => {
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.match(player, /const addresses = local \? null : stationStreamAddresses\(item\);\s+if \(addresses\) \{\s+playedStreamNote\.begin\(\);/);
   assert.match(player, /startOutcome\.played\(currentItem\?\.id\);[\s\S]{0,120}playedStreamNote\.played\(currentItem\?\.id\);/);
   assert.match(player, /onStream: \(\{ itemId, stream \}\) => \{\s+if \(itemId && itemId === currentItem\?\.id && streamAddressesCurrent\(\)\) playedStreamNote\.heard\(itemId, stream\);/);

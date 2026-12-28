@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import test from 'node:test';
@@ -411,7 +412,7 @@ test('right-click clears direct Computer pins, closes the menu and explains inhe
 test('EQ drop overlay covers artwork, leaves the category label intact and outlines table rows', async () => {
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync('src/styles/eq.css', 'ascii'), /\.eq-pin-status\s*\{[^}]*pointer-events: auto/);
-  const css = readFileSync('src/styles/base.css', 'ascii');
+  const css = readCssSync('src/styles/base.css');
   const overlay = css.match(/\.is-eq-drop-target > \.eq-drop-border\s*\{([^}]+)\}/)[1];
   for (const rule of ['position: absolute', 'inset: 0', 'z-index: 20', 'pointer-events: none',
     'border-radius: inherit', 'border: 3px solid']) assert.ok(overlay.includes(rule));

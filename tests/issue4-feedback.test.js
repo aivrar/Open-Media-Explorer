@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import { mountTunerStationList } from '../src/modes/tuner-station-list.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,7 +68,7 @@ test('video size is a saved setting that only accepts normal or large', () => {
 });
 
 test('the floating video scales with the window and has a size button', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /--video-w: min\(calc\(100vw - 32px\), clamp\(320px, calc\(100vw \/ 6\), 640px\)\);/);
   assert.match(css, /#app\.video-large \{\s*--video-w: min\(calc\(100vw - 32px\), clamp\(480px, 40vw, 1400px\)\);/);
   assert.match(css, /\.video-dock \{[^}]*width: var\(--video-w\);/);
@@ -78,16 +80,16 @@ test('the floating video scales with the window and has a size button', async ()
   const html = await read('src/index.html');
   assert.match(html, /<div id="video-dock" class="video-dock">\s*<video id="video-el" hidden[^>]*><\/video>\s*<div id="video-flip-cues" class="video-flip-cues" aria-live="off" hidden><\/div>\s*<button id="video-size-btn"/);
 
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.doesNotMatch(player, /style\.width = '320px'/);
   assert.match(player, /saveSettings\(\{ videoSize: large \? 'normal' : 'large' \}\)/);
 });
 
 test('a visible video leaves room in the other tabs even in fullscreen', async () => {
   const [base, library, computer, about, visualizer, player] = await Promise.all([
-    'src/styles/base.css', 'src/styles/library.css', 'src/styles/computer.css',
-    'src/styles/about.css', 'src/visualizer/visualizer.css', 'src/lib/player.js',
-  ].map(read));
+    readCss('src/styles/base.css'), read('src/styles/library.css'), read('src/styles/computer.css'),
+    read('src/styles/about.css'), read('src/visualizer/visualizer.css'), readPlayerSource(),
+  ]);
 
   assert.match(base, /--video-clearance: 0px;/);
   assert.match(base, /^#app\[data-video-clearance="reserved"\],\s*#app\.has-video \{\s*--video-clearance: calc\(var\(--video-height, 0px\) \+ var\(--video-gap\)\);/m);

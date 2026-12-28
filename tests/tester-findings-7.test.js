@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -162,7 +164,7 @@ test('a pause with the check\'s timer pending clears it with a plain call (no "I
     assert.equal(pending.size, 1);
     cancelScheduledCheck();
   });
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   const onPlaying = player.slice(player.indexOf('const onPlaying = owned('), player.indexOf('const pausedNow = () =>'));
   assert.match(onPlaying, /resumeCheck\(currentItem, \{ settings: getState\(\)\.settings, current: \(\) => currentItem, nowPlaying: getNowPlaying \}\)/);
   // The player's own wiring is tested in tests/review-fixes-7.test.js.
@@ -274,7 +276,7 @@ test('the next start leaves out the streams that connected without playing and t
 });
 
 test('the player wires the start watch for Listed, Auto and saved backups', async () => {
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   // Arm after connecting if a station still has an untried stream.
   assert.match(player, /if \(!partPlayback && \(addresses\.ordered \|\| preferBest\) && !reconnectingCurrentItem\(\) && streamAddressesCurrent\(\)\) \{\s*const tried = addresses\.ordered \? attempted : [^;]+;\s*if \(untriedStreams\(item, \{ addresses, extraStreams, tried \}\)\.length\) startWatch\.arm\(myToken, item, tried, addresses\.ordered \? BACKUP_START_FAILOVER_MS : undefined\);/);
   // The player's failures before a stream played release the next streams.
@@ -419,7 +421,7 @@ test('Auto announces its changes: a check planned, ended or finished', async () 
 /* ============ 6, 7. Settings buttons and disabled boxes ============ */
 
 test('Settings: buttons keep one line and their size; disabled boxes are grayed in both themes', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /\.modal\[aria-labelledby="settings-title"\] \.btn \{ white-space: nowrap; flex-shrink: 0; \}/);
   assert.match(css, /\.modal\[aria-labelledby="settings-title"\] :is\(input, select, \.btn\):disabled \{ opacity: \.52; cursor: not-allowed; \}/);
   // Every button in the dialog is a .btn (or the close icon), so the rule reaches them all.

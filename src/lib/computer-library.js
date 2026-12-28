@@ -5,8 +5,8 @@ import { audiobooksOf, booksOf, prepareEntrySearch } from './computer-catalog.js
 import { moveComputerTrackPrefs } from './computer-track-prefs.js';
 import { hasBookBookmarks, moveComputerBookBookmarks, reconcileBookBookmarks } from './book-bookmarks.js';
 import { moveComputerBookNotes } from './book-notes.js';
-import { moveComputerResumeMarks } from './part-resume.js';
-import { followComputerPlaybackMoves, syncComputerPlaybackLibrary } from './player.js';
+import { applyComputerMoves, moveComputerResumeMarks } from './part-resume.js';
+import { playerActions } from './player-actions.js';
 import { emit, getState, moveComputerStars } from './state.js';
 import { hasTrackGain, sameLoudnessFile } from './computer-levelling.js';
 import {
@@ -197,13 +197,16 @@ export function createComputerLibrary({
       moveComputerBookNotes(moves);
       moveComputerTrackPrefs(moves);
       starsChanged = moveComputerStars(moves);
-      followComputerPlaybackMoves(moves, byId);
+      // The queue normally commits all staged bookmark and preference moves.
+      // A catalog can also refresh before the player has bound its controls.
+      if (playerActions) playerActions.followComputerPlaybackMoves(moves, byId);
+      else applyComputerMoves(moves, byId);
     }
     if (state.items !== prevItems && hasBookBookmarks()) reconcileBookBookmarks(booksOf(audiobooksOf(state.items)));
     if (state.items !== prevItems || state.artGeneration !== prevArtGen) {
       byId ||= new Map(state.items.map((entry) => [entry.id, entry]));
       entriesById = byId;
-      syncComputerPlaybackLibrary(byId, state.artGeneration);
+      playerActions?.syncComputerPlaybackLibrary(byId, state.artGeneration);
     }
     for (const listener of listeners) {
       try { listener(state); }

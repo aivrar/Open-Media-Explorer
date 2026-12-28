@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -89,7 +91,7 @@ function countLifts(veil) {
 }
 
 test('local Computer videos open the dark loading veil like TV and reset the picture shape', async () => {
-  const source = await read('src/lib/player.js');
+  const source = await readPlayerSource();
   assert.match(source, /const openVideo = pictureExpected && !keepVideo && !\(local && \(computerRowError \|\| keepComputerTracks\)\);/);
   assert.doesNotMatch(source, /const openVideo = pictureExpected && !local/);
   assert.match(source, /immediate: openVideo/);
@@ -97,7 +99,7 @@ test('local Computer videos open the dark loading veil like TV and reset the pic
 });
 
 test('a loading floating dock holds 16:9 instead of a short box', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const head = "#app.video-switching :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {";
   const start = css.indexOf(head);
   assert.ok(start >= 0, 'switching dock rule exists');
@@ -605,7 +607,7 @@ test('app fullscreen and dock fullscreen each expose an exit and handle Escape',
 });
 
 test('markup and CSS: native full screen off, dock full screen, veil states and reduced motion', async () => {
-  const [html, css] = await Promise.all([read('src/index.html'), read('src/styles/base.css')]);
+  const [html, css] = await Promise.all([read('src/index.html'), readCss('src/styles/base.css')]);
   assert.match(html, /<video id="video-el"[^>]*controlslist="nodownload nofullscreen"/);
   const dock = html.match(/<div id="video-dock" class="video-dock">([\s\S]*?)\n {6}<\/div>/)[1];
   assert.match(dock, /<button id="video-size-btn"[\s\S]*<button id="video-fullscreen-btn" class="video-fullscreen-btn" type="button" aria-pressed="false"/);
@@ -654,7 +656,7 @@ test('markup and CSS: native full screen off, dock full screen, veil states and 
 });
 
 test('the Commercial button: a retro TV with a zigzag, hidden until hover, a filled badge when on', async () => {
-  const [html, css] = await Promise.all([read('src/index.html'), read('src/styles/base.css')]);
+  const [html, css] = await Promise.all([read('src/index.html'), readCss('src/styles/base.css')]);
   const button = html.match(/<button id="video-commercial-btn" class="video-commercial-btn" type="button" hidden aria-pressed="false"[^>]*>([\s\S]*?)<\/button>/)?.[1];
   assert.ok(button, 'the button keeps its opening tag');
   assert.doesNotMatch(button, /M3 9v6h4l5 5V4L7 9H3z/, 'no longer the speaker (volume) icon');

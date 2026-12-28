@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
@@ -122,7 +123,7 @@ test('release screenshots use one existing folder and the Computer and Tuner sec
 test('frozen player and settings DOM contract matches source markup', async () => {
   const html = await read('src/index.html');
   const settings = await read('src/lib/settings.js');
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
 
   for (const id of [
     contract.player.root,
@@ -162,7 +163,7 @@ test('EQ drag keeps a row hit surface when its descendants ignore pointer events
   assert.match(row, /position:\s*absolute/);
   assert.match(row, /inset:\s*0/);
   assert.match(row, /pointer-events:\s*auto/);
-  assert.match(await read('src/styles/base.css'), /\.is-eq-preset-dragging \[data-eq-drop-zone="true"\] :not\(\[data-eq-drop-zone="true"\]\)\s*\{\s*pointer-events:\s*none/);
+  assert.match(await readCss('src/styles/base.css'), /\.is-eq-preset-dragging \[data-eq-drop-zone="true"\] :not\(\[data-eq-drop-zone="true"\]\)\s*\{\s*pointer-events:\s*none/);
 });
 
 test('Computer is wired as a tab and removes its view when leaving', async (t) => {
@@ -220,7 +221,7 @@ test('capture status is isolated from player title and source metadata', async (
 });
 
 test('the player bar is one row: no status line under the buttons, and a lower bar', async () => {
-  const css = (await read('src/styles/base.css')).replace(/\r\n/g, '\n');
+  const css = (await readCss('src/styles/base.css')).replace(/\r\n/g, '\n');
   const html = (await read('src/index.html')).replace(/\r\n/g, '\n');
   const bar = css.match(/\n\.player-bar \{([^}]*)\}/)[1];
   assert.match(bar, /grid-template-areas: "controls meta actions progress volume";/);
@@ -252,7 +253,7 @@ test('the player bar is one row: no status line under the buttons, and a lower b
 });
 
 test('even 8 px gaps between the bar controls; Record and EQ keep fixed widths', async () => {
-  const css = (await read('src/styles/base.css')).replace(/\r\n/g, '\n');
+  const css = (await readCss('src/styles/base.css')).replace(/\r\n/g, '\n');
   for (const selector of ['.player-controls', '.player-actions', '.player-progress']) {
     const rule = css.match(new RegExp(`\\n${selector.replace('.', '\\.')} \\{\\n  grid-area:([^}]*)\\}`))[1];
     assert.match(rule, /gap: 8px;/, selector);
@@ -276,7 +277,7 @@ test('even 8 px gaps between the bar controls; Record and EQ keep fixed widths',
 });
 
 test('the main header uses 32 px controls, even gaps, and fixed Sleep widths', async () => {
-  const css = (await read('src/styles/base.css')).replace(/\r\n/g, '\n');
+  const css = (await readCss('src/styles/base.css')).replace(/\r\n/g, '\n');
   const bar = css.match(/\n\.topbar \{([^}]*)\}/)[1];
   assert.match(bar, /--topbar-control-height: 32px;/);
   assert.match(bar, /--topbar-gap: 8px;/);
@@ -350,7 +351,7 @@ test('the Tuner bar uses 34 px controls, even gaps, and a fixed Visualizer reado
 });
 
 test('Settings, EQ and Song Log scroll inside the space above the active player bar', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const html = await read('src/index.html');
   assert.match(html, /<audio id="audio-el" hidden><\/audio>\s*<\/div>\s*<div id="modal-host">/);
   assert.match(css, /#app\.has-player \+ #modal-host \.modal-backdrop \{\s*padding-block: 10px calc\(var\(--player-h\) \+ 10px\);/);
@@ -369,7 +370,7 @@ test('Settings, EQ and Song Log scroll inside the space above the active player 
 });
 
 test('the EQ graph shows "0 dB" above its flat line, not across it', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const label = css.match(/\.eq-response > span:nth-of-type\(2\) \{([^}]*)\}/)[1];
   assert.match(label, /bottom: calc\(50% \+ 3px\);/);
   assert.doesNotMatch(label, /top:/);
@@ -379,7 +380,7 @@ test('the EQ graph shows "0 dB" above its flat line, not across it', async () =>
 test('EQ overlay contract exposes automatic, scoped, keyboard-accessible controls', async () => {
   const overlay = await read('src/lib/eq-overlay.js');
   const presets = await read('src/lib/eq-presets.js');
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(overlay, /role="dialog"[^>]*aria-modal="true"[^>]*aria-labelledby="eq-title"/);
   assert.match(overlay, /Changes apply immediately and save automatically/);
   assert.match(overlay, /data-eq-scope/);

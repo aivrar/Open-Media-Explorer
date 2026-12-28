@@ -10,7 +10,7 @@ import { loudnessFields } from './computer-levelling.js';
 import { cueTimingFields } from './cue-sheet.js';
 import { makeItem } from './item-model.js';
 import { applyComputerMoves, findBookResumeByFileIds, partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
-import { getCurrentItem, playItem, showComputerSelectionMessage, stopComputerQueueAfterSkip } from './player.js';
+import { playerActions } from './player-actions.js';
 import { emit, getState } from './state.js';
 
 export const COMPUTER_OFFLINE_TOOLTIP = 'The folder is not connected.';
@@ -24,7 +24,7 @@ export function isComputerFolderRefusal(error) {
 }
 
 export function reportOfflineComputerFolder() {
-  return showComputerSelectionMessage(OFFLINE_MESSAGE);
+  return playerActions?.showComputerSelectionMessage(OFFLINE_MESSAGE) ?? false;
 }
 
 const FILE_PART = 'file';
@@ -611,7 +611,7 @@ const computerRefusalMessages = new Map([
 ]);
 
 export function reportMissingComputerFile() {
-  return showComputerSelectionMessage(computerOpenMessage({ code: 'COMPUTER_FILE_GONE' }));
+  return playerActions?.showComputerSelectionMessage(computerOpenMessage({ code: 'COMPUTER_FILE_GONE' })) ?? false;
 }
 
 export function computerOpenMessage(error, selectionTitle) {
@@ -838,13 +838,13 @@ function playQueuedEntry(selection, { startAt, prepared, automatic = false, navi
 }
 
 export async function playComputerEntries(entries, startIndex, {
-  shuffle, play = playItem, random = Math.random, startAt, bookKey, tunerOrigin, scope,
+  shuffle, play = playerActions?.playItem, random = Math.random, startAt, bookKey, tunerOrigin, scope,
   onSelectionRefusal = pendingSelectionRefusal,
 } = {}) {
   const chosen = entries[startIndex];
   if (!chosen) return;
   if (chosen.error) {
-    const handled = showComputerSelectionMessage(chosen.error);
+    const handled = playerActions?.showComputerSelectionMessage(chosen.error);
     onSelectionRefusal?.({ message: chosen.error, error: chosen.error, disconnected: isComputerFolderRefusal(chosen.error) });
     if (!handled) {
       return play(makeComputerItem(chosen), { computerRowError: chosen.error });
@@ -870,7 +870,7 @@ export async function playComputerEntries(entries, startIndex, {
 export function moveComputerQueue(offset, { automatic = false, prepared } = {}) {
   if (!queue?.entries[queue.index + offset]) return;
   cancelComputerAdvance();
-  return playNextComputerQueueEntry(queue, { offset, automatic, skipped: false }, prepared) ?? stopComputerQueueAfterSkip();
+  return playNextComputerQueueEntry(queue, { offset, automatic, skipped: false }, prepared) ?? playerActions?.stopComputerQueueAfterSkip();
 }
 
 export function playNextComputerQueueEntry(selection, navigation, prepared) {
@@ -1005,7 +1005,7 @@ export function createComputerResume(item, kind, reportedDuration) {
   const bookIndex = bookQueue?.index;
   const bookKey = () => {
     if (bookQueue) return bookQueue.bookKey;
-    const current = getCurrentItem();
+    const current = playerActions?.getCurrentItem();
     return current?.id === item.id ? current._extra?.computer?.bookKey ?? itemBookKey : itemBookKey;
   };
   const bookmarkId = () => book ? bookResumeId(bookKey()) : item.id;

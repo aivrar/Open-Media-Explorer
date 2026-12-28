@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -650,7 +651,7 @@ test('Settings places the accessible pack dialog and file picker beside Backup',
   assert.match(progress, /role="timer" data-pack-elapsed/);
   assert.match(progress, /role="progressbar" aria-labelledby="pack-progress-title"/);
   assert.match(settings, /class="pack-dialog-fields"[\s\S]*?pack-token-warning[^>]*>[^<]*<\/span>\s*<\/div>\s*<div class="pack-dialog-footer">/);
-  const css = read('../styles/base.css');
+  const css = readCssSync('src/styles/base.css');
   assert.match(css, /#pack-settings-status:not\(\[data-state="busy"\]\) :is\(\.pack-spinner, \.pack-progress-track\) \{ display: none/);
   assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.pack-spinner \{ animation: pack-spin/);
   assert.match(settings, /<ul data-pack-checklist/);

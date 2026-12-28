@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -743,7 +744,7 @@ test('a log entry and a starred song are different shapes: the log is never chan
 });
 
 test('the player-bar star answers over 24 x 24 px while it takes 18 px of the song line', async () => {
-  const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = await readCss('src/styles/base.css');
   const rule = (selector) => {
     const at = css.indexOf(`${selector} {`);
     assert.ok(at >= 0, selector);

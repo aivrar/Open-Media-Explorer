@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -107,7 +108,7 @@ test('the Psychedelia Studio link and "What this means" use the app link color',
   const credits = await read('src/modes/about-credits.js');
   assert.match(credits, /const intro = el\('p'\);[\s\S]*link\(PSYCHEDELIA_URL, origin\)/);
   assert.match(credits, /el\('section', 'about-section about-credits'\)/);
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   assert.equal(rule(base, '.modal-body .description a').trim(), 'color: var(--accent);');
   assert.match(base, /\.tool-disclosure a \{ color: var\(--accent\); \}/);
   const settings = await read('src/lib/settings.js');
@@ -116,7 +117,7 @@ test('the Psychedelia Studio link and "What this means" use the app link color',
 });
 
 test('the local port line in Settings has the size and color of the other descriptions', async () => {
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   const row = rule(base, '.row .description');
   const own = rule(base, '.modal-body p.description');
   assert.equal(px(own, 'font-size'), px(row, 'font-size'));

@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -2443,7 +2444,7 @@ function cssRules(text) {
 
 test('the top bar: a tab name never wraps, and from 967 px the seven tabs fit or scroll, with the sleep timer counting down', async () => {
   const sheets = await Promise.all(['base', 'now-playing', 'library', 'tuner', 'computer', 'browser', 'about']
-    .map((name) => read(`src/styles/${name}.css`)));
+    .map((name) => readCss(`src/styles/${name}.css`)));
   const rules = sheets.flatMap(cssRules);
   const targetsTab = (selector) => /\.mode-btn(?![\w-])[^\s>+~]*$/.test(selector);
   const tabRules = rules.filter((rule) => rule.selectors.some(targetsTab));
@@ -2532,7 +2533,7 @@ function themeVar(css, theme, name) {
 }
 
 test('text over the blurred picture reads at 4.5:1 or better in every theme, 7:1 for dark text on a light theme, over any picture', async () => {
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   const css = await read('src/styles/now-playing.css');
   // The text sits on a plate of the theme's background whenever anything
   // (cover, tint, Visualizer) is drawn behind the tab; the veil only helps.
@@ -2855,7 +2856,7 @@ test('the meter styles load with the tab, as their own file, and stay out of the
   assert.match(css, /forced-colors: active/);
   assert.doesNotMatch(css, /!important/);
   for (const shared of ['src/styles/now-playing.css', 'src/styles/base.css']) {
-    assert.doesNotMatch(await read(shared), /np-meter-stylizer|np-ms-/, `${shared} is not where these live`);
+    assert.doesNotMatch(await readCss(shared), /np-meter-stylizer|np-ms-/, `${shared} is not where these live`);
   }
 });
 

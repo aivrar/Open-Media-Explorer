@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import { bindPlayerBarFit } from '../src/lib/player-bar-fit.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,7 +58,7 @@ test('the live footer refits at each boundary and after content changes', t => {
 });
 
 test('Shuffle keeps its compact width and the bar refits when the scope label changes', async t => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /\.player-shuffle \{\s*width: 32px;/);
   assert.match(css, /content: attr\(data-shuffle-scope-label\)/);
   const bar = new FakeElement('player-bar', 'footer');
@@ -112,13 +113,13 @@ test('Computer track buttons compact before other footer controls', async (t) =>
   assert.equal(bar.dataset.fit, 'meter');
 
   const html = await read('src/index.html');
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(html, /id="player-picture"[^>]*>[\s\S]*?id="player-subtitles"[^>]*title="Subtitles \(C\)"[\s\S]*?id="player-audio"[^>]*title="Audio"/);
   assert.match(css, /@media \(max-width: 1024px\) \{\s*\.player-bar \.player-track-button \{ width: 36px; padding: 0; \}\s*\.player-bar \.player-track-button span \{ display: none; \}/);
 });
 
 test('one-row measurement uses the visible buttons, gaps and title floor', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /#player-bar\[data-measuring\] \{\s*width: max-content;\s*grid-template-columns: max-content var\(--player-meta-min\) repeat\(3, max-content\)/);
   assert.match(css, /grid-template-columns: auto minmax\(var\(--player-meta-min\), 1\.4fr\) auto minmax\(max-content, 1fr\) auto/);
   assert.match(css, /\.player-bar \{\s*--player-meta-min: 160px;/);
@@ -143,7 +144,7 @@ test('one-row measurement uses the visible buttons, gaps and title floor', async
 
 test('resume choices occupy the title slot in either player grid', async () => {
   const html = await read('src/index.html');
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(html, /class="player-text">\s*<div id="player-title"[^>]*><\/div>\s*<div id="player-resume-actions"[^>]*hidden>[\s\S]*?id="player-resume-part"[\s\S]*?id="player-start-over"[\s\S]*?class="player-source-row"/);
   assert.match(css, /\.player-text:has\([^{}]*\[hidden\][^{}]*\) > \.player-title \{ display: none; \}/);
   assert.doesNotMatch(css, /\.player-resume-actions\s*\{[^}]*grid-column:/);
@@ -170,7 +171,7 @@ test('the same footer groups fill the one-row and stacked layouts', async () => 
 });
 
 test('Clear cache keeps its full label in Settings', async () => {
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   assert.match(base, /\.modal\[aria-labelledby="settings-title"\] \.btn \{[^}]*white-space: nowrap;/);
   assert.match(base, /\.modal\[aria-labelledby="settings-title"\] \[data-act="clear-cache"\] \{ min-inline-size: max-content; \}/);
 });

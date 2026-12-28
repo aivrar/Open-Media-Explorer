@@ -1,3 +1,4 @@
+import { readPlayerSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -1191,7 +1192,7 @@ test('after a seek the stall watchdog watches again from where the playhead land
 });
 
 test('player wiring: failures, cancellation and lifecycle hooks go through the reconnect tier', { timeout: TEST_TIMEOUT_MS }, () => {
-  const source = readFileSync(new URL('../src/lib/player.js', import.meta.url), 'utf8');
+  const source = readPlayerSourceSync();
   assert.match(source, /onTerminal: \(message\) => failPlayback\(message, \{ showNext: true \}\)/);
   assert.match(source, /failPlayback\('DASH playback failed\.', \{ showNext: true \}\)/);
   assert.match(source, /failPlayback\('Playback error'\);/);

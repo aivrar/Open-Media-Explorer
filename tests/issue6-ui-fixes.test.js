@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -174,18 +175,18 @@ test('Issue 6: the Apply to list no longer takes focus when Picture opens, and p
   assert.doesNotMatch(html, /id="picture-scope"[^>]*autofocus/);
   assert.match(html, /id="picture-panel"[^>]*tabindex="-1" autofocus/);
   assert.match(html, /id="player-picture"[^>]*popovertarget="picture-panel"/);
-  assert.match(read('styles/base.css'), /\.picture-panel\.is-placing \{ visibility: hidden; \}/);
+  assert.match(readCssSync('src/styles/base.css'), /\.picture-panel\.is-placing \{ visibility: hidden; \}/);
 });
 
 test('Issue 6: clickable buttons never scale or shift their hit-box on :active', () => {
   for (const file of ['styles/base.css', 'styles/library.css', 'styles/browser.css']) {
-    const css = read(file);
+    const css = readCssSync('src/' + file);
     for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (!selectors.includes(':active')) continue;
       assert.doesNotMatch(body, /\btransform\s*:/, `${file}: ${selectors.trim()} must not transform on :active`);
     }
   }
-  const base = read('styles/base.css');
+  const base = readCssSync('src/styles/base.css');
   assert.match(base, /\.player-picture:active[\s\S]*?filter: brightness\(0\.92\);/);
   assert.doesNotMatch(base, /\.player-picture:active[^{]*\{[^}]*transform:/);
 });
@@ -568,7 +569,7 @@ test('Issue 6: the dial itself still tunes, so the harness can see a tune', () =
 // ---- Player bar popovers & capture error scrolling ----
 
 test('Issue 6: track menus use generous sizing, row dividers, and numbered audio columns', () => {
-  const css = read('styles/base.css');
+  const css = readCssSync('src/styles/base.css');
   assert.match(css, /\.player-track-menu \{[^}]*max-height: min\(68vh, calc\(100vh - var\(--player-h\) - 20px\)\);/);
   assert.match(css, /#player-audio-menu \{[^}]*min-width: 220px;[^}]*max-width: min\(440px, calc\(100vw - 24px\)\);/);
   assert.match(css, /\.player-track-menu button \+ button \{[^}]*border-top: 1px solid /);
@@ -577,7 +578,7 @@ test('Issue 6: track menus use generous sizing, row dividers, and numbered audio
 });
 
 test('Issue 6: overflowing capture error text scrolls smoothly, pauses on hover, and respects reduced motion', () => {
-  const css = read('styles/base.css');
+  const css = readCssSync('src/styles/base.css');
   assert.match(css, /\.player-capture-status\.is-overflowing #player-capture-status-text \{[^}]*animation: capture-status-scroll var\(--overflow-duration, 8s\) linear infinite;/);
   assert.match(css, /\.player-capture-status\.is-overflowing:is\(:hover, :focus-within\) #player-capture-status-text \{[^}]*animation-play-state: paused;/);
   assert.match(css, /@keyframes capture-status-scroll \{[\s\S]*?var\(--overflow-px, 0px\)/);
@@ -755,7 +756,7 @@ test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round 
   assert.match(pillCustom, /object-fit: contain;/);
   assert.match(pillCustom, /background: transparent;/);
 
-  const base = read('styles/base.css');
+  const base = readCssSync('src/styles/base.css');
   const playerBox = base.split('\n.player-art-box {')[1]?.split('}')[0];
   const playerArt = base.split('\n#player-art {')[1]?.split('}')[0];
   const playerCustom = base.split('\n#player-art.is-station-image {')[1]?.split('}')[0];

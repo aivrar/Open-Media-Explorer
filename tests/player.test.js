@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -1099,8 +1100,7 @@ function assertPlaying(elements, expected) {
 }
 
 test('the player and dock share a drawer transition only when motion is allowed', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /#app:not\(\.has-player\):not\(\.player-collapsed\) \{ --player-h: 0px;/);
   assert.match(css, /#app:not\(\.has-player\) #player-bar \{[^}]*translateY\(100%\)[^}]*pointer-events: none/);
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*#app \{ transition: --player-h 380ms[^}]*\}\s*#player-bar \{[^}]*transform 380ms/);

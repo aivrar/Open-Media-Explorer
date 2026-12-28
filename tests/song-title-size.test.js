@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -28,7 +29,7 @@ function clampAt(value, width) {
 const fontSize = (body) => body.match(/font-size: ([^;]+);/)[1];
 
 test('the song in the player bar is larger than the old source line and grows with the window', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const song = rule(css, '.player-source.is-song');
   const title = rule(css, '.player-title');
   assert.equal(fontSize(rule(css, '.player-source')), '12px', 'the plain source line is unchanged');
@@ -47,7 +48,7 @@ test('the song in the player bar is larger than the old source line and grows wi
 });
 
 test('the player title hitbox shrink-wraps the text for locate and Browser playback', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const title = rule(css, '.player-title');
   assert.match(title, /align-self: flex-start;/);
   assert.match(title, /max-width: 100%;/);
@@ -56,7 +57,7 @@ test('the player title hitbox shrink-wraps the text for locate and Browser playb
 });
 
 test('a long song or station name still ends in an ellipsis', async () => {
-  const [css, tunerCss] = await Promise.all([read('src/styles/base.css'), read('src/styles/tuner.css')]);
+  const [css, tunerCss] = await Promise.all([readCss('src/styles/base.css'), read('src/styles/tuner.css')]);
   assert.match(rule(tunerCss, '.tuner-frequency .station-name'), /-webkit-line-clamp: 2;/);
   for (const body of [rule(css, '.player-title'), rule(css, '.player-source')]) {
     assert.match(body, /white-space: nowrap;/);

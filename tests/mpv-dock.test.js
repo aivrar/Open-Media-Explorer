@@ -1,6 +1,6 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { makeComputerItem } from '../src/lib/computer-play.js';
 import { initEqQuickMenu } from '../src/lib/eq-quick-menu.js';
 import { normalizeMpvBounds, refreshMpvStatus } from '../src/lib/mpv-client.js';
@@ -182,7 +182,7 @@ test('embedded MPV dock and native surface', async t => {
     status = { video_ready: false, width: 720, height: 576 };
     await poll();
     assert.deepEqual(ratios, [4 / 3], 'temporary loss of output does not resize the dock');
-    const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+    const css = readCssSync('src/styles/base.css');
     assert.doesNotMatch(css, /is-mpv \.video-veil\s*\{[^}]*display:\s*none/);
   });
 

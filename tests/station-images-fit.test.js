@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -34,7 +35,7 @@ function rule(css, selector) {
 }
 
 test('every view shows a station picture whole and centred, and remote artwork as before', async () => {
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   const library = await read('src/styles/library.css');
   const nowPlaying = await read('src/styles/now-playing.css');
   assert.equal(STATION_IMAGE_CLASS, 'is-station-image');
@@ -451,7 +452,7 @@ test('player bar: a station picture is shown whole, remote artwork keeps its own
 });
 
 test('player bar: a radio or TV logo is shown whole in the square, other artwork fills it', async (t) => {
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   const logo = rule(base, '#player-art.is-logo');
   assert.match(logo, /object-fit: contain;/);
   // On the plain surface #player-art already has, except on the light themes, which set

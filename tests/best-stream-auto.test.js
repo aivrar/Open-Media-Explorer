@@ -1,3 +1,4 @@
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -271,7 +272,7 @@ test('Listed streams and Off: no lookup, no probe, nothing scheduled or offered'
     }
     assert.equal(verifiedStreamFor({ ...station(), source: 'playlist', id: 'playlist:x' }, AUTO, T), null);
   });
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.doesNotMatch(player, /betterStationStreams|probeStreams/);
 });
 
@@ -352,7 +353,7 @@ test('pause, stop or another station abort a check on its way; its result is dro
     assert.equal(stations.own?.pending, undefined, 'nothing remembered for an ended session');
     assert.equal(storedVerification('own', T), null);
   });
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.match(player, /const pausedNow = \(\) => \{\s*\/\/[^\n]*\n\s*cancelScheduledCheck\(\);/);
   const auto = await read('src/lib/best-stream-auto.js');
   assert.match(auto, /addEventListener\('pagehide', cancelScheduledCheck\)/);

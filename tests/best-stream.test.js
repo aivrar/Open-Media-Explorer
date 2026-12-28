@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -84,7 +86,7 @@ test('one setting with three choices: Off, Listed streams (the default) and Auto
   assert.match(hint, /\$\{BEST_STREAM_MODES\.map\(\(id\) => `<li><strong>\$\{BEST_STREAM_MODE_LABELS\[id\]\}<\/strong>: \$\{BEST_STREAM_DESCRIPTIONS\[id\]\}<\/li>`\)/);
   assert.match(content, /\$\{BEST_STREAM_MODES\.map\(\(id\) => `<option value="\$\{id\}">\$\{BEST_STREAM_MODE_LABELS\[id\]\}<\/option>`\)/);
   assert.doesNotMatch(content, /bestStreamRadio|as in earlier versions/);
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /#settings-best-stream-hint ul \{ margin: 3px 0 0; padding-inline-start: 16px; \}/);
   assert.match(css, /#settings-best-stream-hint li \+ li \{ margin-top: 3px; \}/);
   assert.deepEqual(Object.values(BEST_STREAM_MODE_LABELS), ['Off', 'Listed streams', 'Auto (verified)']);
@@ -94,7 +96,7 @@ test('one setting with three choices: Off, Listed streams (the default) and Auto
 });
 
 test('the player never looks anything up before a start; it offers only a stream verified before', async () => {
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.match(player, /refreshStreamCandidates\(item, \{ signal: connectionController\.signal \}\)/);
   assert.doesNotMatch(player, /betterStationStreams|probeStreams|verifyStation/);
   assert.match(player, /const verified = partPlayback \|\| addresses\.ordered \? null : verifiedStreamFor\(item, getState\(\)\.settings\);/);

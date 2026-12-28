@@ -1,3 +1,4 @@
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -82,7 +83,7 @@ test('playing an item that needs the removed adapter fails with one plain line',
 
   // The player shows that line for an item that needs resolving, and treats a
   // failed candidate refresh as harmless when the item has its own stream URL.
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.match(player, /const mod = await loadAdapter\(item\.source\);[\s\S]*?catch \(err\) \{[\s\S]*?resolveMessage = resolveFailureMessage\(err\);/);
   assert.match(player, /showBrokenState\(resolveMessage \|\| 'No stream URL'\)/);
   assert.match(player, /refreshStreamCandidates[\s\S]*?catch \(error\) \{\s*if \(error\?\.name === 'AbortError'\) throw error;\s*\/\/ The saved URL is still worth one bounded attempt\./);

@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -829,7 +830,7 @@ test('wide waveform CSS and HTML link preserve hygiene, full-width stability, vi
   // #video-dock lifts vertically above .np-wide-waveform via --player-h (normal, stacked, and collapsed bar).
   assert.match(css, /#app\[data-wide-waveform="true"\] #video-dock:not\(:fullscreen\) \{[^}]*bottom: calc\(var\(--player-h\) \+ var\(--wide-waveform-dock-offset\) \+ var\(--video-gap\)\);/);
   // Hover card renders above #video-dock (z-index: 20) in fixed viewport layer.
-  const baseCss = await read('src/styles/base.css');
+  const baseCss = await readCss('src/styles/base.css');
   const dockZ = Number(baseCss.match(/\.video-dock \{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
   const cardZ = Number(css.match(/\.waveform-hover-card \{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
   assert.ok(cardZ > dockZ, `hover card z-index (${cardZ}) must exceed #video-dock z-index (${dockZ})`);

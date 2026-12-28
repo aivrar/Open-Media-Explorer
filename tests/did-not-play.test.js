@@ -1,3 +1,4 @@
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -1129,7 +1130,7 @@ test('a failure left undecided for two minutes is dropped; a later play does not
 });
 
 test('the player reports every start result through one place', async () => {
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.match(player, /const startOutcome = createStartOutcome\(\{ limitMs: START_FAILOVER_MS, handingOver: \(\) => startWatch\.active \}\);/);
   assert.match(player, /startOutcome\.begin\(item\?\.id\);/);
   assert.match(player, /startOutcome\.streamSetUp\(item\.id\);\s*if \(relayWasProbed\(relay\)\) startOutcome\.answered\(item\.id\);/);

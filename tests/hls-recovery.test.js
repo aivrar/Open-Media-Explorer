@@ -1,6 +1,6 @@
+import { readPlayerSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import {
   createHlsRecoveryController, hlsPlaybackConfig,
@@ -307,7 +307,7 @@ test('HLS progress heartbeat restarts a silent freeze and is disabled while paus
 });
 
 test('the player delegates the HLS size cap and step-down before it starts loading', () => {
-  const source = readFileSync(new URL('../src/lib/player.js', import.meta.url), 'utf8');
+  const source = readPlayerSourceSync();
   assert.match(source, /selectLowerRendition: qualitySource\.lower/);
   assert.match(source, /fallBackToAuto: \(\) => videoQuality\?\.fallBack\(qualitySource\)/);
   assert.match(source, /refreshLevels\(\);\s*instance\.startLoad\(-1\)/);

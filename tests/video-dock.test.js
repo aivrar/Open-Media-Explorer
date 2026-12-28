@@ -1,10 +1,12 @@
+import { readCssSync } from './helpers/read-css.js';
+import { readPlayerSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 test('floating frame and overlays share one height-limited intrinsic width at either video size', () => {
   const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
-  const css = read('src/styles/base.css');
+  const css = readCssSync('src/styles/base.css');
   const dock = css.match(/\.video-dock \{([^}]*)\}/)[1];
   const video = css.match(/\.video-dock video \{([^}]*)\}/)[1];
   assert.match(dock, /width: var\(--video-w\)/);
@@ -12,7 +14,7 @@ test('floating frame and overlays share one height-limited intrinsic width at ei
   assert.match(video, /width: 100%;\s*height: auto;\s*max-height: var\(--dock-height-limit\)/);
   assert.match(dock, /border-radius: 10px;\s*overflow: clip/);
   assert.doesNotMatch(dock + video, /box-shadow:/);
-  const player = read('src/lib/player.js');
+  const player = readPlayerSourceSync();
   assert.match(player, /applyPictureAspect\(videoWidth \/ videoHeight\)/);
   assert.match(player, /setProperty\?\.\('--picture-ratio', String\(ratio\)\)/);
   const nativeDock = css.match(/\.is-mpv \.video-dock:not\(:fullscreen\) \{([^}]*)\}/)[1];
@@ -81,7 +83,7 @@ test('position button cycles, previews, cancels and commits drag without a secon
 });
 
 test('all floating positions share sizing and leave the panes full height', () => {
-  const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/base.css');
   const library = readFileSync(new URL('../src/styles/library.css', import.meta.url), 'utf8');
   assert.equal(css.match(/--video-w: min\(calc\(100vw - 32px\), clamp/g).length, 2);
   for (const [, selector, body] of (css + library).matchAll(/([^{}]+)\{([^}]+)\}/g)) {

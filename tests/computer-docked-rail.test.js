@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -1307,7 +1308,7 @@ test('the docked video and rail share one right edge and width in Computer CSS',
 });
 
 test('Computer and Tuner windowed dock rules cannot constrain fullscreen geometry', () => {
-  const base = read('src/styles/base.css');
+  const base = readCssSync('src/styles/base.css');
   assert.match(base, /#video-dock:fullscreen \{[^}]*position: fixed;[^}]*inset: 0;[^}]*width: 100%;[^}]*height: 100%;[^}]*max-width: none;/);
   for (const path of ['src/styles/computer.css', 'src/styles/tuner.css']) {
     const css = read(path);

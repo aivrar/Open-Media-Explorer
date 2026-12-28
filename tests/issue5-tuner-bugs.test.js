@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -22,7 +24,7 @@ test('radio and audio items do not get the video square until a picture arrives'
 });
 
 test('the player shows the square from the stream itself, never hides a TV picture', async () => {
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   assert.match(player, /showVideo\(expectsPicture\(item\) \|\| hasPicture\(elements\.video\)\);/);
   assert.match(player, /if \(pictureStream && hasPicture\(elements\.video\)\) showVideo\(true\);/);
   assert.match(player, /addEventListener\?\.\('loadedmetadata', syncVideoPicture\)/);
@@ -128,6 +130,6 @@ test('a drop goes through the Library import and lands on My Playlists', async (
   const controls = await read('src/modes/library/personal-controls.js');
   // The button and the drop share one import path (same confirm, same messages).
   assert.match(controls, /file\.addEventListener\('change', \(\) => \{[\s\S]*?importLocal\(selected\);/);
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css.match(/\.drop-hint \{[^}]*\}/)[0], /pointer-events: none;/);
 });

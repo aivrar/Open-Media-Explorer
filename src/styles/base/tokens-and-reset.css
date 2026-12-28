@@ -1,0 +1,142 @@
+/* World Media - base styles. Theme via CSS custom properties. */
+
+.persistence-notice {
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  width: min(680px, calc(100vw - 32px));
+  padding: 14px 18px;
+  border: 2px solid var(--warm);
+  border-radius: 10px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  box-shadow: 0 4px 24px #0006;
+  font-size: 14px;
+}
+.persistence-notice[hidden] { display: none; }
+
+.favorite-undo-toast {
+  position: fixed;
+  bottom: calc(var(--player-h, 74px) + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10001;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  font-size: 13px;
+}
+body.has-favorite-selection .favorite-undo-toast {
+  bottom: calc(var(--player-h, 74px) + 68px);
+}
+.favorite-undo-toast[hidden] { display: none; }
+.favorite-undo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.favorite-undo-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.favorite-undo-close {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--text-mute);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.favorite-undo-close:hover {
+  color: var(--text);
+  background: var(--bg-elev-3);
+}
+
+/* Shown while a file is dragged over the window (see lib/playlist-drop.js).
+   pointer-events stay off so it never becomes the drag target itself. */
+.drop-hint {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+.drop-hint.is-rejected { border-color: var(--danger); }
+.drop-hint[hidden] { display: none; }
+
+:root {
+  color-scheme: light dark;
+  --bg: #090b0f;
+  --bg-elev-1: #11151b;
+  --bg-elev-2: #171c24;
+  --bg-elev-3: #202733;
+  --border: #252c37;
+  --border-strong: #394352;
+  --text: #f1f4f7;
+  --text-dim: #aab3bf;
+  --text-mute: #8994a2;
+  --accent: #5eead4;
+  --accent-soft: rgba(94, 234, 212, 0.13);
+  --accent-strong: #99f6e4;
+  --accent-deep: #126d66;
+  --accent-contrast: #001311;
+  --chrome: #11151b;
+  --warm: #f6b44b;
+  --pack-ok: #82e7b2;
+  --pack-warn: #ffcf79;
+  --pack-skipped: #ffaaaa;
+  --danger: #f04848;
+  /* Source hues are decorative identifiers only; every use also includes a
+     text label/status. Light/system-light overrides keep the small marks
+     visible on pale surfaces without changing source identity. */
+  --source-radio-browser: #64b5f6;
+  --source-iptv-org: #ff6b6b;
+  --source-internet-archive: #ffb74d;
+  --source-nasa: #ce75e8;
+  --source-wikimedia: #4dd0c8;
+  --source-librivox: #a78bfa;
+  --source-media-ccc: #f4d35e;
+  --source-gpodder: #7bd88f;
+  --source-peertube: #f472b6;
+  --source-owncast: #a3e635;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --shadow-2: 0 18px 48px rgba(0, 0, 0, 0.36);
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --topbar-h: 56px;
+  /* The player bar: one 56 px row, 8 px above and below, and its 1 px top
+     border (73 px), with 1 px to spare. */
+  --player-h: 74px;
+  /* Floating video: 320 px wide on a 1080p-wide window, growing in step with
+     wider windows (640 px at 4K) so it covers the same share of the screen. */
+  --video-w: min(calc(100vw - 32px), clamp(320px, calc(100vw / 6), 640px));
+  --video-gap: 8px;
+  --video-clearance: 0px;
+}

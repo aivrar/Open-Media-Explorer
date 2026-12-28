@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -175,7 +176,7 @@ test('central policy overrides caller options and IPTV reveals cached ratings wi
 });
 
 test('all source colors are unique and clear the 3:1 non-text contrast gate in dark and light palettes', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const dark = cssBlock(css, ':root');
   const light = cssBlock(css, ":root[data-theme='light']");
   const darkSurface = cssVariable(dark, 'bg-elev-1');
@@ -198,7 +199,7 @@ test('all source colors are unique and clear the 3:1 non-text contrast gate in d
 
 test('minimum-width/player/detail layout and keyboard/status contracts remain connected', async () => {
   const [base, library, sidebar, shell] = await Promise.all([
-    read('src/styles/base.css'),
+    readCss('src/styles/base.css'),
     read('src/styles/library.css'),
     read('src/modes/library/sidebar.js'),
     read('src/modes/library/shell.js'),

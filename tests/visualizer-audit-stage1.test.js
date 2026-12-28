@@ -1,3 +1,4 @@
+import { readPlayerSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -451,7 +452,7 @@ test('4. the visualizerAudioTap setting: pre by default, post kept, junk back to
   assert.equal(normalizeSettings({ visualizerAudioTap: 'post' }).visualizerAudioTap, 'post', 'kept in the saved settings');
   assert.equal(normalizeSettings({}).visualizerAudioTap, 'pre');
   // The player sets the engine's mode from the setting right before it asks for the tap.
-  const player = read('src/lib/player.js');
+  const player = readPlayerSourceSync();
   assert.match(player, /audioEngine\.setVisualTapMode\(normalizeVisualizerAudioTap\(getState\(\)\.settings\?\.visualizerAudioTap\)\);\r?\n\s*return audioEngine\.visualTapFor\(el\);/);
 });
 
@@ -828,6 +829,6 @@ test('hardening: frameAudible rejects NaN/Infinity rms; loop and shows handle cl
   shows.destroy();
 
   // player.js wires visualizerAudioTap live on settings-change as well as in getAnalyser.
-  const player = read('src/lib/player.js');
+  const player = readPlayerSourceSync();
   assert.match(player, /subscribe\('settings-change', \(settings\) => \{\r?\n\s*audioEngine\.setVisualTapMode\(normalizeVisualizerAudioTap\(settings\?\.visualizerAudioTap\)\);/);
 });

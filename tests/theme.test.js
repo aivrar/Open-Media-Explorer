@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -51,7 +52,7 @@ test('theme application updates the root immediately and system removes the over
 
 
 test('every color theme defines a complete CSS palette and System has a light override', async () => {
-  const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = await readCss('src/styles/base.css');
   for (const id of THEME_IDS.filter((theme) => !['system', 'dark'].includes(theme))) {
     const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const match = css.match(new RegExp(`:root\\[data-theme='${escaped}'\\]\\s*\\{([^}]*)\\}`, 's'));
@@ -82,7 +83,7 @@ function contrast(a, b) {
 }
 
 test('the seek and volume controls stand out from the player bar in the light palettes (3:1)', async () => {
-  const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = await readCss('src/styles/base.css');
   const token = (block, name) => block.match(new RegExp(`${name}: (#[0-9a-f]{6});`))?.[1];
   const light = css.match(/:root\[data-theme='light'\]\s*\{([^}]*)\}/s)[1];
   const system = css.match(/@media \(prefers-color-scheme: light\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]*)\}/s)[1];
@@ -104,7 +105,7 @@ test('the seek and volume controls stand out from the player bar in the light pa
 
 
 test('Computer search shortcuts have visible boundaries and focus in light and forced colors', async () => {
-  const base = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const base = await readCss('src/styles/base.css');
   const css = await readFile(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
   const rule = css.match(/\.computer-search-jump \{([^}]*)\}/s)[1];
   const focus = css.match(/\.computer-search-jump:focus-visible \{([^}]*)\}/s)[1];

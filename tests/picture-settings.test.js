@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -462,7 +463,7 @@ test('channel values survive removal from one list, are pruned on the last remov
 
 test('the Picture controls are labelled, and live CSS hides only the three timeline controls', async () => {
   const html = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = await readCss('src/styles/base.css');
   assert.match(html, /id="player-picture-slot" class="player-picture-slot" inert>\s*<button[^>]* popovertarget="picture-panel">\s*<span class="player-picture-label">Picture<\/span>\s*<span id="player-picture-state" class="player-picture-state">Default<\/span>\s*<\/button>/);
   assert.match(css, /\.player-picture-slot \{ display: flex; flex: none; \}/);
   assert.match(css, /\.player-picture \{\s*width: 68px;/);
@@ -489,7 +490,7 @@ test('the Picture controls are labelled, and live CSS hides only the three timel
 
 test('native controls use a short scrim and keep the play and fullscreen buttons shadow-free', async () => {
   const html = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = await readCss('src/styles/base.css');
   assert.match(html, /<video id="video-el"[^>]*\scontrols\b/);
   assert.match(css, /#video-el::-webkit-media-controls-panel \{[^}]*rgb\(0 0 0 \/ 55%\), transparent 48px/);
   // Full screen is the dock's (#video-dock), so the video's scrim follows it there.

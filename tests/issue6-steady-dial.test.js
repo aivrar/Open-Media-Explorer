@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -36,7 +37,7 @@ test('the dial is still sized from its stage, which the other rows no longer cha
   assert.match(block(css, '.tuner-frequency'), /position: absolute;/);
   assert.match(block(css, '.tuner-frequency .station-name'), /-webkit-line-clamp: 2;[\s\S]*overflow: hidden;/);
   // The player bar's row is a fixed height, so a song title cannot move it.
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   assert.match(base, /#app\.has-player \{\s+grid-template-rows: auto minmax\(0, 1fr\) var\(--player-h\);/);
 });
 
@@ -52,7 +53,7 @@ test('the stage spans both animated rows and reserves the same floor as both doc
   assert.match(dock, /bottom: anchor\(bottom,/);
   assert.match(block(css, '.tuner-picture-slot'), /anchor-name: --tuner-picture;/);
   assert.doesNotMatch(dock, /transition:[^;]*\b(?:bottom|left|width|height)\b/);
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   const mpv = block(base, '#app.has-video.is-mpv #view-host[data-mode="tuner"] ~ .video-dock:not(:fullscreen)');
   assert.match(mpv, /bottom: calc\(var\(--tuner-drawer-h\) \+ var\(--tuner-picture-bottom\) \+ max\(/);
   assert.match(mpv, /bottom: calc\(anchor\(bottom,/);

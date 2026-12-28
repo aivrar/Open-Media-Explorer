@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import { getEventListeners } from 'node:events';
 import assert from 'node:assert/strict';
@@ -207,7 +208,7 @@ test('Issue #10: the playlist view fills the Computer column instead of one row'
 test('Issue #10: an active playlist pill count inherits the chip text color', async () => {
   const css = await read('src/styles/computer.css');
   const library = await read('src/styles/library.css');
-  const base = await read('src/styles/base.css');
+  const base = await readCss('src/styles/base.css');
   assert.match(css, /\.computer-playlist-pill \.computer-playlist-count\s*\{\s*color:\s*inherit;/);
   assert.match(css, /\.computer-playlist-header \.computer-playlist-count\s*\{\s*color:\s*var\(--text-dim\);/);
   const shared = css.match(/\.computer-playlist-pill \.computer-playlist-count,\s*\.computer-playlist-header \.computer-playlist-count\s*\{[^}]*\}/);

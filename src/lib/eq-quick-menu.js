@@ -12,7 +12,7 @@ import {
 import { assignEqPin, clearEqPin, hasStationEqPin, resolveEqPin } from './eq-station-pins.js';
 import { watchToastLayer } from './favorite-undo.js';
 import { carriesFiles } from './playlist-drop.js';
-import { applyCurrentEq } from './player.js';
+import { playerActions } from './player-actions.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { emit, getState, isFavorite, subscribe } from './state.js';
 
@@ -124,7 +124,7 @@ export function releaseEqControl(node) {
   if (nodeInside(node, activeMenu?.trigger)) closeEqQuickMenu();
 }
 
-export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurrentEq, target = null, resolveTarget = () => target } = {}) {
+export function openEqQuickMenu(trigger, { focus = 'active', applyEq = playerActions?.applyCurrentEq, target = null, resolveTarget = () => target } = {}) {
   if (!trigger || trigger.disabled || draggedPreset) return null;
   closeEqQuickMenu({ restoreFocus: false });
 
@@ -153,7 +153,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     saveEqState(nextEq, undefined, () => { failed = true; });
     if (failed) return false;
     scheduleProfileHandoff();
-    applyEq({ immediate: true });
+    applyEq?.({ immediate: true });
     emit('eq-user-gesture', { item });
     suppressingRefresh = true;
     try {
@@ -498,7 +498,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   return menu;
 }
 
-export function initEqQuickMenu({ button = null, applyEq = applyCurrentEq } = {}) {
+export function initEqQuickMenu({ button = null, applyEq = playerActions?.applyCurrentEq } = {}) {
   const trigger = button || globalThis.document?.getElementById?.('player-eq-quick');
   if (!trigger) {
     return {

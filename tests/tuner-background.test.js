@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -411,7 +412,7 @@ test('the dim: the stylesheet uses the designed opacity, and every theme\'s text
   assert.match(tunerCss, /\.tuner-root\.has-viz-bg > \.tuner-controls \{ background: var\(--bg-elev-1\);/);
   assert.match(tunerCss, /\.tuner-station-column \{[^}]*background: color-mix\(in srgb, var\(--bg-elev-1\) 74%, transparent\);/);
   assert.doesNotMatch(tunerCss, /backdrop-filter/);
-  const videoDock = read('src/styles/base.css').match(/\.video-dock \{([^}]*)\}/)[1];
+  const videoDock = readCssSync('src/styles/base.css').match(/\.video-dock \{([^}]*)\}/)[1];
   assert.match(videoDock, /position: absolute;/);
   assert.match(videoDock, /z-index: 20;/);
   assert.match(read('src/index.html'), /id="view-host"[\s\S]*?<\/main>[\s\S]*?id="video-dock"/);
@@ -419,7 +420,7 @@ test('the dim: the stylesheet uses the designed opacity, and every theme\'s text
   const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  const base = read('src/styles/base.css');
+  const base = readCssSync('src/styles/base.css');
   const themes = [...base.matchAll(/(:root[^{]*)\{([^}]*)\}/g)]
     .map(([, sel, body]) => [sel.trim(), Object.fromEntries([...body.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]))])
     .filter(([, v]) => v.bg && v['text-mute']);

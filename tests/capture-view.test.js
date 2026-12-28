@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -167,7 +167,7 @@ test('ignored terminal jobs permit explicit repeat and EQ indication distinguish
 });
 
 test('busy capture actions stay disabled with a neutral cursor', () => {
-  const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/base.css');
   const selectors = css.match(/\.player-action:is\(([^)]+)\)\s*\{\s*cursor: default;/)[1];
   const stopping = deriveCaptureView({ item, jobs: [job('stopping')] });
   assert.equal(stopping.state, 'stop-recording');

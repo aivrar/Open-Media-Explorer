@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -56,9 +58,9 @@ test('dialogs, player state, status announcements, reduced motion, and forced co
     read('src/lib/settings.js'),
     read('src/lib/eq-overlay.js'),
     read('src/lib/capture-ui.js'),
-    read('src/lib/player.js'),
+    readPlayerSource(),
     read('src/lib/shutdown.js'),
-    read('src/styles/base.css'),
+    readCss('src/styles/base.css'),
     read('src/styles/library.css'),
   ]);
 

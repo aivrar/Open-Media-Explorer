@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computerWindow, mountComputerWindow } from '../src/modes/computer-window.js';
@@ -280,7 +281,7 @@ test('Show in Computer is wired from the player bar to the Computer tab', async 
   assert.match(main, /bindPlayerLocate\(\{/);
   assert.match(main, /emit\('computer-locate-playing'\)/);
   assert.match(main, /setMode\('computer', \{ locate: item.id \}\)/);
-  const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/base.css');
   assert.match(css, /:is\(\.player-art-box, \.player-title\)\.is-locatable \{ cursor: pointer; \}/);
   assert.match(css, /\.player-bar\.is-browser-playing \.player-title \{\s+cursor: pointer;/);
 });

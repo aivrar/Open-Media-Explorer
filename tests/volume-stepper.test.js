@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -379,7 +381,7 @@ test('the player bar has the speaker, then up, the level and down, and no visibl
   assert.match(block, /<output id="player-volume-readout" class="volume-led" aria-live="polite" aria-label="Volume 80">80<\/output>/);
   assert.match(block, /<input id="player-volume" [^>]*hidden \/>/);
 
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   // Three digits wide whatever the level, in the app's monospace font.
   const led = css.match(/\n\.volume-led \{([^}]*)\}/)[1];
   assert.match(led, /width: 3ch;/);
@@ -411,7 +413,7 @@ test('the player bar has the speaker, then up, the level and down, and no visibl
   assert.match(css, /\.player-bar\[data-fit="stack"\] \.volume-stepper \{[^}]*flex-direction: row-reverse; height: 24px;/);
 
   // The player keeps the hidden input as the one level and shows it.
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   const sync = player.match(/function syncVolumeUi\(\) \{[\s\S]*?\n\}/)[0];
   assert.match(sync, /elements\.volReadout\.textContent = level;/);
   assert.match(sync, /elements\.volReadout\.setAttribute\('aria-label', `Volume \$\{level\}\$\{ducked\}`\);/);

@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -300,7 +301,7 @@ test('the Tuner shows the stepper in its View popover, and the Settings switch f
   assert.match(settings, /unsubscribeTunerVisualizer = subscribe\('settings-change', \(settings\) => \{\n\s+tunerVisualizerToggle\.checked = settings\.tunerVisualizerBackground === true;/);
   assert.match(settings, /function close\(\) \{[\s\S]*?unsubscribeTunerVisualizer\?\.\(\);[\s\S]*?\n {2}\}/);
   // A row of the same stepper, sized with the other Tuner controls.
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /\.volume-stepper\.is-row \{\s+flex-direction: row;/);
   // The player bar's own row rules on the stacked bar do not reach it.
   assert.doesNotMatch(css, /\n {2}\.volume-stepper \{ flex-direction: row-reverse/);

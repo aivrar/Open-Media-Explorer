@@ -1,0 +1,1092 @@
+
+.picture-panel {
+  position: fixed;
+  inset: auto auto calc(var(--player-h) + 8px) max(12px, calc(100% - var(--video-w) - 348px));
+  margin: 0;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - var(--player-h) - 20px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-2);
+  background: var(--bg-elev-1);
+  color: var(--text);
+  font-size: 13px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+}
+.picture-panel:popover-open { display: grid; }
+/* Hidden for the moment between opening and being placed beside docked video. */
+.picture-panel.is-placing { visibility: hidden; }
+.picture-panel h2, .picture-panel p { grid-column: 1 / -1; margin: 0; }
+.picture-panel h2 { font-size: 16px; }
+.picture-panel p { color: var(--text-mute); }
+.picture-panel select, .picture-panel input { width: 100%; min-width: 0; }
+.picture-panel input { margin: 0; accent-color: var(--accent); }
+.picture-mode { display: flex; flex-wrap: wrap; gap: 6px; }
+.picture-mode .chip { grid-column: auto; justify-self: auto; padding: 4px 10px; font-size: 12px; }
+.picture-slider-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 8px; }
+.picture-value { font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; color: var(--text-dim); user-select: none; }
+.picture-quality-row:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+#picture-quality-now { flex: none; color: var(--text-mute); }
+.picture-panel > button { grid-column: 1 / -1; justify-self: start; }
+.picture-panel #picture-feedback:empty { position: absolute; }
+
+/* Floating video (above the player bar). The dock has no look
+   of its own, so it takes no space while the video is hidden. */
+#app.video-large {
+  --video-w: min(calc(100vw - 32px), clamp(480px, 40vw, 1400px));
+}
+#app[data-video-clearance="reserved"],
+#app.has-video {
+  --video-clearance: calc(var(--video-height, 0px) + var(--video-gap));
+}
+#app[data-video-clearance="released"] {
+  --video-clearance: 0px;
+}
+.video-dock {
+  position: absolute;
+  bottom: calc(var(--player-h) + var(--video-gap));
+  right: 16px;
+  width: var(--video-w);
+  --dock-height-limit: calc(100vh - var(--player-h) - 96px);
+  max-width: calc((var(--dock-height-limit) - 2px) * var(--picture-ratio, 1.777778) + 2px);
+  border-radius: 10px;
+  overflow: clip;
+  z-index: 20;
+}
+/* A fixed stage owns its placement. Center with auto margins so even
+   a height-limited portrait frame stays centered without a transform. */
+#view-host[data-mode="tuner"] ~ .video-dock,
+.video-dock:fullscreen {
+  --dock-position-display: none;
+  --dock-position-count: 0;
+}
+#view-host:not([data-mode="tuner"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-left"] {
+  left: 16px;
+  right: auto;
+}
+#view-host:not([data-mode="tuner"]) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-center"] {
+  left: 0;
+  right: var(--dock-center-inset, 0px);
+  margin-inline: auto;
+}
+.video-dock.is-snapping { outline: 3px solid var(--accent); outline-offset: 2px; }
+#app-fullscreen-btn[aria-pressed="true"] { color: var(--accent-strong); }
+#app-fullscreen-btn[aria-pressed="true"] path { d: path("M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"); }
+.video-dock.is-leaving {
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 240ms ease, transform 240ms ease;
+  pointer-events: none;
+}
+.video-dock.is-leaving video { height: var(--video-height, auto); }
+.video-dock video {
+  width: 100%;
+  height: auto;
+  max-height: var(--dock-height-limit);
+  vertical-align: top;
+  background: transparent;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+/* A dock that opens while loading has no picture size yet: hold 16:9 instead
+   of the short default box. The kept height takes over once reserved. */
+#app.video-switching :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {
+  aspect-ratio: var(--picture-ratio, 1.777778);
+  height: auto;
+}
+#app.video-switching[data-video-clearance] :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {
+  height: var(--video-height, auto);
+}
+
+/* Full screen is the dock's (not the bare video's), so its buttons and the
+   veil stay over the picture. The picture fills the screen, letterboxed. */
+#video-dock:fullscreen {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  border-radius: 0;
+  background: #000;
+  visibility: visible;
+}
+#video-dock:fullscreen::backdrop { background: #000; }
+#video-dock:fullscreen video {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+}
+#video-dock:fullscreen video:where(:not(.video-fit-fill)) { object-fit: contain; }
+
+/* Keep the WebView frame and native picture in the same layout slot. */
+#app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock:not(:fullscreen) {
+  display: none;
+}
+/* Keep the dock measurable while an overlapping menu or clip hides it. */
+#app.is-mpv #video-dock:not(:fullscreen):is([data-mpv-blocked], [data-mpv-clipped]) {
+  opacity: 0;
+  pointer-events: none;
+}
+#app.is-mpv #video-dock:not(:fullscreen):is([data-mpv-blocked], [data-mpv-clipped]) :is(button, .video-veil) {
+  visibility: hidden;
+  pointer-events: none;
+}
+#app.has-video.is-mpv .video-dock {
+  --mpv-aspect: var(--picture-ratio, 1.777778);
+  --mpv-columns: calc(2 + var(--dock-position-count, 1));
+  --mpv-commercial-slot: 0px;
+  --mpv-button: min(32px, 100% / var(--mpv-columns));
+  --mpv-size-slot: 0px;
+  --mpv-fullscreen-slot: 0px;
+}
+#app.has-video.is-mpv .video-dock:not(:fullscreen) {
+  /* Apply the picture ratio to the inner box, including in a narrow rail. */
+  box-sizing: content-box;
+  width: calc(var(--video-w) - 4px);
+  aspect-ratio: var(--mpv-aspect);
+  max-width: calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect));
+  border: 2px solid color-mix(in srgb, var(--warm) 72%, transparent);
+  border-radius: var(--radius-lg);
+  transition: none;
+}
+#app.has-video.is-mpv #view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail)
+    ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) {
+  width: calc(var(--computer-rail-w, var(--video-w)) - 4px);
+  max-width: calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect));
+}
+#app.has-video.is-mpv #view-host[data-mode="tuner"] ~ .video-dock:not(:fullscreen) {
+  /* Center the frame itself in the fixed Tuner slot. */
+  --slot-w: calc(var(--tuner-picture-width) - 4px);
+  --slot-h: calc(var(--tuner-picture-height) - 4px);
+  width: min(var(--slot-w), var(--slot-h) * var(--mpv-aspect));
+  max-width: none;
+  left: calc(var(--tuner-picture-left) + max(0px, (var(--slot-w) - var(--slot-h) * var(--mpv-aspect)) / 2));
+  bottom: calc(var(--tuner-drawer-h) + var(--tuner-picture-bottom) + max(0px, (var(--slot-h) - var(--slot-w) / var(--mpv-aspect)) / 2));
+  bottom: calc(anchor(bottom, calc(var(--tuner-drawer-h) + var(--tuner-picture-bottom))) + max(0px, (var(--slot-h) - var(--slot-w) / var(--mpv-aspect)) / 2));
+}
+#app.has-video.is-mpv .video-dock:fullscreen {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* Reserve the top-right tile for Exit, including in the native HWND. */
+#app.has-video.is-mpv .video-dock:fullscreen :is(.video-size-btn, .video-commercial-btn) {
+  display: none;
+}
+#app.has-video.is-mpv .video-dock :is(video, .video-veil) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  /* The dock clips this inner box at its padding edge, including the radius
+     reduced by the actual border width at the current zoom. */
+  border-radius: 0;
+}
+#app.has-video.is-mpv .video-dock video {
+  aspect-ratio: auto;
+  border: 0;
+  visibility: hidden;
+  transition: none;
+}
+#app.has-video.is-mpv #view-host:not([data-mode="tuner"]) ~ #video-dock.beside-picture-panel:not(:fullscreen) {
+  left: auto;
+  right: 16px;
+  margin-inline: 0;
+  /* Panel, two 12px gaps, right inset and dock borders. */
+  max-width: min(max(0px, calc(100vw - 364px)), calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect)));
+}
+/* Keep every visible button flush with its neighbor and the picture edges. */
+#app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-size-btn:not([hidden])) {
+  --mpv-size-slot: var(--mpv-button);
+}
+#app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-commercial-btn:not([hidden])) {
+  --mpv-columns: calc(3 + var(--dock-position-count, 1));
+  --mpv-commercial-slot: var(--mpv-button);
+}
+#app.has-video.is-mpv .video-dock:has(.video-fullscreen-btn:not([hidden])) {
+  --mpv-fullscreen-slot: var(--mpv-button);
+}
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn, .video-dock-pos-btn) {
+  top: 0;
+  right: 0;
+  width: var(--mpv-button);
+  height: min(32px, 50%);
+  min-width: 0;
+  border-radius: 0;
+  color: var(--text);
+  background: var(--bg-elev-2);
+  outline-offset: -3px;
+  opacity: 1;
+}
+#app.has-video.is-mpv .video-dock .video-fullscreen-btn {
+  right: var(--mpv-size-slot);
+}
+#app.has-video.is-mpv .video-dock .video-dock-pos-btn {
+  right: calc(var(--mpv-size-slot) + var(--mpv-fullscreen-slot) + var(--mpv-commercial-slot));
+}
+#app.has-video.is-mpv .video-dock .video-commercial-btn {
+  right: calc(var(--mpv-size-slot) + var(--mpv-fullscreen-slot));
+}
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn, .video-dock-pos-btn) svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn, .video-dock-pos-btn):is(:hover, :focus-visible) {
+  background: var(--bg-elev-3);
+  color: var(--accent-strong);
+}
+#app.has-video.is-mpv .video-dock .video-commercial-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: #000;
+}
+
+/* The veil: black while one video replaces another (data-veil="switching"),
+   see-through dark while a commercial is sat out (data-veil="commercial").
+   Written only by lib/video-veil.js. No animation runs while it rests. */
+.video-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  border-radius: 10px;
+  color: #fff;
+  background: #000;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 220ms ease, visibility 0s linear 220ms;
+}
+#video-dock:fullscreen .video-veil { border-radius: 0; }
+.video-veil[data-veil] {
+  opacity: 1;
+  visibility: visible;
+  transition: none;
+}
+.video-veil[data-veil="commercial"] {
+  pointer-events: auto;
+  transition: opacity 200ms ease;
+}
+.video-veil:is([data-veil="commercial"], :not([data-veil])[data-veil-was="commercial"]) {
+  background: rgba(0, 0, 0, 0.78);
+}
+.video-veil > * { grid-area: 1 / 1; }
+.video-veil-snapshot {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+}
+.video-veil-snapshot.is-fading { animation: video-veil-snapshot-out 200ms ease forwards; }
+@keyframes video-veil-snapshot-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.video-veil-logo {
+  width: clamp(32px, 14%, 72px);
+  height: auto;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.video-veil:is([data-veil="switching"], :not([data-veil])[data-veil-was="switching"])[data-veil-logo] .video-veil-logo {
+  opacity: .25;
+}
+/* A switch that takes a moment: the mark breathes slowly. Only while the
+   switching veil shows it, so nothing runs while the veil rests. */
+.video-veil[data-veil="switching"][data-veil-logo] .video-veil-logo {
+  animation: video-veil-breathe 2400ms ease-in-out 200ms infinite;
+}
+@keyframes video-veil-breathe {
+  0%, 100% { opacity: .25; }
+  50% { opacity: .5; }
+}
+/* What is loading, under the mark; shown only with the mark (its delay, and
+   never over an error message). */
+.video-veil-caption {
+  align-self: center;
+  max-width: 85%;
+  margin: calc(clamp(32px, 14%, 72px) + 32px) 0 0;
+  padding: 0 12px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgba(255, 255, 255, 0.72);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.video-veil[data-veil="switching"][data-veil-logo] .video-veil-caption { opacity: 1; }
+.video-veil:is([data-veil-error], [data-veil="commercial"]) :is(.video-veil-logo, .video-veil-caption) { visibility: hidden; }
+.video-veil-message {
+  margin: 0;
+  max-width: min(36ch, 86%);
+  padding: 0 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  color: rgb(255 255 255 / 86%);
+}
+.video-veil-message:empty { display: none; }
+.video-veil-restore {
+  display: none;
+  align-self: stretch;
+  justify-self: stretch;
+  align-items: end;
+  justify-content: center;
+  padding: 0 12px clamp(4px, 8%, 32px);
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.video-veil[data-veil="commercial"] .video-veil-restore { display: flex; }
+.video-veil-restore:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+.video-veil-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: rgb(255 255 255 / 88%);
+  background: rgb(0 0 0 / 55%);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 14%);
+}
+#video-dock:fullscreen .video-veil-pill { font-size: 14px; padding: 7px 16px; }
+@media (prefers-reduced-motion: reduce) {
+  .video-veil,
+  .video-veil[data-veil="commercial"],
+  .video-veil-logo,
+  .video-veil-caption { transition: none; }
+  .video-veil[data-veil="switching"][data-veil-logo] .video-veil-logo { animation: none; }
+  .video-veil-snapshot.is-fading { animation: none; opacity: 0; }
+}
+
+.video-dock video.video-fit-fill { object-fit: cover; }
+.video-dock video:is(.video-fit-zoom-110, .video-fit-zoom-125, .video-fit-zoom-133) {
+  object-fit: contain;
+  overflow: clip;
+  overflow-clip-margin: content-box;
+}
+/* Inset each edge by half the difference between 100% and the inverse zoom. */
+.video-dock video.video-fit-zoom-110 { object-view-box: inset(4.54545%); }
+.video-dock video.video-fit-zoom-125 { object-view-box: inset(10%); }
+.video-dock video.video-fit-zoom-133 { object-view-box: inset(12.40602%); }
+
+/* Mirror the picture alone. The dock, captions and controls stay upright. */
+#video-el.is-flipped-x {
+  transform: scaleX(-1);
+  transform-origin: center;
+}
+
+.video-flip-cues {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
+  z-index: 1;
+  pointer-events: none;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.video-flip-cues[hidden], .video-flip-cues:empty, #app.is-mpv .video-flip-cues { display: none; }
+.video-flip-cue-line {
+  max-width: 100%;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: white;
+  background: rgb(0 0 0 / 78%);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: sans-serif;
+  font-weight: 600;
+  text-shadow: 0 1px 2px black;
+}
+
+/* Keep the native controls and confine their scrim to the control row. */
+#video-el::cue {
+  color: white;
+  background-color: rgb(0 0 0 / 78%);
+  font-family: sans-serif;
+  font-weight: 600;
+  text-shadow: 0 1px 2px black;
+}
+
+#video-el::-webkit-media-controls-panel {
+  background: linear-gradient(to top, rgb(0 0 0 / 55%), transparent 48px) !important;
+}
+#video-dock:fullscreen #video-el::-webkit-media-controls-panel {
+  background: linear-gradient(to top, rgb(0 0 0 / 55%), transparent 64px) !important;
+}
+#video-el::-webkit-media-controls-fullscreen-button { display: none !important; }
+#video-el::-webkit-media-controls-mute-button,
+#video-el::-webkit-media-controls-current-time-display,
+#video-el::-webkit-media-controls-time-remaining-display,
+#video-el::-webkit-media-controls-volume-slider,
+#video-el::-webkit-media-controls-timeline {
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 90%)) drop-shadow(0 1px 1px rgb(0 0 0 / 80%));
+}
+
+.video-dock video.is-live-video::-webkit-media-controls-timeline,
+.video-dock video.is-live-video::-webkit-media-controls-current-time-display,
+.video-dock video.is-live-video::-webkit-media-controls-time-remaining-display {
+  display: none !important;
+}
+.video-size-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: rgba(0, 0, 0, .62);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+.video-dock:hover .video-size-btn,
+.video-size-btn:focus-visible { opacity: 1; }
+.video-size-btn:hover { background: rgba(0, 0, 0, .82); }
+.video-size-btn .icon-smaller,
+.video-size-btn[aria-pressed="true"] .icon-larger { display: none; }
+.video-size-btn[aria-pressed="true"] .icon-smaller { display: block; }
+.video-dock video[hidden] ~ .video-size-btn { display: none; }
+/* Full screen and Commercial sit beside the size button, over the veil. */
+.video-flip-btn,
+.video-dock-pos-btn,
+.video-fullscreen-btn,
+.video-commercial-btn {
+  position: absolute;
+  top: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: rgba(0, 0, 0, .62);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+.video-size-btn { z-index: 2; }
+.video-fullscreen-btn { right: 44px; }
+.video-commercial-btn { right: 80px; }
+.video-dock-pos-btn {
+  display: var(--dock-position-display, grid);
+  right: 80px;
+  touch-action: none;
+  cursor: grab;
+}
+.video-dock.is-live-video .video-dock-pos-btn { right: 116px; }
+.video-dock.is-snapping .video-dock-pos-btn { cursor: grabbing; opacity: 1; }
+.video-dock video[hidden] ~ .video-dock-pos-btn { display: none; }
+#view-host[data-mode="computer"] ~ .video-dock .video-dock-pos-btn,
+.video-dock:hover .video-dock-pos-btn,
+.video-dock-pos-btn:focus-visible { opacity: 1; }
+.video-dock-pos-btn:hover { background: rgba(0, 0, 0, .82); }
+@media (hover: none) { .video-dock-pos-btn { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .video-dock-pos-btn { transition: none; } }
+/* Full screen has no smaller size: the other two move into its place. */
+#video-dock:fullscreen .video-size-btn { display: none; }
+#video-dock:fullscreen .video-fullscreen-btn { right: 8px; opacity: 1; }
+#video-dock:fullscreen .video-commercial-btn { right: 44px; }
+.video-flip-btn[hidden], #video-dock:not(:fullscreen) .video-flip-btn { display: none; }
+#video-dock:fullscreen .video-flip-btn { right: 44px; opacity: 1; }
+#video-dock:fullscreen .video-commercial-btn:not([hidden]) ~ .video-flip-btn { right: 80px; }
+.video-flip-btn[aria-pressed="true"] { color: var(--accent-contrast); background: var(--accent); }
+/* Reveal on hover, focus, touch, or while Commercial dim is active. */
+.video-dock:hover :is(.video-fullscreen-btn, .video-commercial-btn),
+:is(.video-fullscreen-btn, .video-commercial-btn):focus-visible,
+.video-commercial-btn[aria-pressed="true"] { opacity: 1; }
+:is(.video-fullscreen-btn, .video-commercial-btn):hover { background: rgba(0, 0, 0, .82); }
+/* Commercial on: a filled accent badge, readable at a glance in any theme. */
+.video-commercial-btn[aria-pressed="true"] {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+}
+.video-commercial-btn[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 84%, #000); }
+.video-fullscreen-btn .icon-exit-fullscreen,
+.video-fullscreen-btn[aria-pressed="true"] .icon-enter-fullscreen { display: none; }
+.video-fullscreen-btn[aria-pressed="true"] .icon-exit-fullscreen { display: block; }
+.video-dock video[hidden] ~ :is(.video-fullscreen-btn, .video-commercial-btn),
+.video-commercial-btn[hidden] { display: none; }
+@media (hover: none) {
+  .video-size-btn,
+  .video-fullscreen-btn,
+  .video-commercial-btn { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .video-size-btn,
+  .video-fullscreen-btn,
+  .video-commercial-btn { transition: none; }
+}
+@media (forced-colors: active) {
+  .video-commercial-btn {
+    forced-color-adjust: none;
+    color: ButtonText;
+    background: ButtonFace;
+    border: 1px solid ButtonText;
+    opacity: 1;
+  }
+  .video-commercial-btn:hover { background: ButtonFace; }
+  .video-commercial-btn[aria-pressed="true"],
+  .video-commercial-btn[aria-pressed="true"]:hover {
+    color: HighlightText;
+    background: Highlight;
+    border-color: HighlightText;
+  }
+}
+/* The bar's volume while a commercial lowers it (lib/player.js). */
+.is-commercial-ducked { opacity: .6; }
+.player-action:disabled,
+.player-action[aria-disabled="true"],
+.player-action-secondary:disabled,
+.player-eq:disabled { opacity: .52; cursor: not-allowed; }
+.player-action:is([data-state="checking"], [data-state="installing"], [data-state="finalizing"], [data-state="stop-recording"]:disabled) {
+  cursor: default;
+}
+.player-action-secondary[data-action="cancel"],
+.player-action[data-state="stop-recording"] {
+  color: #fff;
+  background: var(--danger);
+  border-color: transparent;
+}
+.player-action[data-state="completed"] { color: var(--accent-strong); }
+.player-action[data-state="failed"] { color: var(--danger); }
+
+.capture-icon { display: inline-flex; align-items: center; justify-content: center; }
+.capture-icon-record,
+.capture-icon-stop { display: none; }
+.player-action[data-state="record"] .capture-icon-download,
+.player-action[data-state="checking"] .capture-icon-download,
+.player-action[data-state="installing"] .capture-icon-download,
+.player-action[data-state="finalizing"] .capture-icon-download { display: none; }
+.player-action[data-state="record"] .capture-icon-record,
+.player-action[data-state="checking"] .capture-icon-record,
+.player-action[data-state="installing"] .capture-icon-record,
+.player-action[data-state="finalizing"] .capture-icon-record { display: block; }
+.player-action[data-state="stop-recording"] .capture-icon-download,
+.player-action[data-state="downloading"] .capture-icon-download { display: none; }
+.player-action[data-state="stop-recording"] .capture-icon-stop,
+.player-action[data-state="downloading"] .capture-icon-stop { display: block; }
+.player-action[data-state="checking"] .capture-icon-record,
+.player-action[data-state="installing"] .capture-icon-record,
+.player-action[data-state="finalizing"] .capture-icon-record { animation: capture-pulse 1s ease-in-out infinite; }
+@keyframes capture-pulse { 50% { opacity: .35; transform: scale(.82); } }
+
+.player-action-secondary {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: transparent;
+}
+/* One width for every state (Flat, Active, Bypassed, Suspended, Unavailable),
+   so the bar does not shift when it changes. */
+.player-eq {
+  width: 68px;
+  padding-inline: 8px;
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.05;
+}
+.player-eq-label { font-size: 12px; letter-spacing: .5px; }
+.player-eq-state { color: var(--text-mute); font-size: 9px; font-weight: 500; }
+.player-eq.is-active {
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--accent-soft);
+}
+.player-eq.is-active .player-eq-state { color: var(--accent); }
+.player-eq.is-unavailable {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
+}
+.player-eq.is-unavailable .player-eq-state { color: var(--danger); }
+
+/* Mirrors .player-eq: fixed width so Default/Active never shifts the bar. */
+.player-picture {
+  width: 68px;
+  padding-inline: 8px;
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.05;
+}
+.player-picture-label { font-size: 12px; letter-spacing: .2px; }
+.player-picture-state { color: var(--text-mute); font-size: 9px; font-weight: 500; }
+.player-picture.is-active {
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--accent-soft);
+}
+.player-picture.is-active .player-picture-state { color: var(--accent); }
+
+/* Sound meter (lib/player-meter.js). Only a visible canvas listens to audio. */
+.player-meter { display: block; flex: none; }
+/* Switched off in Settings (the hidden attribute): neither copy is laid out at
+   any width, whatever the layout rules below say. */
+.player-meter[hidden] { display: none !important; }
+.player-meter-canvas {
+  display: block;
+  width: 90px;
+  height: 36px;
+  /* Read by the script: lit segments use `color`, the top (hot) segments the
+     zero-width border's colour, unlit segments the lit colours at this alpha. */
+  color: var(--accent);
+  border: 0 solid var(--warm);
+  --meter-off-alpha: 0.18;
+}
+:root[data-theme='light'] .player-meter-canvas {
+  border-color: #b86a00;
+  --meter-off-alpha: 0.2;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .player-meter-canvas {
+    border-color: #b86a00;
+    --meter-off-alpha: 0.2;
+  }
+}
+.player-bar.is-capture-only .player-meter { display: none !important; }
+
+/* Capture progress, result or error in the buttons' row: one line of text
+   with the progress line under it. The full message is on hover. */
+.player-capture-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 200px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1;
+}
+.player-capture-status[hidden] { display: none; }
+.player-capture-status[data-tone="danger"] {
+  color: var(--danger);
+  max-width: min(280px, 24vw);
+}
+.player-capture-status[data-tone="success"] { color: var(--accent-strong); }
+#player-capture-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Room for descenders (g, y, p). */
+  line-height: 1.4;
+}
+.player-capture-status.is-overflowing {
+  overflow: hidden;
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+}
+.player-capture-status.is-overflowing #player-capture-status-text {
+  display: inline-block;
+  width: max-content;
+  overflow: visible;
+  text-overflow: clip;
+  will-change: transform;
+  animation: capture-status-scroll var(--overflow-duration, 8s) linear infinite;
+}
+.player-capture-status.is-overflowing:is(:hover, :focus-within) #player-capture-status-text {
+  animation-play-state: paused;
+}
+@keyframes capture-status-scroll {
+  0%, 16% { transform: translateX(0); }
+  68%, 84% { transform: translateX(calc(var(--overflow-px, 0px) * -1)); }
+  100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-capture-status.is-overflowing {
+    mask-image: none;
+  }
+  .player-capture-status.is-overflowing #player-capture-status-text {
+    display: block;
+    width: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    will-change: auto;
+    animation: none;
+  }
+}
+.player-capture-progress {
+  position: relative;
+  width: 100%;
+  max-width: 120px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--bg-elev-3);
+  flex: 0 0 auto;
+}
+.player-capture-progress[hidden] { display: none; }
+.player-capture-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width .2s ease;
+}
+.player-capture-progress.is-indeterminate span { animation: capture-progress 1.2s ease-in-out infinite; }
+@keyframes capture-progress {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(300%); }
+}
+
+.player-progress {
+  grid-area: progress;
+  display: grid;
+  grid-template-columns: auto auto minmax(96px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-progress > #player-meter { grid-column: 1; grid-row: 1; }
+.player-progress > #player-time { grid-column: 2; grid-row: 1; }
+.player-progress > #player-dur { grid-column: 4; grid-row: 1; }
+
+.player-progress:has(> #player-flip:not([hidden])) {
+  grid-template-columns: auto auto auto minmax(96px, 1fr) auto;
+}
+.player-progress > #player-flip { grid-column: 2; grid-row: 1; }
+.player-progress:has(> #player-flip:not([hidden])) > #player-time { grid-column: 3; }
+.player-progress:has(> #player-flip:not([hidden])) > :is(#player-waveform, #player-seek) { grid-column: 4; }
+.player-progress:has(> #player-flip:not([hidden])) > #player-dur { grid-column: 5; }
+
+.player-waveform {
+  grid-column: 3;
+  grid-row: 1;
+  width: 100%;
+  min-width: 96px;
+  height: 32px;
+  display: block;
+  pointer-events: none;
+  z-index: 1;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.player-waveform.is-active {
+  visibility: visible;
+  opacity: 1;
+}
+
+.player-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  width: 8ch;
+  text-align: center;
+}
+
+/* Reserve both clock widths through hour boundaries and countdown toggles. */
+.player-time, .np-wide-waveform .np-wf-time {
+  font-variant-numeric: tabular-nums;
+  min-inline-size: 8ch;
+}
+button.duration-toggle {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  inline-size: 9ch;
+  min-height: 24px;
+  white-space: nowrap;
+}
+button.duration-toggle:enabled { cursor: pointer; }
+button.duration-toggle:enabled:hover,
+button.duration-toggle:focus-visible {
+  background: var(--bg-elev-2);
+  color: var(--text);
+}
+button.duration-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.player-seek {
+  grid-column: 3;
+  grid-row: 1;
+  z-index: 2;
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 1 1 96px;
+  width: 100%;
+  min-width: 96px;
+  height: 24px;                     /* WCAG-friendly tap target */
+  background: transparent;          /* track painted via ::-webkit-slider-runnable-track */
+  outline: none;
+  cursor: pointer;
+  padding: 0;
+}
+/* --slider-track is set only by the light palettes (Light, and System on a
+   light Windows), where --bg-elev-3 is almost the player bar's own colour. */
+.player-seek::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--slider-track, var(--bg-elev-3));
+  border-radius: 2px;
+}
+.player-seek::-moz-range-track {
+  height: 4px;
+  background: var(--slider-track, var(--bg-elev-3));
+  border-radius: 2px;
+}
+.player-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-elev-1);
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.2);
+  cursor: pointer;
+  margin-top: -5px;                 /* recenter 14px thumb on the 4px track inside the 24px tall input */
+}
+.player-seek::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-elev-1);
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.2);
+  cursor: pointer;
+}
+.player-seek:disabled { opacity: 0.5; cursor: default; }
+.player-seek.is-waveform { height: 32px; touch-action: none; }
+.player-seek.is-waveform::-webkit-slider-runnable-track { background: transparent; height: 32px; }
+.player-seek.is-waveform::-moz-range-track { background: transparent; height: 32px; }
+.player-seek.is-waveform::-webkit-slider-thumb {
+  width: 2px;
+  height: 32px;
+  margin-top: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.player-seek.is-waveform::-moz-range-thumb {
+  width: 2px;
+  height: 32px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.player-seek.is-waveform:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+/* A live stream has no length to move along (lib/player.js): the seek bar
+   and the length are not shown, but keep their space so the bar stays put. */
+.player-seek.is-no-length, .player-time.is-no-length { visibility: hidden; }
+.player-progress:has(#player-seek.is-no-length) > #player-waveform { visibility: hidden; }
+.player-bar:not(.is-capture-only):has(:where(#player-seek.is-live)) {
+  grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto auto;
+}
+.player-time { flex: none; }
+.player-progress:has(#player-seek.is-live) { grid-template-columns: auto auto; }
+.player-progress:has(#player-seek.is-live):has(> #player-flip:not([hidden])) {
+  grid-template-columns: auto auto auto;
+}
+.player-progress:has(#player-seek.is-live) > :is(#player-seek, #player-dur) { display: none; }
+.player-progress:has(#player-seek.is-live) > #player-waveform { display: none; }
+.player-progress:has(#player-seek.is-live) > #player-time {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  width: auto;
+  min-width: 102px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent);
+}
+.player-progress:has(#player-seek.is-live) > #player-time::before {
+  content: "LIVE";
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.75px;
+  color: var(--accent-strong);
+  padding-left: 13px;
+  padding-right: 8px;
+  border-right: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  background: radial-gradient(circle at 4.5px 50%, var(--accent-strong) 0 3.2px, transparent 3.9px);
+}
+
+.player-volume {
+  grid-area: volume;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+/* The level is held by the hidden #player-volume input (lib/player.js). */
+#player-volume[hidden] { display: none; }
+
+/* Volume (lib/volume-stepper.js): up, the level and down in one narrow
+   column beside the speaker, to save the bar's width. Up is on top; the
+   two buttons are thin 16 px strips as wide as the column. The column is
+   54 px tall, inside the wide bar's 56 px row and on its centre; the speaker
+   (38 px) stays beside it, as four in a column would not fit comfortably.
+   The stacked bar gives the volume a 24 px row of its
+   own, so there they lie in a row, down - level - up (see the media rule).
+   The level is an LED readout in the sound meter's lit colour (--accent),
+   three digits wide so 9, 83 and 100 take the same room, and centred on
+   the arrows' axis (tabular digits, no letter spacing, even padding);
+   the light palettes use --accent-strong so the digits read. No unlit
+   digits behind it: they made 83 read as 883. */
+.volume-stepper {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-elev-2);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+/* Outline the visible volume control in the light palettes as well. */
+.player-volume > .volume-stepper:not(:focus-within) {
+  border-color: var(--slider-track, var(--border));
+}
+
+.volume-stepper:focus-within {
+  border-color: var(--border-strong);
+}
+/* Focused by a click on the number (tabindex -1, lib/volume-stepper.js):
+   no ring for that; the border above shows it has the keys. */
+.volume-stepper:focus:not(:focus-visible),
+.tuner-viz-level:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.volume-step {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  height: 16px;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+
+.volume-step svg {
+  display: block;
+  pointer-events: none;
+}
+
+.volume-step:hover {
+  background: var(--bg-elev-3);
+  color: var(--text);
+}
+
+.volume-step:active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.volume-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.volume-led {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  box-sizing: content-box;
+  width: 3ch;
+  height: 18px;
+  padding: 0 4px;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--accent);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+:root[data-theme='light'] .volume-led {
+  color: var(--accent-strong);
+  text-shadow: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .volume-led {
+    color: var(--accent-strong);
+    text-shadow: none;
+  }
+}
+
+/* Muted (or at 0): the level dims, like the crossed speaker beside it. */
+.player-volume:has(#player-mute[data-silent="true"]) .volume-led {
+  color: var(--text-dim);
+  text-shadow: none;
+}
+
+/* The Tuner's stepper reads left to right: down, level, up. */
+.volume-stepper.is-row {
+  flex-direction: row;
+}
+.volume-stepper.is-row .volume-step { width: 18px; height: auto; }
+.volume-stepper.is-row .volume-led {
+  height: auto;
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}

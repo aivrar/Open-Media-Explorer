@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -999,7 +1000,7 @@ test('one decorative meter follows the actions in the progress group', async () 
 });
 
 test('the bar keeps its height and controls: the meter only uses spare room', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const block = css.slice(css.indexOf('/* Sound meter (lib/player-meter.js)'), css.indexOf('.player-capture-status {'));
   assert.match(block, /\.player-meter \{ display: block; flex: none; \}/);
   assert.match(block, /\.player-meter-canvas \{\s+display: block;\s+width: 90px;\s+height: 36px;/);
@@ -1017,7 +1018,7 @@ test('the bar keeps its height and controls: the meter only uses spare room', as
 });
 
 test('switched off, the meter stays hidden at every width', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   // The hidden attribute wins over every layout rule for the meter blocks.
   assert.match(css, /\n\[hidden\] \{ display: none !important; \}/);
   assert.match(css, /\.player-meter\[hidden\] \{ display: none !important; \}/);
@@ -1545,7 +1546,7 @@ test('the style cycling is wired in main.js and adds nothing to the player bar m
   const progress = html.match(/<div class="player-progress">[\s\S]*?<\/div>(?=\s+<button id="player-flip")/)[0];
   assert.doesNotMatch(progress, /tabindex|role=|<button/, 'no extra chrome in the bar');
   assert.equal((html.match(/data-player-meter/g) || []).length, 1);
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /\[role="button"\]:focus-visible/, 'the shared focus ring covers the meter button');
   assert.match(await read('src/lib/player-meter.js'), /String\.fromCharCode\(0xb7\)/, 'the separator is built, the file stays ASCII');
 });

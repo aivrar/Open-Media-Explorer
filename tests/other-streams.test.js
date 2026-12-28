@@ -1,3 +1,4 @@
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -20,10 +21,6 @@ import {
 import { FakeElement } from './helpers/fake-dom.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-// The player bar's code: player.js and the player-*.js modules split out of it.
-const readPlayer = async () => (await Promise.all([
-  'src/lib/player.js', 'src/lib/player-ui.js', 'src/lib/player-browser-sync.js', 'src/lib/player-computer.js',
-].map(read))).join('\n');
 const realFetch = globalThis.fetch;
 const DOT = ' \u00B7 ';
 
@@ -215,7 +212,7 @@ test('favourites keep the format and bitrate, and a fresh copy of the station re
 test('the label shows in the detail panel, on technical cards, and only on hover in the player', async () => {
   const [detail, render, player, css] = await Promise.all([
     read('src/modes/library/detail.js'), read('src/modes/library/render.js'),
-    readPlayer(), read('src/styles/library.css'),
+    readPlayerSource(), read('src/styles/library.css'),
   ]);
   // The listed label, or the one the station played with (played-streams.js).
   assert.match(detail, /className: 'detail-quality', attrs: \{ title: 'Stream format and bitrate' \}/);

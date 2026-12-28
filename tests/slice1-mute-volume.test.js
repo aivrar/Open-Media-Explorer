@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -35,13 +37,13 @@ test('the mute button carries a speaker and a crossed speaker swapped by the sil
   // The default of 80 is unchanged.
   // The hidden input still holds the level the stepper shows.
   assert.match(html, /<input id="player-volume" type="range" min="0" max="100" value="80" aria-label="Volume" hidden \/>/);
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /#player-mute \.icon-silent,\s+#player-mute\[data-silent="true"\] \.icon-sound \{ display: none; \}/);
   assert.match(css, /#player-mute\[data-silent="true"\] \.icon-silent \{ display: block; \}/);
 });
 
 test('volume, mute and startup all keep the icon and the volume text up to date', async () => {
-  const player = await read('src/lib/player.js');
+  const player = await readPlayerSource();
   const sync = player.match(/function syncVolumeUi\(\) \{[\s\S]*?\n\}/)[0];
   // Read from the slider, not the media element, which a sleep-timer fade lowers.
   assert.match(sync, /const pct = Number\(elements\.vol\.value\);/);

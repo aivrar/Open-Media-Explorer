@@ -1,0 +1,293 @@
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --pack-ok: #116039;
+  --pack-warn: #794600;
+  --pack-skipped: #9c2531;
+  --bg: #f6f8fb;
+  --bg-elev-1: #ffffff;
+  --bg-elev-2: #eef3f7;
+  --bg-elev-3: #e3ebf2;
+  --border: #d7e0e8;
+  --border-strong: #b9c6d3;
+  --text: #15161a;
+  --text-dim: #4b4e57;
+  --text-mute: #60656f;
+  --accent: #0b7c72;
+  --accent-soft: rgba(11, 124, 114, 0.12);
+  --accent-strong: #096860;
+  --accent-deep: #07554f;
+  --accent-contrast: #ffffff;
+  --chrome: #dfeaf1;
+  /* Slider tracks use the light palette's higher-contrast text colour. */
+  --slider-track: var(--text-mute);
+  /* Behind a station logo in the player bar: pale logos vanish on the light surface. */
+  --logo-tile: #7a8694;
+  --shadow-2: 0 8px 24px rgba(15, 17, 21, 0.12);
+  --source-radio-browser: #0b63b6;
+  --source-iptv-org: #c62828;
+  --source-internet-archive: #9a5600;
+  --source-nasa: #7b1fa2;
+  --source-wikimedia: #00796b;
+  --source-librivox: #5e35b1;
+  --source-media-ccc: #776300;
+  --source-gpodder: #247a3b;
+  --source-peertube: #ad296d;
+  --source-owncast: #4d7900;
+}
+
+:root:is(
+  [data-theme='dark'],
+  [data-theme='midnight'],
+  [data-theme='forest'],
+  [data-theme='ember'],
+  [data-theme='amethyst'],
+  [data-theme='synthwave'],
+  [data-theme='sunset'],
+  [data-theme='nordic'],
+  [data-theme='studio']
+) {
+  color-scheme: dark;
+}
+
+:root[data-theme='midnight'] {
+  --bg: #070b18;
+  --bg-elev-1: #0d1426;
+  --bg-elev-2: #131d33;
+  --bg-elev-3: #1b2945;
+  --border: #243658;
+  --border-strong: #3a5686;
+  --text: #edf3ff;
+  --text-dim: #a8b6d0;
+  --text-mute: #8394b2;
+  --accent: #65a9ff;
+  --accent-soft: rgba(101, 169, 255, 0.14);
+  --accent-strong: #a8ceff;
+  --accent-deep: #245ca4;
+  --accent-contrast: #06101f;
+  --chrome: #0d1830;
+}
+
+:root[data-theme='forest'] {
+  --bg: #07100d;
+  --bg-elev-1: #0d1914;
+  --bg-elev-2: #13231c;
+  --bg-elev-3: #1c3027;
+  --border: #294137;
+  --border-strong: #3f6354;
+  --text: #eef8f2;
+  --text-dim: #aac1b4;
+  --text-mute: #829e8e;
+  --accent: #6ee7a8;
+  --accent-soft: rgba(110, 231, 168, 0.14);
+  --accent-strong: #a7f3cb;
+  --accent-deep: #1f7a50;
+  --accent-contrast: #06140d;
+  --chrome: #10231a;
+}
+
+:root[data-theme='ember'] {
+  --bg: #130b09;
+  --bg-elev-1: #1d1210;
+  --bg-elev-2: #291917;
+  --bg-elev-3: #38221e;
+  --border: #493029;
+  --border-strong: #70483c;
+  --text: #fff3ee;
+  --text-dim: #cfb1a6;
+  --text-mute: #a98a80;
+  --accent: #ff9b6a;
+  --accent-soft: rgba(255, 155, 106, 0.14);
+  --accent-strong: #ffc1a4;
+  --accent-deep: #a44224;
+  --accent-contrast: #1d0b05;
+  --chrome: #2a1511;
+}
+
+:root[data-theme='amethyst'] {
+  --bg: #0e0915;
+  --bg-elev-1: #171020;
+  --bg-elev-2: #21172e;
+  --bg-elev-3: #2e2040;
+  --border: #3e2b54;
+  --border-strong: #5d407d;
+  --text: #f7f0ff;
+  --text-dim: #c4b0d5;
+  --text-mute: #9d88ae;
+  --accent: #c084fc;
+  --accent-soft: rgba(192, 132, 252, 0.14);
+  --accent-strong: #e0c2ff;
+  --accent-deep: #6d36a0;
+  --accent-contrast: #170620;
+  --chrome: #21112f;
+}
+
+:root[data-theme='synthwave'] {
+  --bg: #0c081a;
+  --bg-elev-1: #150e2b;
+  --bg-elev-2: #1f143c;
+  --bg-elev-3: #2a1c4f;
+  --border: #4e2a6e;
+  --border-strong: #8747b0;
+  --text: #f5f2ff;
+  --text-dim: #c9bfe6;
+  --text-mute: #a89bc9;
+  --accent: #38e8ff;
+  --accent-soft: rgba(56, 232, 255, 0.15);
+  --accent-strong: #94f3ff;
+  --accent-deep: #0f7894;
+  --accent-contrast: #06141c;
+  --chrome: #26103b;
+  --warm: #ff5ec4;
+}
+
+:root[data-theme='sunset'] {
+  --bg: #140b17;
+  --bg-elev-1: #201123;
+  --bg-elev-2: #2c182f;
+  --bg-elev-3: #3a213d;
+  --border: #592e4b;
+  --border-strong: #8c4b68;
+  --text: #fff4ef;
+  --text-dim: #dabcc2;
+  --text-mute: #bc9aa3;
+  --accent: #ff7a6b;
+  --accent-soft: rgba(255, 122, 107, 0.15);
+  --accent-strong: #ffb3a8;
+  --accent-deep: #a8372e;
+  --accent-contrast: #1f0706;
+  --chrome: #2f1428;
+  --warm: #ffd166;
+}
+
+:root[data-theme='nordic'] {
+  --bg: #0b121c;
+  --bg-elev-1: #121c2b;
+  --bg-elev-2: #19273a;
+  --bg-elev-3: #22344d;
+  --border: #2c4a66;
+  --border-strong: #497296;
+  --text: #eff7ff;
+  --text-dim: #b6cbe0;
+  --text-mute: #95afc8;
+  --accent: #4ade9a;
+  --accent-soft: rgba(74, 222, 154, 0.15);
+  --accent-strong: #93f5c4;
+  --accent-deep: #15754b;
+  --accent-contrast: #04170f;
+  --chrome: #112636;
+  --warm: #60b8ff;
+}
+
+:root[data-theme='studio'] {
+  --bg: #11100e;
+  --bg-elev-1: #1b1916;
+  --bg-elev-2: #25221e;
+  --bg-elev-3: #312d27;
+  --border: #3d4847;
+  --border-strong: #676e66;
+  --text: #f7f4ee;
+  --text-dim: #c9c1b4;
+  --text-mute: #aba293;
+  --accent: #f7b944;
+  --accent-soft: rgba(247, 185, 68, 0.15);
+  --accent-strong: #ffd88a;
+  --accent-deep: #9c680e;
+  --accent-contrast: #1a1102;
+  --chrome: #152428;
+  --warm: #4dd0c8;
+}
+
+/* System has no data-theme attribute. Mirror the complete light palette when
+   Windows reports a light preference; the default :root palette is dark. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --pack-ok: #116039;
+    --pack-warn: #794600;
+    --pack-skipped: #9c2531;
+    --bg: #f6f8fb;
+    --bg-elev-1: #ffffff;
+    --bg-elev-2: #eef3f7;
+    --bg-elev-3: #e3ebf2;
+    --border: #d7e0e8;
+    --border-strong: #b9c6d3;
+    --text: #15161a;
+    --text-dim: #4b4e57;
+    --text-mute: #60656f;
+    --accent: #0b7c72;
+    --accent-soft: rgba(11, 124, 114, 0.12);
+    --accent-strong: #096860;
+    --accent-deep: #07554f;
+    --accent-contrast: #ffffff;
+    --chrome: #dfeaf1;
+    --slider-track: var(--text-mute);
+    /* Behind a station logo in the player bar: pale logos vanish on the light surface. */
+    --logo-tile: #7a8694;
+    --shadow-2: 0 8px 24px rgba(15, 17, 21, 0.12);
+    --source-radio-browser: #0b63b6;
+    --source-iptv-org: #c62828;
+    --source-internet-archive: #9a5600;
+    --source-nasa: #7b1fa2;
+    --source-wikimedia: #00796b;
+    --source-librivox: #5e35b1;
+    --source-media-ccc: #776300;
+    --source-gpodder: #247a3b;
+    --source-peertube: #ad296d;
+    --source-owncast: #4d7900;
+  }
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+[role="option"]:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* The grid and all dock offsets read the same interpolated clearance. */
+@property --player-h {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 74px;
+}
+
+#app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100vh;
+  width: 100vw;
+}
+
+#app:not(.has-player):not(.player-collapsed) { --player-h: 0px; }
+
+#app:not(.has-player),
+#app.has-player {
+  grid-template-rows: auto minmax(0, 1fr) var(--player-h);
+}
+
+#app.player-collapsed {
+  grid-template-rows: auto minmax(0, 1fr) 24px;
+}

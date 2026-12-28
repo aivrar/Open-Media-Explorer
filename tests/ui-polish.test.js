@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -52,7 +53,7 @@ test('the Tuner shows channel number and growing channel count instead of a made
 });
 
 test('dial text stays light on the always-dark dial, and Shutdown is a quiet outline', async () => {
-  const [tunerCss, baseCss] = await Promise.all([read('src/styles/tuner.css'), read('src/styles/base.css')]);
+  const [tunerCss, baseCss] = await Promise.all([read('src/styles/tuner.css'), readCss('src/styles/base.css')]);
   const stationName = tunerCss.match(/\.tuner-frequency \.station-name \{[^}]*\}/)[0];
   assert.match(stationName, /color: var\(--dial-text\)/);
   const shutdown = baseCss.match(/\.shutdown-btn \{[^}]*\}/)[0];

@@ -1,3 +1,4 @@
+import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -33,7 +34,7 @@ test('Playback controls default to visible and only explicit false hides them', 
 
 test('skip buttons stay together after Stop and flip follows the meter in seekable and live grids', async () => {
   const html = await read('src/index.html');
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const controls = html.split('<div class="player-controls">')[1].split('</div>')[0];
   assert.deepEqual([...controls.matchAll(/<button id="player-([^"]+)"/g)].slice(0, 7).map(m => m[1]),
     ['play', 'stop', 'skip-back', 'skip-forward', 'next-broken', 'previous-part', 'next-part']);
@@ -49,7 +50,7 @@ test('skip buttons stay together after Stop and flip follows the meter in seekab
 });
 
 test('compact, live, and wide grids remove hidden slots even with the flip button visible', async () => {
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   const wide = await read('src/styles/wide-waveform.css');
   const fits = '[data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]';
   const compact = '.player-bar:is(' + fits + ') .player-progress';
@@ -77,7 +78,7 @@ test('compact, live, and wide grids remove hidden slots even with the flip butto
 });
 
 test('hidden flip and meter leave no empty column or stacked live progress slot', async () => {
-  const css = (await read('src/styles/base.css')).replace(/\s+/g, ' ');
+  const css = (await readCss('src/styles/base.css')).replace(/\s+/g, ' ');
   const fits = '[data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]';
   const hidden = ':has(> #player-flip[hidden])';
   const noMeter = ':where( .player-progress:has(> #player-meter[hidden]), .player-bar:is([data-fit="meter"], '

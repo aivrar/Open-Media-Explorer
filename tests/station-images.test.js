@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -18,10 +20,6 @@ import { resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { getState } from '../src/lib/state.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-// The player bar's code: player.js and the player-*.js modules split out of it.
-const readPlayer = async () => (await Promise.all([
-  'src/lib/player.js', 'src/lib/player-ui.js', 'src/lib/player-browser-sync.js', 'src/lib/player-computer.js',
-].map(read))).join('\n');
 const RELAY = '/api/v1/assets/opaque_token_long_enough';
 const id = (n) => String(n).repeat(32).slice(0, 32);
 const entry = (key, n, v = 'abc123') => ({ key, id: id(n), v });
@@ -349,7 +347,7 @@ test('Settings has a Station images block in Storage built from fixed text only'
   const module = await read('src/lib/station-images.js');
   assert.doesNotMatch(module, /innerHTML|insertAdjacentHTML/);
   // Long paths wrap instead of widening the 1024px-wide modal.
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /\.station-images-path \{[^}]*overflow-wrap: anywhere;/);
   assert.match(css, /\.backup-row > div:first-child \{ min-width: 0; \}/);
 });
@@ -358,7 +356,7 @@ test('every view takes its picture from artworkSourceFor and follows a change of
   for (const path of ['src/modes/library/thumbnails.js', 'src/modes/library/detail.js']) {
     assert.match(await read(path), /artworkSourceFor\(/, path);
   }
-  const player = await readPlayer();
+  const player = await readPlayerSource();
   assert.match(player, /playerStationImage = isComputerItem\(item\) \? '' : stationImageSourceFor\(item\);/);
   assert.match(await read('src/lib/artwork.js'), /return stationImageSourceFor\(item\)\s*\|\|/);
   assert.match(player, /onStationImagesChange\(syncPlayerStationImage\);/);

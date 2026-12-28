@@ -1,3 +1,4 @@
+import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -120,7 +121,7 @@ test('station and Q controls use labelled inputs and default to closed', () => {
 });
 
 test('short EQ fits the faders and labels at 640px and the Advanced row at 800px', () => {
-  const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = readCssSync('src/styles/base.css');
   assert.match(css, /\.eq-content \{\s*overflow: auto;\s*overscroll-behavior: contain;/);
   assert.match(css, /\.eq-band \{\s*display: grid;\s*grid-template-rows: 24px 190px 22px;/);
   assert.match(css, /\.eq-band-slider \{[^}]*height: 184px;/);
@@ -1057,7 +1058,7 @@ test('dragging from inside the EQ modal onto the backdrop does not close it, whi
 test('Reset to flat and Save/Rename preset buttons disable when no-op and update live, and text inputs disable autofill', () => {
   const overlaySource = readFileSync(new URL('../src/lib/eq-overlay.js', import.meta.url), 'utf8');
   const eqCss = readFileSync(new URL('../src/styles/eq.css', import.meta.url), 'utf8');
-  const baseCss = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const baseCss = readCssSync('src/styles/base.css');
   assert.match(
     overlaySource,
     /id="eq-preset-name"[^>]*autocomplete="off"[^>]*autocorrect="off"[^>]*autocapitalize="off"[^>]*spellcheck="false"/,
@@ -1454,7 +1455,7 @@ test('De-Ess is the last vertical fader, with one status and a full Gain reducti
 });
 
 test('the rack uses twelve flexible columns and reflows in very narrow containers', () => {
-  const base = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const base = readCssSync('src/styles/base.css');
   const studio = readFileSync(new URL('../src/styles/eq.css', import.meta.url), 'utf8');
   for (const sheet of [base, studio]) {
     assert.match(sheet, /\.eq-bands \{[^}]*grid-template-columns: repeat\(12, minmax\(0, 1fr\)\)/);

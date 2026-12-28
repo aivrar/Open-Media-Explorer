@@ -597,10 +597,10 @@ async function launchBrowser() {
 
 async function runBrowser(browser, imports, check, layout = false) {
   const { build } = await import('esbuild');
-  const { readFile } = await import('node:fs/promises');
+  const { readCss } = await import('./helpers/read-css.js');
   const { fileURLToPath } = await import('node:url');
   const styles = layout ? await Promise.all(['base', 'now-playing', 'now-playing-options'].map(name =>
-    readFile(new URL(`../src/styles/${name}.css`, import.meta.url), 'utf8'))) : [];
+    readCss(`src/styles/${name}.css`))) : [];
   const { outputFiles: [script] } = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src', import.meta.url)),

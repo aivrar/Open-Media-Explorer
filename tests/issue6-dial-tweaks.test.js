@@ -1,3 +1,5 @@
+import { readCss } from './helpers/read-css.js';
+import { readPlayerSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -6,10 +8,6 @@ import { tunerStageLayout } from '../src/modes/tuner-layout.js';
 import { alreadyPlaying, dialCanTurn, restingRotation } from '../src/modes/tuner.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-// The player bar's code: player.js and the player-*.js modules split out of it.
-const readPlayer = async () => (await Promise.all([
-  'src/lib/player.js', 'src/lib/player-ui.js', 'src/lib/player-browser-sync.js', 'src/lib/player-computer.js',
-].map(read))).join('\n');
 
 test('a dial with one station has nowhere to turn', () => {
   assert.equal(dialCanTurn(0), false);
@@ -88,10 +86,10 @@ test('the knob rests at the same angle for the same station', async () => {
 test('the player bar shows initials behind the artwork', async () => {
   const html = await read('src/index.html');
   assert.match(html, /<div class="player-art-box">\s+<span id="player-art-initials" class="player-art-initials(?:\s+is-emblem)?" aria-hidden="true"(?: hidden)?><\/span>\s+<img id="player-art" alt="" \/>/);
-  const player = await readPlayer();
+  const player = await readPlayerSource();
   assert.match(player, /setMetaText\(item\);\s+setArtInitials\(item\);/);
   assert.match(player, /node\.hidden = !initials;/);
-  const css = await read('src/styles/base.css');
+  const css = await readCss('src/styles/base.css');
   assert.match(css, /\.player-art-initials\[hidden\] \{ display: none; \}/);
   assert.match(css, /\.modal input\[type="number"\] \{/);
 });

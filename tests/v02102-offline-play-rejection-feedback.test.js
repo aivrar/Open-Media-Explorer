@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readCssSync } from './helpers/read-css.js';
 import { droppedEntry, droppedPlaylistItems, releaseUnusedDrops } from '../src/lib/computer-dropped-files.js';
 import { makeComputerItem, playComputerEntries } from '../src/lib/computer-play.js';
 import {
@@ -1459,7 +1459,7 @@ for (const type of ['album', 'folder']) {
 }
 
 test('feedback styles cover reduced motion, forced colors and light themes', () => {
-  const css = file => readFileSync(new URL('../src/styles/' + file + '.css', import.meta.url), 'utf8');
+  const css = file => readCssSync('src/styles/' + file + '.css');
   const computer = css('computer');
   const base = css('base');
   assert.match(computer, /\.computer-play-error\[hidden\]\s*\{\s*display: none/);
