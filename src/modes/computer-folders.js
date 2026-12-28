@@ -4,6 +4,7 @@ import {
   addComputerFolder, listComputerFolders, pickComputerFolder, relocateComputerFolder, removeComputerFolder,
 } from '../lib/computer-client.js';
 import { removeFolderOrderForRoot } from '../lib/computer-folder-order.js';
+import { removeComputerFolderViewsForRoot } from '../lib/computer-folder-views.js';
 import {
   getComputerFolderName, removeComputerFolderNamesForRoot, setComputerFolderName,
 } from '../lib/computer-folder-names.js';
@@ -217,6 +218,7 @@ export function mountComputerFolders(host, {
         (data) => {
           removeComputerFolderNamesForRoot(id);
           removeFolderOrderForRoot(id);
+          removeComputerFolderViewsForRoot(id);
           if (renamingId === id) renamingId = null;
           applyChange(data);
           return rowControls[index]?.remove || addButton;

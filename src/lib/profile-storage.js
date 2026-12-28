@@ -28,6 +28,7 @@ export const PROFILE_STORAGE_KEYS = Object.freeze([
   'worldmedia.booknotes.v1', // Saved audiobook notes (lib/book-notes.js)
   'worldmedia.computerfoldernames.v1', // Custom display names for Computer folders
   'worldmedia.computerFolderOrder.v1', // Private Computer folder years and ordering
+  'worldmedia.computerFolderViews.v1', // Private Computer file views by folder and media kind
   'worldmedia.wikipediaoverrides.v1', // Wikipedia articles chosen in Now Playing (lib/wikipedia-overrides.js)
   'worldmedia.filmoverrides.v1', // Film articles and manual details (lib/film-overrides.js)
 ]);

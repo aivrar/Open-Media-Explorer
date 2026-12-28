@@ -21,6 +21,7 @@ PROFILE_TRANSFER_FILENAME = "profile-preferences.json"
 PROFILE_TRANSFER_VERSION = 1
 PROFILE_TRANSFER_MAX_BYTES = 2 * 1024 * 1024
 COMPUTER_FOLDER_ORDER_KEY = "worldmedia.computerFolderOrder.v1"
+COMPUTER_FOLDER_VIEWS_KEY = "worldmedia.computerFolderViews.v1"
 PROFILE_TRANSFER_KEYS = frozenset({
     "worldmedia.favorites.v1",
     "worldmedia.settings.v1",
@@ -41,6 +42,7 @@ PROFILE_TRANSFER_KEYS = frozenset({
     "worldmedia.booknotes.v1",  # Saved audiobook notes (src/lib/book-notes.js)
     "worldmedia.computerfoldernames.v1",  # Custom display names for Computer folders
     "worldmedia.computerFolderOrder.v1",  # Private Computer folder years and ordering
+    "worldmedia.computerFolderViews.v1",  # Private Computer file views by folder and media kind
     "worldmedia.wikipediaoverrides.v1",  # Wikipedia articles chosen in Now Playing (src/lib/wikipedia-overrides.js)
     "worldmedia.filmoverrides.v1",  # Film articles and manual details (src/lib/film-overrides.js)
 })

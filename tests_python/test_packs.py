@@ -89,8 +89,12 @@ class PackTests(BackupTestCase):
         order = json.dumps({'v': 1, 'folders': {
             parent: {'sort': 'custom', 'order': [child]}, child: {'year': 1984},
         }})
-        save_profile_transfer({'worldmedia.favorites.v1': json.dumps([self.row]), key: order}, self.paths)
+        views_key = 'worldmedia.computerFolderViews.v1'
+        movies = json.dumps(['private-root', 'Private movie directory'])
+        views = json.dumps({'v': 1, 'views': {'videos': {movies: 'showcase'}}})
+        save_profile_transfer({'worldmedia.favorites.v1': json.dumps([self.row]), key: order, views_key: views}, self.paths)
         self.assertEqual(load_profile_transfer(self.paths)[key], order)
+        self.assertEqual(load_profile_transfer(self.paths)[views_key], views)
         _, backup = self.backup()
         restored = json.loads(backup.read(DATA + 'profile-preferences-extra.json'))
         self.assertEqual(restored['values'][key], order)
@@ -101,6 +105,8 @@ class PackTests(BackupTestCase):
                     raw = out.read(member)
                     self.assertNotIn(key.encode(), raw)
                     self.assertNotIn(b'Private album directory', raw)
+                    self.assertNotIn(views_key.encode(), raw)
+                    self.assertNotIn(b'Private movie directory', raw)
 
     def test_removed_favorites_and_their_addresses_never_enter_a_pack(self):
         private = 'https://history.example/live?token=removed-only-token'

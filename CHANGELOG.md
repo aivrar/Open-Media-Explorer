@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.107 - 2026-12-27
+
+Enabled Film Showcase on subfolder-only video folders (recursive per-folder Showcase) and added per-folder file view memory with ancestor inheritance (Discussion #9).
+
+### Subfolder-Only Film Showcase Support & Per-Folder File View Memory (Discussion #9)
+- **Subfolder-only & recursive per-folder `Film showcase` (`src/modes/computer.js`, `src/modes/computer-browse.js`, `src/modes/computer-film-showcase.js`, `tests/v02106-recent-art-scrub-and-folder-showcase.test.js`):** Enabled `.computer-file-view-switch` (including the **Film showcase** icon) on any Videos folder containing direct or nested videos (`folder.end > folder.start`) while keeping empty folders and the unsearched `Videos -> Folders` root hidden. Embedded folder Showcase now shows and searches `catalogFolderEntries(currentFolder)` across the folder and its subfolders while preserving breadcrumbs and navigable subfolder chips/cards, normalizing Showcase anchors (`anchorOffset: 0, anchorExact: true`), preserving selected film & detail scroll across double-pass layout round-trips, preventing nested posters from stealing focus in `List`/`Grid`/`Large`, restoring carousel poster/stage focus across drive availability rebuilds and rescans, and preserving audiobook folder focus recovery.
+- **Per-folder file view memory with ancestor inheritance (`src/lib/computer-folder-views.js`, `src/modes/computer.js`, `src/modes/computer-folders.js`, `src/lib/profile-storage.js`, `src/lib/state.js`, `worldmedia_runtime.py`, `worldmedia_packs.py`, `tests/v02107-per-folder-view-memory.test.js`, `tests/computer-file-views-and-sorting.test.js`, `tests_python/test_backup.py`, `tests_python/test_packs.py`):** Added private per-folder/per-kind file view persistence (`worldmedia.computerFolderViews.v1`) with ancestor inheritance, explicit child pinning, session-only fallback when `localStorage` is unavailable, 500-entry deterministic LRU eviction under the shared 2 MiB profile budget (with shrinking writes for root removal), `storage`-event cache invalidation, focus/anchor-preserving external view transitions, automatic root-removal cleanup, profile backup/transfer preservation, exclusion from exported public media packs, preservation across **Purge cache**, and clearing on **Reset profile**.
+
 ## 0.2.106 - 2026-12-27
 
 Added custom IPTV & radio station artwork support to Recently Played, click-and-drag alphabetical scrubbing in Film Showcase, a per-folder Film Showcase toggle on the right-side file view switcher, and a built-in Edit info panel with custom Wikipedia lookup and manual genre/synopsis/director/cast editing (Discussion #9).

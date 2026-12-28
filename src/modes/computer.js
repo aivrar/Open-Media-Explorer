@@ -13,6 +13,9 @@ import {
   getComputerFolderName, onComputerFolderNamesChange, setComputerFolderName,
 } from '../lib/computer-folder-names.js';
 import {
+  getComputerFolderView, onComputerFolderViewsChange, resetComputerFolderViewsCache, setComputerFolderView,
+} from '../lib/computer-folder-views.js';
+import {
   bookPlaybackOptions, bookResumeIndex, computerOpenMessage, computerQueueState,
   isComputerShuffleScopeActive, makeComputerItem, onComputerShuffleChange,
   playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder,
@@ -85,6 +88,7 @@ const preferences = {
 };
 
 export function resetComputerSessionViewForTests() {
+  resetComputerFolderViewsCache({ clearSession: true });
   preferences.kind = 'music';
   preferences.fileView = 'list';
   preferences.folderLayout = 'inline';
@@ -139,6 +143,7 @@ export function renderComputer(host, deps = {}) {
     ...folderDeps
   } = deps;
   unmount?.();
+  resetComputerFolderViewsCache();
   if (isComputerMediaLocked(appState().settings)) {
     const gate = doc.createElement('section');
     gate.className = 'computer-lock-gate';
@@ -637,7 +642,8 @@ export function renderComputer(host, deps = {}) {
   function supportsFileView() {
     if (content.hidden) return false;
     if (preferences.kind === 'videos' && screenType === 'folder') {
-      return Boolean(mounted?.item?.files.length || screen?.hasFiles?.());
+      const folder = mounted?.item;
+      return Boolean(folder?.files.length || folder?.end > folder?.start || screen?.hasFiles?.());
     }
     if (screenType === 'songs' || screenType === 'videos' || screenType === 'folder'
       || screenType === 'album' || screenType === 'artist' || screenType === 'show'
@@ -645,12 +651,18 @@ export function renderComputer(host, deps = {}) {
     return screenType === 'folders' && !tilesUsePanel && Boolean(screen?.hasFiles?.());
   }
 
-  function supportsShowcase() {
-    return preferences.kind === 'videos' && ['videos', 'folders', 'folder'].includes(screenType);
+  function supportsShowcase(kind = preferences.kind, type = screenType) {
+    return kind === 'videos' && ['videos', 'folders', 'folder'].includes(type);
+  }
+
+  function resolvedFileView(kind = preferences.kind, type = screenType, folder = mounted?.item) {
+    const saved = type === 'folder' && folder ? getComputerFolderView(kind, folder) : null;
+    const mode = saved ?? preferences.fileView;
+    return mode === 'showcase' && !supportsShowcase(kind, type) ? 'list' : mode;
   }
 
   function effectiveFileView() {
-    return preferences.fileView === 'showcase' && !supportsShowcase() ? 'list' : preferences.fileView;
+    return mounted?.fileView ?? resolvedFileView();
   }
 
   const fileViewSwitch = element('div', 'computer-file-view-switch');
@@ -678,14 +690,37 @@ export function renderComputer(host, deps = {}) {
 
   function syncFileViewSwitch() {
     fileViewSwitch.hidden = !supportsFileView();
+    const current = effectiveFileView();
     for (const [mode, btn] of fileViewButtons) {
       btn.hidden = mode === 'showcase' && !supportsShowcase();
-      btn.setAttribute('aria-pressed', String(effectiveFileView() === mode));
+      btn.setAttribute('aria-pressed', String(current === mode));
     }
   }
 
+  let savingFolderView = false;
   function setFileView(next, location) {
-    if (next === effectiveFileView() || (next === 'showcase' && !supportsShowcase())) return;
+    if (next === 'showcase' && !supportsShowcase()) return;
+    const current = effectiveFileView();
+    if (screenType === 'folder' && mounted?.item?.key) {
+      // Even the already selected button pins an inherited view. Handle our
+      // synchronous notification here so we can use the pre-click location.
+      savingFolderView = true;
+      try {
+        if (!setComputerFolderView(preferences.kind, mounted.item.key, next)) return;
+      } finally {
+        savingFolderView = false;
+      }
+    } else {
+      if (next === current) return;
+      preferences.fileView = next;
+      if (appState === getState) saveSettings({ computerFileView: next });
+    }
+    transitionFileView(current, next, location);
+  }
+
+  function transitionFileView(current, next, location) {
+    if (next === current) return;
+    const restorePageFocus = results.contains?.(doc.activeElement);
     const raw = location || screenLocation() || {};
     // Folder focus and the file viewport can belong to separate lists.
     // Inline cards use a prefixed key that a list of file rows cannot resolve.
@@ -707,6 +742,10 @@ export function renderComputer(host, deps = {}) {
         ...(anchorKey != null ? { anchorKey, anchorOffset: 0, anchorExact: true } : null),
       };
     const savedLocation = {
+      restorePageFocus, showAction: raw.showAction,
+      // Back is already the fallback when the selected nested film has no row.
+      // Let the poster reclaim focus when returning to Showcase.
+      heroAction: raw.heroAction === 'back' ? undefined : raw.heroAction,
       ...(raw.sort !== undefined ? { sort: raw.sort } : null),
       ...(raw.group !== undefined ? { group: raw.group } : null),
       ...(raw.foldersTop != null ? { foldersTop: raw.foldersTop } : null),
@@ -716,11 +755,17 @@ export function renderComputer(host, deps = {}) {
       ...(raw.albumsTop != null ? { albumsTop: raw.albumsTop } : null),
       ...anchor,
     };
-    preferences.fileView = next;
-    if (appState === getState) saveSettings({ computerFileView: next });
-    syncFileViewSwitch();
+    // The folder's history entry outlives view changes, including views with no file rows.
+    if (screenType === 'folder' && preferences.kind === 'videos') {
+      const page = trail.at(-1);
+      if (current === 'showcase') page.showcaseAnchor = raw.filesAnchor;
+      else if (raw.part === 'files' && raw.key != null && raw.key !== page.showcaseAnchor?.anchorKey) {
+        page.showcaseAnchor = { anchorKey: raw.key };
+      }
+    }
     resetScreen(null);
     render(false, savedLocation, true);
+    if (restorePageFocus && !results.contains?.(doc.activeElement)) screen?.focus?.(0);
   }
   const selectionBar = element('div', 'computer-selection-bar');
   selectionBar.hidden = true;
@@ -2390,6 +2435,12 @@ export function renderComputer(host, deps = {}) {
       const location = restorePlaylistReturn();
       if (saved == null) saved = location;
     }
+    // Both layout passes need the same film, including when Back changes the folder view.
+    const page = trail.at(-1);
+    if (snapshot.loaded && page?.showcaseAnchor && resolvedFileView(preferences.kind, page.type, page.key) === 'showcase') {
+      saved = { ...(saved ?? restore), filesAnchor: page.showcaseAnchor };
+      delete page.showcaseAnchor;
+    }
     railView = null;
     const location = saved ?? restore;
     renderScreen(resetScroll, saved, force, artChange);
@@ -2547,7 +2598,7 @@ export function renderComputer(host, deps = {}) {
     panelView = usePanel ? type : null;
     railView = tileView ? type : kind === 'videos' && type === 'movies' && !trail.length ? 'movies' : null;
     const sameView = sameKind && type === prevType && (item?.key ?? null) === prevItemKey && tilesUsePanel === usePanel;
-    const restorePageFocus = sameView && hadResultsFocus;
+    const restorePageFocus = saved?.restorePageFocus || (sameView && hadResultsFocus);
     const preserve = sameView ? liveRefresh : undefined;
     if (availabilityRebuild || !sameKind || screenType !== type || tilesUsePanel !== usePanel) resetScreen(type, preserve);
     else if (!preserve) invalidatePlayFeedback();
@@ -2557,7 +2608,7 @@ export function renderComputer(host, deps = {}) {
       onBack: back, open, play: playFrom, loadImage, currentId, technical,
       windowOptions: geometry, query, empty: emptyMessage, offline, onOffline, missing, onMissing,
       onNavigate: invalidatePlayFeedback,
-      fileView: effectiveFileView(),
+      fileView: resolvedFileView(kind, type, item),
       appState, folderDisplayName,
       onAddToPlaylist: movie => addToLatestPlaylist(collectionDragPayload(movie)),
       tileActions: usePanel ? musicPanel.tileActions(type) : undefined,
@@ -2697,7 +2748,8 @@ export function renderComputer(host, deps = {}) {
     const detailTechnical = kind === 'videos' && technicalDetails;
     const sameMountedItem = mounted?.item === item
       || (type === 'folder' && mounted?.item && item && sameFolderBreadcrumbs(mounted.item, item));
-    if (!force && sameMountedItem && mounted?.technical === detailTechnical && !saved) {
+    if (!force && !saved && sameMountedItem && mounted?.technical === detailTechnical
+        && mounted.fileView === options.fileView) {
       if (mounted.data === data && mounted.item === item) {
         if (mounted.query === query) {
           if (!artChange) return;
@@ -2731,7 +2783,7 @@ export function renderComputer(host, deps = {}) {
     }
     const location = saved || (!resetScroll && screenLocation());
     resetScreen(type, preserve);
-    mounted = { data, item, query, technical: detailTechnical };
+    mounted = { data, item, query, technical: detailTechnical, fileView: options.fileView };
     options.saved = location;
     options.restorePageFocus = restorePageFocus;
 
@@ -2793,7 +2845,7 @@ export function renderComputer(host, deps = {}) {
           : mountGroupCards(results, type, data, { ...options, searchHits });
       }
     }
-    if (restorePageFocus && location?.key == null && !results.contains?.(doc.activeElement)) {
+    if (restorePageFocus && !results.contains?.(doc.activeElement)) {
       screen.focus?.(0);
     }
     summary.textContent = screen.empty || '';
@@ -2870,6 +2922,14 @@ export function renderComputer(host, deps = {}) {
   const unsubscribeStarOrder = onState('computer-stars-order', refreshFavorites);
   const unsubscribeSettings = onState('settings-change', (_settings, keys) => {
     if (!keys || keys.includes('nowPlayingWikipedia') || keys.includes('wikipedia')) screen?.syncLookups?.();
+    if (!keys || keys.includes('computerFileView')) {
+      const next = _settings?.computerFileView;
+      if (next !== preferences.fileView && fileViews.some(([mode]) => mode === next)) {
+        const current = effectiveFileView();
+        preferences.fileView = next;
+        if (supportsFileView()) transitionFileView(current, resolvedFileView());
+      }
+    }
     if (!keys || keys.includes('computerFolderLayout')) {
       const next = normalizeComputerFolderLayout(_settings?.computerFolderLayout);
       if (next !== preferences.folderLayout) {
@@ -2911,6 +2971,9 @@ export function renderComputer(host, deps = {}) {
     render();
     musicPanel.refresh(true);
   });
+  const unsubscribeFolderViews = onComputerFolderViewsChange(() => {
+    if (!savingFolderView && screenType === 'folder') transitionFileView(effectiveFileView(), resolvedFileView());
+  }, win);
   const unsubscribePlaylists = subscribeComputerSessionPlaylists(() => {
     if (controller.signal.aborted) return;
     if (preferences.kind === 'playlist') render();
@@ -2960,6 +3023,7 @@ export function renderComputer(host, deps = {}) {
     unsubscribeMode();
     unsubscribeLocate();
     unsubscribeFolderNames();
+    unsubscribeFolderViews();
     unsubscribeSettings();
     unsubscribeLock();
     unsubscribeShuffle();

@@ -922,8 +922,11 @@ export function mountFolderBrowser(host, tree, folder, {
     }
     stripShell.hidden = strip.hidden = hide;
     const keys = new Set(folders?.map(directory => directory.key));
+    let removedFocusIndex;
     for (const [key, entry] of chips) {
-      if (!keys.has(key)) removeChip(key, entry);
+      if (keys.has(key)) continue;
+      if (!hide && entry.wrap.contains(doc.activeElement)) removedFocusIndex = entry.index;
+      removeChip(key, entry);
     }
     folders?.forEach((directory, index) => {
       const existing = chips.get(directory.key);
@@ -955,6 +958,7 @@ export function mountFolderBrowser(host, tree, folder, {
     });
     if (location?.foldersTop != null) strip.scrollTop = location.foldersTop;
     if (location?.foldersScrollLeft != null) strip.scrollLeft = location.foldersScrollLeft;
+    if (removedFocusIndex != null) restoreFolderFocus(folders[Math.min(removedFocusIndex, folders.length - 1)].key);
     syncStripNav();
   }
 
@@ -1081,10 +1085,12 @@ export function mountFolderBrowser(host, tree, folder, {
       return file ? { ...positions, part: 'files', ...file } : positions;
     },
     updateQuery(text, location, opts) {
+      const hadFileFocus = currentFolder && (table.viewport.contains(doc.activeElement)
+        || (restorePageFocus && location?.part === 'files'));
       const matches = entrySearch(text, { paths: true });
-      entries = currentFolder?.files || [];
-      // Folders without direct files show recursive search results in every view.
-      if (matches && showcase && entries.length) {
+      const showcaseEntries = showcase && currentFolder ? catalogFolderEntries(currentFolder) : null;
+      entries = showcaseEntries ?? currentFolder?.files ?? [];
+      if (matches && showcaseEntries) {
         entries = entries.filter(matches);
       } else if (matches) {
         entries = [];
@@ -1104,10 +1110,9 @@ export function mountFolderBrowser(host, tree, folder, {
           ? !entries.some((entry) => !isAudioSnippet(entry)) : !currentFolder.trackCount;
       }
       searchingFolders = Boolean(matches) && kind === 'music' && !currentFolder;
-      const folderShowcase = showcase && currentFolder;
-      const visible = searchingFolders ? foldersMatching(text) : matches && !folderShowcase ? [] : directories;
+      const visible = searchingFolders ? foldersMatching(text) : matches && !showcaseEntries ? [] : directories;
       // A search with no hits still needs the folder strip and a clear empty state.
-      const showFiles = Boolean(entries.length || (folderShowcase && currentFolder.files.length));
+      const showFiles = Boolean(entries.length || showcaseEntries?.length);
       const mixed = Boolean(currentFolder && !searchingFolders && visible.length && showFiles);
       const effectiveLayout = effectiveFolderLayout();
       if (layoutSwitch) {
@@ -1135,16 +1140,34 @@ export function mountFolderBrowser(host, tree, folder, {
         const source = videoTitleSource?.();
         const movies = sortBy(entries.map(entry => showcaseMovie(entry, source)), movie => movie.title);
         showcase.update(movies, fileAnchor?.film || fileAnchor, { restoreFocus: restorePageFocus });
+        // A view switch can carry a saved film as well as the focused row.
+        // Rebuilding an existing Showcase has its own control focus rules.
+        const fromRow = location?.part === 'files' && (!fileAnchor?.film || location.restorePageFocus);
+        if (restorePageFocus && fromRow && location.key != null && showcase.location().key === location.key) {
+          showcase.focus();
+        }
       } else {
+        // A recursive poster may have no row here. Never fall back to its carousel index.
+        const missingFilm = fileAnchor?.film && !entries.some(entry => entry.id === fileAnchor.anchorKey);
+        const anchor = missingFilm ? null : fileAnchor;
         update(table, entries, {
           top: location?.filesTop ?? location?.top, part: 'files',
-          anchorKey: fileAnchor?.anchorKey, anchorOffset: fileAnchor?.anchorOffset, anchorExact: fileAnchor?.anchorExact,
-          ...(location?.part === 'files' ? { key: location.key, index: location.index } : null),
+          anchorKey: anchor?.anchorKey, anchorOffset: anchor?.anchorOffset, anchorExact: anchor?.anchorExact,
+          ...(location?.part === 'files' && !missingFilm ? { key: location.key, index: location.index } : null),
         }, { part: 'files', table: true, sort: sort?.choice, leading: inlineFolders });
+      }
+      if (hadFileFocus && (table.viewport.hidden || (showcase && !showcase.captureAnchor()))) {
+        if (compact) restoreFolderFocus(visible[0].key);
+        else back.focus({ preventScroll: true });
       }
       // A different layout may have saved an unrelated pixel offset. Reveal
       // the actual folder after both virtual windows have finished drawing.
-      if (folderKey != null) restoreFolderFocus(folderKey);
+      if (folderKey != null) {
+        const missing = restorePageFocus && location === saved && !visible.some(folder => folder.key === folderKey);
+        const target = missing ? visible[0]?.key : folderKey;
+        if (target != null) restoreFolderFocus(target);
+        else back?.focus({ preventScroll: true });
+      }
       syncFolderRename(visible);
       lastSearchingFolders = searchingFolders;
       screen.empty = grid.viewport.hidden && table.viewport.hidden ? empty(currentFolder || matches ? `${noun}s` : 'folders') : '';

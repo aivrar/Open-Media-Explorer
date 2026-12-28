@@ -21,7 +21,7 @@ from worldmedia_backup import (
     safe_export_name,
 )
 from worldmedia_playlists import BACKUP_STREAM_TAG, PlaylistStore, parse_playlist
-from worldmedia_runtime import RuntimePaths, save_profile_transfer
+from worldmedia_runtime import RuntimePaths, load_profile_transfer, save_profile_transfer
 
 NOW = datetime(2026, 11, 14, 22, 15, 0)
 TOKEN = "session-token-" + "Q" * 50
@@ -95,6 +95,19 @@ class BackupExportTests(unittest.TestCase):
 
 
 class BackupContentsTests(BackupTestCase):
+    def test_folder_views_round_trip_in_extra_profile_only(self) -> None:
+        key = "worldmedia.computerFolderViews.v1"
+        folder = json.dumps(["drive", "Movies"], separators=(",", ":"))
+        views = json.dumps({"v": 1, "views": {"videos": {folder: "showcase"}, "music": {folder: "grid"}}})
+        save_profile_transfer({"worldmedia.favorites.v1": "[]", key: views}, self.paths)
+        _, archive = self.backup()
+        main = json.loads(self.text(archive, DATA + "profile-preferences.json"))["values"]
+        extra = json.loads(self.text(archive, DATA + "profile-preferences-extra.json"))["values"]
+        self.assertNotIn(key, main)
+        self.assertEqual(extra[key], views)
+        save_profile_transfer({**main, **extra}, self.paths)
+        self.assertEqual(load_profile_transfer(self.paths)[key], views)
+
     def test_manual_film_info_round_trips_in_extra_profile_only(self) -> None:
         key = "worldmedia.filmoverrides.v1"
         edits = json.dumps({"v": 1, "items": {"computer:42": {"genres": ["Drama"], "synopsis": "Local"}}})

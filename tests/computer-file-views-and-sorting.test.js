@@ -13,6 +13,7 @@ import {
 import { createFavoriteGroup } from '../src/lib/favorite-groups.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { renderComputer, resetComputerSessionViewForTests } from '../src/modes/computer.js';
+import { COMPUTER_FOLDER_VIEWS_KEY } from '../src/lib/computer-folder-views.js';
 import {
   mountBookPage, mountFolderBrowser, mountGenres, mountShowPage,
 } from '../src/modes/computer-browse.js';
@@ -609,8 +610,10 @@ test('Computer file view switches between List, Grid, and Large thumbnails, load
   fire(viewBtn('grid'));
   await settle();
   assert.equal(viewBtn('grid').getAttribute('aria-pressed'), 'true');
-  assert.equal(getState().settings.computerFileView, 'grid');
-  assert.equal(JSON.parse(storage.get(STORAGE_KEYS.settings)).computerFileView, 'grid');
+  const savedView = () => JSON.parse(storage.get(COMPUTER_FOLDER_VIEWS_KEY)).views.videos['["vids","Music Videos"]'];
+  assert.equal(savedView(), 'grid');
+  assert.equal(getState().settings.computerFileView, 'list');
+  assert.equal(JSON.parse(storage.get(STORAGE_KEYS.settings)).computerFileView, 'list');
   assert.deepEqual(cardTitles(host), ['Alpha Video', 'Zeta Video']);
   assert.ok(loadedSources.includes('/api/v1/computer/art/mv2'));
   assert.ok(loadedSources.includes('/api/v1/computer/art/mv1'));
@@ -632,6 +635,7 @@ test('Computer file view switches between List, Grid, and Large thumbnails, load
   fire(viewBtn('large'));
   await settle();
   assert.equal(viewBtn('large').getAttribute('aria-pressed'), 'true');
+  assert.equal(savedView(), 'large');
   assert.ok(loadedSources.includes('/api/v1/computer/art/mv1?size=large'));
   assert.ok(loadedSources.includes('/api/v1/computer/art/mv2?size=large'));
 
@@ -647,6 +651,14 @@ test('Computer file view switches between List, Grid, and Large thumbnails, load
   await settle();
   assert.equal(headerOf(host, 'year').getAttribute('aria-sort'), 'ascending');
   assert.deepEqual(rowTitles(host), ['Zeta Video', 'Alpha Video']);
+  assert.equal(savedView(), 'list');
+
+  videoSelect.value = 'videos';
+  fire(videoSelect, 'change');
+  fire(viewBtn('grid'));
+  assert.equal(getState().settings.computerFileView, 'grid');
+  assert.equal(JSON.parse(storage.get(STORAGE_KEYS.settings)).computerFileView, 'grid');
+  assert.equal(savedView(), 'list');
 
   destroy();
 });

@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.106. Learn to install the app, browse ten public sources,
+It covers version 0.2.107. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,18 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.106
+## New in 0.2.16 to 0.2.107
+
+- **Subfolder-Only Film Showcase & Per-Folder File View Memory (v0.2.107):**
+  Videos folders containing only subfolders (such as a `Movies/` folder organized
+  into genre subfolders with no loose files) now show the file view switcher and
+  open cleanly in **Film showcase**, displaying and searching the folder's full
+  subtree while keeping breadcrumbs and navigable subfolder chips/cards intact.
+  File view choices (`List`, `Grid`, `Large`, and **Film showcase**) are now
+  remembered **per folder** (with automatic ancestor inheritance into subfolders,
+  independent per-folder overrides, private profile backup support, and exclusion
+  from exported media packs) so `Movies/` stays in **Film showcase** while
+  `Music Videos/` stays in **Grid** or **List** automatically.
 
 - **Custom IPTV Art in Recently Played, Click-and-Drag A–Z Scrubbing, Per-Folder Film Showcase & Manual Film Info Editor (v0.2.106):**
   **Recently Played** cards in empty **Now Playing** now display user-assigned

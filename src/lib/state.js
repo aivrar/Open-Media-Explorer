@@ -125,6 +125,7 @@ import { clearBookBookmarks } from './book-bookmarks.js';
 import { clearPartResume, removeComputerResumePaths } from './part-resume.js';
 import { clearWikipediaOverrides } from './wikipedia-overrides.js';
 import { clearFilmOverrides } from './film-overrides.js';
+import { clearComputerFolderViews } from './computer-folder-views.js';
 import { clearFilmMetadataCache } from './film-metadata.js';
 
 export const STORAGE_KEYS = {
@@ -1829,6 +1830,7 @@ export function clearCache() {
   clearBookBookmarks();
   clearWikipediaOverrides({ sync: false });
   clearFilmOverrides({ sync: false });
+  clearComputerFolderViews({ sync: false });
   emit('part-resume-cleared');
   emit('picture-settings-cleared');
   emit('favorites-cleared');

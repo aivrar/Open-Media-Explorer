@@ -584,6 +584,8 @@ export function mountFilmShowcase(host, {
     const focused = detail.contains(doc.activeElement) ? doc.activeElement.dataset : null;
     return {
       showcase: true, key: list[index]?.key, filter, byGenre,
+      focusedStage: doc.activeElement === stage,
+      focusedPoster: Boolean(selected && doc.activeElement === selected.center),
       focusedAction: focused?.showcaseAction, focusedGenre: focused?.genre, detailScrollTop: detail.scrollTop,
     };
   }
@@ -593,13 +595,15 @@ export function mountFilmShowcase(host, {
     viewport: root,
     focus: () => selected?.center.focus({ preventScroll: true }),
     focusedRow: () => selected && root.contains(doc.activeElement) ? { key: selected.movie.key, index } : null,
-    captureAnchor: () => selected && { anchorKey: selected.movie.key, film: location() },
+    captureAnchor: () => selected && {
+      anchorKey: selected.movie.key, anchorOffset: 0, anchorExact: true, film: location(),
+    },
     revealEntry: id => move(list.findIndex(movie => movie.key === id)),
     update(entries, saved, { reset = false, restoreFocus = false } = {}) {
       const previousKey = list[index]?.key;
       const current = location();
       const previous = saved?.showcase ? saved : current;
-      const { key: focusKey, focusedAction, focusedGenre } = restoreFocus ? previous : current;
+      const { key: focusKey, focusedAction, focusedGenre, focusedPoster } = restoreFocus ? previous : current;
       const key = saved?.key ?? saved?.anchorKey ?? (!reset ? previousKey : null);
       if (saved?.showcase) {
         filter = saved.filter;
@@ -608,7 +612,12 @@ export function mountFilmShowcase(host, {
       all = entries;
       indexGenres();
       applyFilter(key, reset ? null : previous);
-      if (!reset && selected && focusKey === selected.movie.key && (focusedAction || focusedGenre)) {
+      const restoreSelection = !reset && selected && (focusedPoster || focusedAction || focusedGenre);
+      if (restoreFocus && !reset && selected && previous.focusedStage) {
+        stage.focus({ preventScroll: true });
+      } else if (restoreSelection && (focusedPoster || focusKey !== selected.movie.key)) {
+        selected.center.focus({ preventScroll: true });
+      } else if (restoreSelection) {
         const { actions, links, pills, playButton } = selected;
         const target = focusedGenre
           ? [...pills.children].find(el => el.dataset.genre === focusedGenre)

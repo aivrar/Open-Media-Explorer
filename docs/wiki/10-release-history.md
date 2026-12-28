@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.107 (2026-12-27)
+
+**Subfolder-Only Film Showcase Support & Per-Folder File View Memory (Discussion #9):**
+Enabled the right-side file view switcher (including the **Film showcase** icon) on Videos folders that contain only subfolders (such as a `Movies/` folder organized by genre with zero loose files), showcasing and searching all videos recursively inside the open folder while keeping breadcrumbs, header controls, and navigable subfolder chips/cards intact (and keeping empty folders and the unsearched `Videos → Folders` root cleanly separated). Added private **per-folder file view memory** (`worldmedia.computerFolderViews.v1`) scoped by media kind with automatic ancestor inheritance into subfolders, explicit child pinning/overrides, bounded 500-entry deterministic LRU eviction under the 2 MiB profile budget, cross-tab `storage`-event cache invalidation, focus and scroll continuity across view switches/rescans/availability rebuilds, automatic cleanup on folder-root removal, profile backup preservation, and automatic exclusion from shareable media packs.
+[Release notes](../RELEASE_NOTES_0.2.107.md)
+
 ## v0.2.106 (2026-12-27)
 
 **Custom IPTV Art in Recently Played, Click-and-Drag A–Z Scrubbing, Per-Folder Film Showcase Icon & Manual Film Info Editor (Discussion #9):**

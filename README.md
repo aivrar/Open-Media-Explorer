@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.106 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.106/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.106/WorldMediaWindows-0.2.106-portable.zip)
-&middot; [What's new in v0.2.106](docs/RELEASE_NOTES_0.2.106.md)
+[**Download v0.2.107 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.107/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.107/WorldMediaWindows-0.2.107-portable.zip)
+&middot; [What's new in v0.2.107](docs/RELEASE_NOTES_0.2.107.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.106:** **Custom IPTV Art in Recently Played, Click-and-Drag A–Z Scrubbing, Per-Folder Film Showcase Icon & Manual Film Info Editor (Discussion #9)**
-> (Added custom user station artwork to empty **Now Playing** Recently Played cards; added click-and-drag alphabetical scrubbing with a floating callout bubble to **Film showcase**; added a 4th **Film showcase** icon to the right-side Videos file view switcher so any folder or subfolder can switch into Showcase while keeping breadcrumbs and subfolders navigable; and added an inline **Edit info** panel with custom Wikipedia article lookup, clickable Genre bubbles, and manual Synopsis/Director/Cast/Rating/IMDb editing backed up with your profile).
-> See the [v0.2.106 Release Notes](docs/RELEASE_NOTES_0.2.106.md)
+> **New in v0.2.107:** **Subfolder-Only Film Showcase & Per-Folder File View Memory (Discussion #9)**
+> (Enabled **Film showcase** on subfolder-only Videos folders—like a `Movies/` folder organized into genre subfolders with zero loose files—by showcasing and searching the folder's full subtree while keeping breadcrumbs and subfolder chips navigable; and added private **per-folder file view memory** with ancestor inheritance so `Movies/` stays in Film Showcase while `Music Videos/` stays in Grid or List automatically without bleeding across folders).
+> See the [v0.2.107 Release Notes](docs/RELEASE_NOTES_0.2.107.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
