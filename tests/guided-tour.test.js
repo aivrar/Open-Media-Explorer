@@ -1,3 +1,4 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -189,5 +190,5 @@ test('tour is ASCII and has motion and high-contrast rules', () => {
   assert.match(css, /forced-colors/);
   const main = read('main.js');
   assert.match(main, /hasSavedProfile\(\);[\s\S]*await initState\(\);[\s\S]*maybeStartGuidedTour\(hadSavedProfile/);
-  for (const file of ['lib/settings.js', 'modes/about.js']) assert.match(read(file), /data-act="guided-tour"/);
+  for (const source of [readSettingsSourceSync(), read('modes/about.js')]) assert.match(source, /data-act="guided-tour"/);
 });

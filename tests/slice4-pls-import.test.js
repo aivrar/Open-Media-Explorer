@@ -1,3 +1,4 @@
+import { readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -36,6 +37,6 @@ test('the playlist wording names .pls wherever it names .m3u', async () => {
   // The short option fits the collapsed dropdown; the help text names the formats.
   assert.match(controls, /\['playlist', 'Online playlist'\]/);
   assert.match(controls, /or select Online playlist for an M3U, PLS, XSPF, JSON or CSV channel list\. Adding the same link updates it;/);
-  const render = await read('src/modes/library/render.js');
+  const render = await readLibraryRenderSource();
   assert.match(render, /'Import a playlist above, or clear your filters\.'/);
 });

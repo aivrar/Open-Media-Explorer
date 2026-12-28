@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -22,7 +23,7 @@ test('appearance switches cover exactly the top tabs and Library is always shown
     assert.deepEqual(labels, Object.values(TOP_TABS), path);
   }
 
-  const js = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const js = await readSettingsSource();
   const appearance = js.match(/<h3>Appearance<\/h3>[\s\S]*?<\/section>/)[0];
   assert.match(appearance, /<legend>Tabs shown<\/legend>/);
   const launch = appearance.match(/<select id="settings-default-mode"[^>]*>([\s\S]*?)<\/select>/)[1];

@@ -1,6 +1,6 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { FakeElement } from './helpers/fake-dom.js';
 import { bindUpdateCheck, UPDATE_CHECK_FAILED } from '../src/lib/settings.js';
 
@@ -313,7 +313,7 @@ test('bindUpdateCheck.apply awaits flushProfile before applyUpdate and continues
 });
 
 test('Settings modal markup includes self-update controls and destroy cleanup', async () => {
-  const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const settings = await readSettingsSource();
   assert.match(settings, /id="setting-update-install"[^>]*hidden/);
   assert.match(settings, /id="setting-update-cancel"[^>]*hidden>Cancel<\/button>/);
   assert.match(settings, /<progress id="setting-update-progress"[^>]*hidden><\/progress>/);

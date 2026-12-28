@@ -1,3 +1,4 @@
+import { readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -114,7 +115,7 @@ test('a held source beside a slow one does not hide the message; a search keeps 
 });
 
 test('the empty page and the sidebar use the slow-retry wording; the chain marks the status', async () => {
-  const render = await read('src/modes/library/render.js');
+  const render = await readLibraryRenderSource();
   assert.match(render, /const slowSources = onlyHolds \? \[\] : viewSlowRetrySources\(\);/);
   assert.match(render, /slowSources\.length > 0 \? notAnsweringText\(slowSources\) : 'No matching items'/);
   assert.match(render, /World Media tries again by itself every few minutes\. Retry now, below, tries at once\./);

@@ -1,10 +1,10 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import { assignComputerPins } from '../src/lib/eq-computer-pins.js';
 import { assignEqPin } from '../src/lib/eq-station-pins.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { readFileSync } from 'node:fs';
 
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { clearComputerQueue, makeComputerItem } from '../src/lib/computer-play.js';
@@ -22,7 +22,7 @@ import {
 } from '../src/lib/part-resume.js';
 import { EXTRA_SETTINGS_STORAGE_KEY } from '../src/lib/profile-storage.js';
 import {
-  MPV_DESKTOP_NOTE, MPV_LOCAL_VIDEO_HINT, bindMpvSection, mpvSettingsSectionHtml,
+  MPV_DESKTOP_NOTE, MPV_LOCAL_VIDEO_HINT, SETTINGS_TABS, bindMpvSection, mpvSettingsSectionHtml,
 } from '../src/lib/settings.js';
 import {
   emit, getState, normalizeSettings, saveSettings, setMode, STORAGE_KEYS,
@@ -30,7 +30,7 @@ import {
 import * as player from '../src/lib/player.js';
 import { createPlayerDom, FakeElement } from './helpers/fake-dom.js';
 
-const settingsSource = readFileSync(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+const settingsSource = readSettingsSourceSync();
 const ID_A = 'a'.repeat(24);
 const ID_B = 'b'.repeat(24);
 
@@ -137,7 +137,12 @@ serial('settings markup places MPV beside FFmpeg', () => {
   const ffmpeg = settingsSource.indexOf('data-ffmpeg-section');
   const call = settingsSource.indexOf('${mpvSettingsSectionHtml()}');
   const sources = settingsSource.indexOf('<h3>Sources</h3>');
-  assert.ok(ffmpeg !== -1 && call > ffmpeg && call < sources);
+  // Sources is in Content. Both tool sections must be inside the Tools template.
+  const tools = settingsSource.indexOf('export function renderToolsTabHtml(');
+  const endTools = settingsSource.indexOf('export function bindToolsTab(');
+  assert.ok(sources !== -1 && tools > sources && ffmpeg > tools);
+  assert.ok(ffmpeg !== -1 && call > ffmpeg && call < endTools);
+  assert.deepEqual(SETTINGS_TABS.find(tab => tab.id === 'tools').sections, ['mpv', 'ffmpeg', 'capture', 'server']);
 });
 
 serial('useMpvForLocalVideo defaults on and stays in the main settings blob', (t) => {

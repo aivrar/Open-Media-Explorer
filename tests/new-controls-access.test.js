@@ -1,3 +1,4 @@
+import { readSettingsSourceSync, readNowPlayingSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -129,14 +130,14 @@ test('"Use the station\'s own stream" outside the Library: focus moves to the co
     const source = read('src/modes/library/detail.js');
     assert.match(source, /detailBestStream = createBestStreamStatus\(item\);/);
     // The tab passes its favorite star.
-    assert.match(read('src/modes/now-playing.js'), /deps\.bestStream\(item, \{ focusAfterUse: \(\) => fav \}\)/);
+    assert.match(readNowPlayingSourceSync(), /deps\.bestStream\(item, \{ focusAfterUse: \(\) => fav \}\)/);
   } finally {
     globalThis.document = previous;
   }
 });
 
 test('Settings: the best stream choice and the processor limit are described by their lines; the limit is a real disabled input at Light', () => {
-  const settings = read('src/lib/settings.js');
+  const settings = readSettingsSourceSync();
   assert.match(settings, /<div class="description" id="settings-best-stream-hint">\s+When a station or channel lists several streams:\s+<ul>[\s\S]*?<\/ul>\s+<\/div>/);
   assert.match(settings, /<select id="settings-best-stream" data-field="bestStreamMode" aria-describedby="settings-best-stream-hint">/);
   assert.match(settings, /<span class="description" id="settings-processor-limit-hint" data-processor-limit-hint><\/span><span class="description processor-limit-note" role="status" data-processor-limit-note><\/span>/);

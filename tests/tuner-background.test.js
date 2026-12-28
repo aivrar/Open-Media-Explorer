@@ -1,3 +1,4 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -93,7 +94,7 @@ const layerOf = (root) => root.children.find((n) => n.className === 'tuner-viz-b
 
 test('released: offered in Settings (one plain sentence), off by default; held, nothing made, not even a listener', () => {
   assert.equal(TUNER_BACKGROUND_RELEASED, true);
-  const settings = read('src/lib/settings.js');
+  const settings = readSettingsSourceSync();
   assert.match(settings, /\$\{TUNER_BACKGROUND_RELEASED \? `<div class="row">[\s\S]*data-field="tunerVisualizerBackground"[\s\S]*?` : ''\}/);
   assert.equal(TUNER_BACKGROUND_TEXT.description.split(/[.!?](\s|$)/).filter((part) => part && part.trim()).length, 1, 'one sentence');
   assert.ok(TUNER_BACKGROUND_TEXT.description.endsWith('.'));

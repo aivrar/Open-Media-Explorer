@@ -1,3 +1,4 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -612,7 +613,7 @@ test('Cached release hydrates Settings, manual results update the badge, active 
 
 test('Update button preserves four topbar icons and focuses the available Settings action', t => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-  const settings = read('../src/lib/settings.js');
+  const settings = readSettingsSourceSync();
   assert.match(settings, /data-field="checkUpdatesOnStartup"/);
   assert.match(settings, /data-settings-updates/);
   const tools = read('../src/index.html').split('<div class="topbar-tools">')[1].split('</header>')[0];

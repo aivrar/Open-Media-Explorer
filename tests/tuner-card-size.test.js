@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -73,7 +74,7 @@ test('the size is stored inside the saved settings, never as a new profile key',
 });
 
 test('Settings has the control under Appearance and applies it at once', async () => {
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   const appearance = settings.match(/<h3>Appearance<\/h3>[\s\S]*?<\/section>/)[0];
   assert.match(appearance, /<label for="settings-tuner-card-size">Tuner card size<\/label>/);
   assert.match(appearance, /<select id="settings-tuner-card-size" data-field="tunerCardSize">/);

@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -978,7 +979,7 @@ test('the setting defaults to on and is stored inside the saved settings, never 
   assert.ok(!Object.keys(STORAGE_KEYS).some((key) => /meter/i.test(key)));
   assert.ok(!PROFILE_STORAGE_KEYS.some((key) => /meter/i.test(key)));
   assert.doesNotMatch(await read('worldmedia_runtime.py'), /meter/i);
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   const appearance = settings.match(/<h3>Appearance<\/h3>[\s\S]*?<\/section>/)[0];
   assert.match(appearance, /<label for="settings-sound-meter">Sound meter in the player bar<\/label>/);
   assert.match(appearance, /<input id="settings-sound-meter" type="checkbox" class="switch" data-field="soundMeter" \/>/);

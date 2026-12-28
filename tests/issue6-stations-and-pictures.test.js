@@ -1,3 +1,4 @@
+import { readSettingsSource, readLibraryRenderSource } from './helpers/read-module-group.js';
 /**
  * Issue 6 and discussion 8, reports on v0.1.10: favorites that are not on the
  * dial, station pictures for names Windows cannot use, pictures that are not
@@ -286,7 +287,7 @@ test('B: the rule is shown in Settings > Station images as plain text', async ()
     + '\\ / : * ? " < > | in file names: write each of them as - or _ or a space, or leave it out. '
     + 'For example Nu-Metal-Alternative.png for the station Nu-Metal/Alternative. '
     + 'A name Windows keeps for itself, such as CON or AUX, takes a _ at the end: AUX_.png.');
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   assert.match(settings, /data-station-images-rule><\/span>/);
   assert.match(settings, /rule: root\.querySelector\('\[data-station-images-rule\]'\)/);
 });
@@ -389,7 +390,7 @@ test('E: own playlist channels show no terms note; catalog sources keep theirs',
   assert.equal(shownLicense({ source: 'internet-archive', license: 'CC-BY-4.0' }), 'CC-BY-4.0');
   assert.equal(shownLicense({ source: 'wikimedia', license: 'Unknown' }), '');
   assert.equal(shownLicense({ source: 'nasa' }), '');
-  assert.match(await read('src/modes/library/render.js'), /const license = shownLicense\(item\);/);
+  assert.match(await readLibraryRenderSource(), /const license = shownLicense\(item\);/);
   assert.match(await read('src/modes/library/detail.js'), /if \(shownLicense\(item\)\) meta\.appendChild/);
 });
 

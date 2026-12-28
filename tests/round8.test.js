@@ -1,3 +1,4 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -218,7 +219,7 @@ test('Processor use: a limit typed out of range is corrected and the range is sa
   assert.deepEqual(saved.at(-1), { processorLimit: 55 });
   assert.equal(note.textContent, '');
   // The markup: a status region in the same grid cell as the hint.
-  const settings = read('src/lib/settings.js');
+  const settings = readSettingsSourceSync();
   assert.match(settings, /<span class="processor-limit-hints" data-processor-limit-hints><span class="description" id="settings-processor-limit-hint" data-processor-limit-hint><\/span><span class="description processor-limit-note" role="status" data-processor-limit-note><\/span><\/span>/);
   const base = readCssSync('src/styles/base.css');
   assert.match(base, /\.processor-limit-hints \{ display: grid; \}/);

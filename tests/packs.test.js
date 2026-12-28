@@ -1,3 +1,4 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import { readCssSync } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -634,7 +635,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
 
 test('Settings places the accessible pack dialog and file picker beside Backup', () => {
   const read = path => readFileSync(new URL('../src/lib/' + path, import.meta.url), 'utf8');
-  const settings = read('settings.js');
+  const settings = readSettingsSourceSync();
   assert.match(settings, /<h3>Data<\/h3>[\s\S]*?data-media-packs/);
   assert.match(settings, /data-act="backup-open-folder"[\s\S]*?data-media-packs[\s\S]*?data-station-images/);
   assert.match(settings, /<dialog class="pack-dialog" aria-labelledby="pack-dialog-title">/);

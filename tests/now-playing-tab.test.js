@@ -1,3 +1,4 @@
+import { readSettingsSource, readNowPlayingSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1878,7 +1879,7 @@ test('the "Better stream" line is the Library\'s own, made once per item and aga
   h.view.destroy();
   assert.equal(made[2].destroyed, true, 'its listeners go with the tab');
   // The real line (modes/library/other-streams.js) is what the tab uses.
-  const source = await read('src/modes/now-playing.js');
+  const source = await readNowPlayingSource();
   assert.match(source, /import \{ createBestStreamStatus \} from '\.\/library\/other-streams\.js';/);
   assert.match(source, /bestStream: \(item, options\) => createBestStreamStatus\(item, options\),/);
 });
@@ -2184,7 +2185,7 @@ test('the background blur changes on the mounted tab without reloading the pictu
 });
 
 test('the tab\'s code never makes, resumes or reads Web Audio itself', async () => {
-  const source = await read('src/modes/now-playing.js');
+  const source = await readNowPlayingSource();
   assert.doesNotMatch(source, /AudioContext|createAnalyser|createMediaElementSource|\.resume\(|requestAnimationFrame|setInterval/);
   assert.match(source, /signal: getAudioSignal\(\),/);
 });
@@ -2251,7 +2252,7 @@ test('the tab sits after Computer and before Visualizer, with its own styles, an
 });
 
 test('Settings no longer lists the Now Playing-only rows (they live in the tab\'s options); the shared rows stay', async () => {
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   const appearance = settings.match(/<h3>Appearance<\/h3>[\s\S]*?<\/section>/)[0];
   assert.doesNotMatch(settings, /settings-now-playing-background-blur|Now Playing background blur/);
   assert.doesNotMatch(settings, /settings-now-playing-wikipedia|Wikipedia info on Now Playing/);
@@ -2844,7 +2845,7 @@ test('leaving the tab with the panel open leaves no listener behind, and the con
 });
 
 test('the meter styles load with the tab, as their own file, and stay out of the shared style sheets', async () => {
-  const source = await read('src/modes/now-playing.js');
+  const source = await readNowPlayingSource();
   assert.match(source, /^import\('\.\.\/styles\/meter-stylizer\.css'\)\.catch\(\(\) => \{\}\);$/m, 'loaded with the tab, ignored where a .css cannot load');
   assert.doesNotMatch(source, /^import '\.\.\/styles\/meter-stylizer\.css';/m, 'a plain Node test could not import the tab then');
   const css = await read('src/styles/meter-stylizer.css');
@@ -3362,7 +3363,7 @@ test('the styles: the bottom Surprise bar, the options button, the plate, and th
   assert.match(css, /\.np-options-btn \{[^}]*position: absolute;\s*top: 10px;\s*right: 12px;\s*z-index: 3;[^}]*width: 32px;\s*height: 32px;/);
   assert.match(css, /\.np-backdrop \{[^}]*opacity: var\(--np-cover-opacity, 0\.6\);/);
   assert.match(css, /\.np-info \{[^}]*padding: [^;]+;\s*border-radius: [^;]+;/, 'the plate never moves the layout');
-  const source = await read('src/modes/now-playing.js');
+  const source = await readNowPlayingSource();
   assert.match(source, /import\('\.\.\/styles\/now-playing-options\.css'\)\.catch\(\(\) => \{\}\);/);
   const sheet = await read('src/styles/now-playing-options.css');
   assert.match(sheet, /\.np-options \{[^}]*position: absolute;/);

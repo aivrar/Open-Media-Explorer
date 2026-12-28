@@ -1,6 +1,6 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
 import { normalizeSettings } from '../src/lib/state.js';
 import { mountVisualizer } from '../src/visualizer/index.js';
@@ -106,7 +106,7 @@ test('Settings counts are local and the manager opens in Storage before the Visu
   await settle(() => slot.descendants().some((item) => item.textContent === 'Update'));
   assert.equal(slot.children[0].hidden, false);
   assert.ok(slot.descendants().some((item) => item.textContent === 'Update'));
-  const settings = readFileSync('src/lib/settings.js', 'utf8');
+  const settings = readSettingsSourceSync();
   assert.match(settings, /<h3>Storage<\/h3>[\s\S]*Shader Packs[\s\S]*data-shader-manager/);
   assert.match(settings, /stopShaderPacks\(\)/);
 });

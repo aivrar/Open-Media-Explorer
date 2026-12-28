@@ -1,4 +1,4 @@
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -241,7 +241,7 @@ test('the player bar, the song log and the cards follow the name', async () => {
   assert.match(main, /startSongLog\(subscribe, \(itemId\) => \{\s*const item = shownCurrentItem\(\);/);
   assert.match(main, /getCurrentItem: shownCurrentItem,/);
   // A card's title is part of what decides it is redrawn.
-  const render = await read('src/modes/library/render.js');
+  const render = await readLibraryRenderSource();
   assert.match(render, /item\.title \|\| '', item\.originalTitle \|\| ''/);
 });
 

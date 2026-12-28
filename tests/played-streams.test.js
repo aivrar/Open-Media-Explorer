@@ -1,4 +1,4 @@
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -607,7 +607,7 @@ test('Tuner radio metadata stays on the same line and updates in place', (t) => 
 
 test('technical stream details use a full-width row with up to two lines', async () => {
   const [libraryCss, settings, tuner, index] = await Promise.all([
-    read('src/styles/library.css'), read('src/lib/settings.js'),
+    read('src/styles/library.css'), readSettingsSource(),
     read('src/modes/tuner.js'), read('src/modes/library/index.js'),
   ]);
   assert.match(libraryCss, /:root:not\(\[data-tech-details="on"\]\) :is\(\.card-license, \.card-quality\) \{ display: none; \}/);

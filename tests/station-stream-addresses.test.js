@@ -1,6 +1,6 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 import { moveFavoritesToNewIds } from '../src/lib/favorite-migration.js';
 import { createPlaceholderPrompt, createStreamAddressEditor } from '../src/modes/library/stream-addresses.js';
@@ -113,7 +113,7 @@ test('Clear local cache removes imported station edits and describes what it rem
   assert.equal(stationStreamAddresses(item).main, '');
   assert.equal(await saveStationStreams(item, { main: replacement, backups: [] }, { request }), true);
 
-  const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const settings = await readSettingsSource();
   assert.match(settings, /Reset saved profile &amp; favorites<\/label>\s*<span class="description">Removes favorites, stream address edits,/);
 });
 

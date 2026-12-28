@@ -1,3 +1,4 @@
+import { readSettingsSource, readLibraryRenderSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -74,7 +75,7 @@ test('every card in a row has the same height and its content stays centred; not
 });
 
 test('the whole name is the card tooltip', async () => {
-  const render = await read('src/modes/library/render.js');
+  const render = (await readLibraryRenderSource()).replace(/\r\n/g, '\n');
   const card = render.slice(render.indexOf('function renderCard('), render.indexOf("const thumb = el('div', { className: 'card-thumb' });"));
   assert.match(card, /className: 'card-open',[\s\S]*'aria-label': `Open \$\{item\.title \|\| 'Untitled'\} from \$\{sourceLabel\}(?:\$\{[^`]*\})?`,[\s\S]*title: item\.title \|\| 'Untitled',/);
   assert.match(render, /className: 'card-title',\n\s+text: item\.title \|\| 'Untitled',\n\s+attrs: \{ title: item\.title \|\| 'Untitled' \},/);
@@ -97,7 +98,7 @@ test('with technical details on, the source status label goes under the count an
   const minHeight = px(rule(css, '.source-item'), 'min-height');
   assert.ok(2 * px(row, 'padding-block') + px(count, 'line-height') + px(health, 'line-height') <= minHeight);
   // The label still says the same and its hover text is kept.
-  const render = await read('src/modes/library/render.js');
+  const render = (await readLibraryRenderSource()).replace(/\r\n/g, '\n');
   assert.match(render, /healthSpan\.textContent = health\.text;/);
 });
 
@@ -111,7 +112,7 @@ test('the Psychedelia Studio link and "What this means" use the app link color',
   const base = await readCss('src/styles/base.css');
   assert.equal(rule(base, '.modal-body .description a').trim(), 'color: var(--accent);');
   assert.match(base, /\.tool-disclosure a \{ color: var\(--accent\); \}/);
-  const settings = await read('src/lib/settings.js');
+  const settings = (await readSettingsSource()).replace(/\r\n/g, '\n');
   assert.match(settings, /<div class="modal-body">/);
   assert.match(settings, /<span class="description" id="settings-processor-use-hint">\$\{PROCESSOR_USE_HINT\}\n\s+<a href="#about-processor-use" data-act="processor-about">What this means<\/a><\/span>/);
 });
@@ -123,7 +124,7 @@ test('the local port line in Settings has the size and color of the other descri
   assert.equal(px(own, 'font-size'), px(row, 'font-size'));
   assert.match(own, /color: var\(--text-dim\)/);
   assert.match(base, /\.modal-body p\.description\[data-state="error"\] \{ color: var\(--danger\); \}/);
-  const settings = await read('src/lib/settings.js');
+  const settings = (await readSettingsSource()).replace(/\r\n/g, '\n');
   assert.match(settings, /<p id="settings-server-port-status" class="description" data-server-port-status/);
   assert.match(settings, /serverPortStatus\.dataset\.state = 'error';/);
 });

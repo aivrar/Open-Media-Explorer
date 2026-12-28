@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -202,7 +203,7 @@ test('flushProfileHandoff waits for an automatic save already being sent, then s
 
 test('Settings shows the backup button, its permanent note and a live status line', async () => {
   const [settings, css] = await Promise.all([
-    readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8'),
+    readSettingsSource(),
     readCss('src/styles/base.css'),
   ]);
   assert.match(settings, /data-act="create-backup"[^>]*>Back up my data</);

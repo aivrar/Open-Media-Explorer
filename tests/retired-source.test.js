@@ -1,4 +1,4 @@
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -101,7 +101,10 @@ test('no list of sources shows the removed one', async () => {
     'src/modes/now-playing-surprise.js': /SOURCES\.filter/,
     'src/modes/tuner.js': /SOURCES\.filter/,
   };
-  for (const [path, pattern] of Object.entries(users)) assert.match(await read(path), pattern, path);
+  for (const [path, pattern] of Object.entries(users)) {
+    const source = path === 'src/lib/settings.js' ? await readSettingsSource() : await read(path);
+    assert.match(source, pattern, path);
+  }
 
   // No other source file names it, and its adapter is gone.
   const pending = ['src'];

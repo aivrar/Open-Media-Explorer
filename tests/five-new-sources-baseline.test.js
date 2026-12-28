@@ -1,3 +1,4 @@
+import { readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -134,7 +135,7 @@ test('the ten-source paging, UI, settings, and packaged-chunk connections share 
   const [search, chain, render, sidebar, about] = await Promise.all([
     readFile(new URL('../src/lib/search.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/modes/library/chain.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/modes/library/render.js', import.meta.url), 'utf8'),
+    readLibraryRenderSource(),
     readFile(new URL('../src/modes/library/sidebar.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/modes/about.js', import.meta.url), 'utf8'),
   ]);

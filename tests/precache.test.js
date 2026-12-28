@@ -1,6 +1,6 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 import { FakeElement } from './helpers/fake-dom.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
@@ -143,7 +143,7 @@ test('computer-client precache wrappers call authenticated GET/POST routes', asy
 });
 
 test('Settings modal markup includes Prepare library row, FFmpeg badge, progress bar, Cancel button, and destroy cleanup', async () => {
-  const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const settings = await readSettingsSource();
   assert.match(settings, /Prepare library \(one-touch setup\)/);
   assert.match(settings, /data-act="precache-start"[^>]*>Prepare library<\/button>/);
   assert.match(settings, /data-act="precache-cancel"[^>]*hidden>Cancel<\/button>/);

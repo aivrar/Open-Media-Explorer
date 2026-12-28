@@ -1,3 +1,4 @@
+import { readLibraryRenderSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,7 +39,7 @@ test('each title keeps the same colour', () => {
 });
 
 test('cards without artwork show initials, and fall back to the type icon', async () => {
-  const render = await read('src/modes/library/render.js');
+  const render = await readLibraryRenderSource();
   assert.match(render, /const initials = artworkInitials\(item\.title\)/);
   assert.match(render, /placeholder\.innerHTML = sourceGlyph\(item\.type\)/);
 });

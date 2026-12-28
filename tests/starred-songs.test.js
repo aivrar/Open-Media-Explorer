@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -723,7 +724,7 @@ test('wired in: the star button sits on the song line, the store starts at boot,
   assert.match(main, /bindSongStar\(\{\s*button: document\.getElementById\('player-song-star'\)/);
   const state = await readFile(new URL('../src/lib/state.js', import.meta.url), 'utf8');
   assert.match(state, /songLog\.clear\(\), starredSongs\.clear\(\)/);
-  const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const settings = await readSettingsSource();
   assert.match(settings, /the song log, starred songs, and job history/);
   // Kept out of browser storage and the mirrored profile.
   const store = await readFile(new URL('../src/lib/starred-songs.js', import.meta.url), 'utf8');

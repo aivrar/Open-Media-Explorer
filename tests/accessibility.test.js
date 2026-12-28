@@ -1,5 +1,5 @@
 import { readCss } from './helpers/read-css.js';
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readSettingsSource, readNowPlayingSource, readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -10,13 +10,13 @@ test('primary navigation, Library cards, source status, and Surprise me controls
   const [html, tabs, cards, shell, sidebar, detail, tuner, surprise, nowPlaying] = await Promise.all([
     read('src/index.html'),
     read('src/lib/top-tabs.js'),
-    read('src/modes/library/render.js'),
+    readLibraryRenderSource(),
     read('src/modes/library/shell.js'),
     read('src/modes/library/sidebar.js'),
     read('src/modes/library/detail.js'),
     read('src/modes/tuner.js'),
     read('src/modes/now-playing-surprise.js'),
-    read('src/modes/now-playing.js'),
+    readNowPlayingSource(),
   ]);
 
   assert.match(html, /<nav[^>]*id="modes-nav"[^>]*aria-label="Primary views"/);
@@ -55,7 +55,7 @@ test('primary navigation, Library cards, source status, and Surprise me controls
 test('dialogs, player state, status announcements, reduced motion, and forced colors remain connected', async () => {
   const [html, settings, eq, capture, player, shutdown, css, libraryCss] = await Promise.all([
     read('src/index.html'),
-    read('src/lib/settings.js'),
+    readSettingsSource(),
     read('src/lib/eq-overlay.js'),
     read('src/lib/capture-ui.js'),
     readPlayerSource(),

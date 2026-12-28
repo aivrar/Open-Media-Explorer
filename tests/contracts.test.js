@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -122,7 +123,7 @@ test('release screenshots use one existing folder and the Computer and Tuner sec
 
 test('frozen player and settings DOM contract matches source markup', async () => {
   const html = await read('src/index.html');
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   const css = await readCss('src/styles/base.css');
 
   for (const id of [

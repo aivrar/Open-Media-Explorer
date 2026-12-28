@@ -1,5 +1,5 @@
 import { readCss } from './helpers/read-css.js';
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -331,7 +331,7 @@ test('Settings block: a known folder is shown without asking again; a failed che
 });
 
 test('Settings has a Station images block in Storage built from fixed text only', async () => {
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   const storage = settings.slice(settings.indexOf('<h3>Storage</h3>'), settings.indexOf('<h3>About</h3>'));
   assert.match(storage, /data-station-images>/);
   assert.match(storage, /<label>Station images<\/label>/);

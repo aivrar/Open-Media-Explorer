@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -752,7 +753,7 @@ test('Browser Options and Playback settings share the backed-up video full scree
   const { captureProfileStorage, restoreProfileStorageValues, cancelScheduledProfileHandoff } =
     await import('../src/lib/profile-transfer.js');
   const browser = await readFile(new URL('../src/modes/browser.js', import.meta.url), 'utf8');
-  const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const settings = await readSettingsSource();
   const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.match(browser, /Video full screen[\s\S]*data-fullscreen-mode="in-app">In app[\s\S]*data-fullscreen-mode="whole-screen">Whole screen[\s\S]*Press Esc to exit[\s\S]*data-more-act="add-custom"/);
   assert.match(settings, /<h3>Playback<\/h3>[\s\S]*data-field="browserVideoFullscreen"[\s\S]*value="whole-screen">Whole screen/);

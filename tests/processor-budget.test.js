@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -345,6 +346,6 @@ test('the About tab explains Processor use', async () => {
     assert.match(section, words);
   }
   assert.doesNotMatch(section, /\d+\s*(fps|frames)/i, 'no numbers about specific computers');
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   assert.match(settings, /<a href="#about-processor-use" data-act="processor-about">What this means<\/a>/);
 });

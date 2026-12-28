@@ -1,3 +1,4 @@
+import { readLibraryRenderSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -640,7 +641,7 @@ test('a newer drop can save before a superseded file finishes validating', async
 
 test('the Library wires picture targets and previews without a page scrim', async () => {
   const [main, library, render, css, libraryCss] = await Promise.all([
-    read('src/main.js'), read('src/modes/library.js'), read('src/modes/library/render.js'),
+    read('src/main.js'), read('src/modes/library.js'), readLibraryRenderSource(),
     readCss('src/styles/base.css'), read('src/styles/library.css'),
   ]);
   assert.match(main, /onPicture: dropStationPicture,\s*getPictureTarget: pictureDropTarget,/);

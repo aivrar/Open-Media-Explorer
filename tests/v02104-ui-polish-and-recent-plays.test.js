@@ -1,3 +1,4 @@
+import { readSettingsSourceSync } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
@@ -754,7 +755,7 @@ test('failed history removal preserves cards, announces the error and keeps Clea
 });
 
 test('Settings discloses Recently Played deletion for both actions and the reset confirmation', () => {
-  const settings = readFileSync(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
+  const settings = readSettingsSourceSync();
   for (const label of ['Purge disposable cache', 'Reset saved profile &amp; favorites']) {
     const description = settings.split('<label>' + label + '</label>')[1]?.split('</span>')[0];
     assert.match(description, /Recently Played history/);

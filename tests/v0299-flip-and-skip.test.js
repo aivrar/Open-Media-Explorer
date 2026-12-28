@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +23,7 @@ const ok = data => Response.json({ ok: true, data });
 const settle = () => new Promise(setImmediate);
 
 test('Playback controls default to visible and only explicit false hides them', async () => {
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   for (const [field, id] of [['showSkipButtons', 'skip-buttons'], ['showVideoFlipButton', 'video-flip-button']]) {
     assert.equal(getState().settings[field], true);
     assert.equal(normalizeSettings({})[field], true);

@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -297,7 +298,7 @@ test('the Tuner shows the stepper in its View popover, and the Settings switch f
   // Kept in step with Settings, and its keys are its own (not the dial's).
   assert.match(tuner, /if \(getState\(\)\.mode !== 'tuner'\) return;\n\s+syncVizLevel\(settings\);/);
   assert.match(tuner, /if \(ui\.vizLevel\?\.contains\?\.\(e\.target\)\) return;\n\s+if \(e\.key === 'ArrowRight'/);
-  const settings = await read('src/lib/settings.js');
+  const settings = (await readSettingsSource()).replace(/\r\n/g, '\n');
   assert.match(settings, /unsubscribeTunerVisualizer = subscribe\('settings-change', \(settings\) => \{\n\s+tunerVisualizerToggle\.checked = settings\.tunerVisualizerBackground === true;/);
   assert.match(settings, /function close\(\) \{[\s\S]*?unsubscribeTunerVisualizer\?\.\(\);[\s\S]*?\n {2}\}/);
   // A row of the same stepper, sized with the other Tuner controls.

@@ -1,5 +1,5 @@
 import { readCss } from './helpers/read-css.js';
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -77,7 +77,7 @@ test('one setting with three choices: Off, Listed streams (the default) and Auto
   assert.equal(bestStreamOn({ bestStreamMode: 'off' }), false);
   assert.equal(bestStreamAutoOn({}), false);
   assert.equal(bestStreamAutoOn({ bestStreamMode: 'auto' }), true);
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   const content = settings.slice(settings.indexOf('<section data-content-settings>'), settings.indexOf('<section data-server-settings>'));
   assert.match(content, /<label for="settings-best-stream">Pick the best stream<\/label>/);
   assert.match(content, /<select id="settings-best-stream" data-field="bestStreamMode" aria-describedby="settings-best-stream-hint">/);

@@ -1,5 +1,5 @@
 import { readCss } from './helpers/read-css.js';
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readSettingsSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -425,7 +425,7 @@ test('Settings: buttons keep one line and their size; disabled boxes are grayed 
   assert.match(css, /\.modal\[aria-labelledby="settings-title"\] \.btn \{ white-space: nowrap; flex-shrink: 0; \}/);
   assert.match(css, /\.modal\[aria-labelledby="settings-title"\] :is\(input, select, \.btn\):disabled \{ opacity: \.52; cursor: not-allowed; \}/);
   // Every button in the dialog is a .btn (or the close icon), so the rule reaches them all.
-  const settings = await read('src/lib/settings.js');
+  const settings = await readSettingsSource();
   const buttons = settings.match(/<button class="[^"]*"/g) || [];
   assert.ok(buttons.length >= 10);
   for (const button of buttons) assert.match(button, /class="(btn\b[^"]*|icon-btn)"/, button);

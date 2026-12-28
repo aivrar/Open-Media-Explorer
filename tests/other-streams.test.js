@@ -1,4 +1,4 @@
-import { readPlayerSource } from './helpers/read-module-group.js';
+import { readPlayerSource, readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -211,7 +211,7 @@ test('favourites keep the format and bitrate, and a fresh copy of the station re
 
 test('the label shows in the detail panel, on technical cards, and only on hover in the player', async () => {
   const [detail, render, player, css] = await Promise.all([
-    read('src/modes/library/detail.js'), read('src/modes/library/render.js'),
+    read('src/modes/library/detail.js'), readLibraryRenderSource(),
     readPlayerSource(), read('src/styles/library.css'),
   ]);
   // The listed label, or the one the station played with (played-streams.js).

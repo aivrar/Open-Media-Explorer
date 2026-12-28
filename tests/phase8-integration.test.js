@@ -1,3 +1,4 @@
+import { readSettingsSource } from './helpers/read-module-group.js';
 import { readCss } from './helpers/read-css.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -86,7 +87,10 @@ test('Settings, About, Library, Tuner, Surprise me, and the production harness c
     'src/modes/tuner.js',
     'src/modes/now-playing-surprise.js',
     'src/test-adapter.html',
-  ].map(async (name) => [name, await read(name)])));
+  ].map(async (name) => {
+    const source = name === 'src/lib/settings.js' ? await readSettingsSource() : await read(name);
+    return [name, source];
+  })));
 
   assert.match(files['src/lib/settings.js'], /SOURCES\.map\(\(s\)/);
   assert.match(files['src/lib/settings.js'], /source\.description/);
@@ -121,7 +125,7 @@ test('Settings, About, Library, Tuner, Surprise me, and the production harness c
     .filter(([name]) => name !== 'lib/state.js')
     .filter(([, text]) => /setShowExplicitContent\s*\(/.test(text))
     .map(([name]) => name);
-  assert.deepEqual(setterCallers, ['lib/settings.js']);
+  assert.deepEqual(setterCallers, ['lib/settings/tabs/content.js']);
 });
 
 test('central policy overrides caller options and IPTV reveals cached ratings without a refetch', async () => {

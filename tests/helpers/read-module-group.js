@@ -32,3 +32,48 @@ export async function readPlayerSource() {
 export function readPlayerSourceSync() {
   return readFilesSync(playerFiles(readdirSync(lib)));
 }
+
+// Keep tab markup in display order for tests that inspect individual sections.
+const settingsFiles = [
+  'src/lib/settings.js',
+  ...['appearance', 'playback', 'content', 'tools', 'storage', 'about']
+    .map(name => 'src/lib/settings/tabs/' + name + '.js'),
+  ...['mpv-section', 'computer-lock-ui', 'precache', 'updates', 'cache-clear', 'processor']
+    .map(name => 'src/lib/settings/' + name + '.js'),
+];
+
+const nowPlayingFiles = [
+  'src/modes/now-playing.js',
+  ...['format', 'recent', 'track-info', 'artwork', 'wiki', 'book', 'wide-waveform', 'meter-stylizer']
+    .map(name => 'src/modes/now-playing/' + name + '.js'),
+];
+
+const libraryRenderFiles = [
+  'src/modes/library/render.js',
+  ...['filtering', 'card', 'favorite-reorder', 'windowing', 'status']
+    .map(name => 'src/modes/library/' + name + '.js'),
+];
+
+export function readSettingsSource() {
+  return readFiles(settingsFiles);
+}
+
+export function readSettingsSourceSync() {
+  return readFilesSync(settingsFiles);
+}
+
+export function readNowPlayingSource() {
+  return readFiles(nowPlayingFiles);
+}
+
+export function readNowPlayingSourceSync() {
+  return readFilesSync(nowPlayingFiles);
+}
+
+export function readLibraryRenderSource() {
+  return readFiles(libraryRenderFiles);
+}
+
+export function readLibraryRenderSourceSync() {
+  return readFilesSync(libraryRenderFiles);
+}

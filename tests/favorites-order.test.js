@@ -1,3 +1,4 @@
+import { readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -656,7 +657,7 @@ test('a reused card opens, plays, stars and moves the current item, not the one 
     assert.deepEqual(ids(state.favorites), ['b', 'a']);
   });
   // The card click hands over the card's current item as well.
-  const render = await read('src/modes/library/render.js');
+  const render = await readLibraryRenderSource();
   assert.match(render, /const current = card\.__item \|\| item;\s+if \(!selectFavoriteCard\(event, current\.id\)\) onCardClick\(current, event\);/);
   assert.match(render, /toggleFav\(card\.__item \|\| item, star\)/);
   assert.match(render, /onMoveFavorite\(\(card\?\.__item \|\| item\)\.id, action\.direction, button\)/);
@@ -1260,7 +1261,7 @@ test('only an active favorite drag accepts a drop in the results padding', () =>
 });
 
 test('buttons inside a card neither start a drag of their own nor stop the drop', async () => {
-  const render = (await read('src/modes/library/render.js')).replace(/\r\n/g, '\n');
+  const render = (await readLibraryRenderSource()).replace(/\r\n/g, '\n');
   // Only cards are draggable. The results scroller handles their drag events.
   assert.equal(render.match(/setAttribute\('draggable'/g).length, 1);
   const drag = render.slice(render.indexOf('function bindFavoriteDrag('), render.indexOf('/** A card was dropped on another'));

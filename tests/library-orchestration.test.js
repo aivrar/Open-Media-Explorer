@@ -1,3 +1,4 @@
+import { readNowPlayingSource, readLibraryRenderSource } from './helpers/read-module-group.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -73,7 +74,7 @@ test('all interactive catalog modes share the scheduler and cancel on mode chang
   const [main, surprise, nowPlaying, tuner, search] = await Promise.all([
     read('src/main.js'),
     read('src/modes/now-playing-surprise.js'),
-    read('src/modes/now-playing.js'),
+    readNowPlayingSource(),
     read('src/modes/tuner.js'),
     read('src/lib/search.js'),
   ]);
@@ -107,7 +108,7 @@ test('continuous prefetch retains the full session catalog with bounded mounted-
   assert.equal(RESIDENT_ITEM_LIMIT, Number.POSITIVE_INFINITY);
   assert.equal(RENDER_WINDOW_MAX, 300);
   const [chain, render] = await Promise.all([
-    read('src/modes/library/chain.js'), read('src/modes/library/render.js'),
+    read('src/modes/library/chain.js'), readLibraryRenderSource(),
   ]);
   assert.match(chain, /scheduleNextLoad\(\)/);
   assert.doesNotMatch(chain, /PREFETCH_(?:HIGH|LOW)_WATER_ITEMS/);
