@@ -365,6 +365,8 @@ class NativeCacheStartupTests(unittest.TestCase):
             choose_port=mock.Mock(return_value=(9124, "")),
             configure_environment=mock.Mock(return_value=(self.root, self.root)),
             unblock_bundled_assemblies=mock.Mock(), NativeWindowBridge=mock.MagicMock(),
+            # Loading clr inside patch.dict leaves its import hook behind when sys.modules is restored.
+            _initial_window_bounds=mock.Mock(return_value=None),
             saved_theme=mock.Mock(),
         ), mock.patch.object(cache, "prune_caches", side_effect=prune) as prune_calls:
             self.assertEqual(native._run(paths, mock.Mock(), headless=headless), 0)
