@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.3.0 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.0/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.0/WorldMediaWindows-0.3.0-portable.zip)
-&middot; [What's new in v0.3.0](docs/RELEASE_NOTES_0.3.0.md)
+[**Download v0.3.1 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.1/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.1/WorldMediaWindows-0.3.1-portable.zip)
+&middot; [What's new in v0.3.1](docs/RELEASE_NOTES_0.3.1.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.3.0:** **Foobar2000-Style `Edit Layout` / `Lock Layout` Mode, Customizable Dedicated Tabs, Film Showcase Genres Fix & Major Core Modularization (Discussion #9)**
-> (Unlock **Edit Layout** via tab-strip right-click, **Settings → Appearance**, or `Ctrl+Shift+L` to pick starter presets like **Media Center** or **Movies & Music**, pin dedicated **`Movies`**, **`Music`**, **`Audiobooks`**, **`Radio`**, and **`TV`** top-level tabs, drag-reorder tabs, hide optional layout clutter, and **Lock layout** for a clean everyday interface while keeping 100% of Open Media Explorer's signature look out of the box; fixed the Film Showcase Genres bar far-right alignment bug; and modularized the largest JS, CSS, and Python monoliths with faster cold startup).
-> See the [v0.3.0 Release Notes](docs/RELEASE_NOTES_0.3.0.md)
+> **New in v0.3.1:** **Zero-Copy GPU MPV Flip Fix, Rearrangeable Favorites Category Folders, Player Bar Layout Options & Fullscreen Mouse-Wheel Volume (Issue #11)**
+> (Fixed MPV horizontal flip stopping after repeated toggles by switching to a runtime-verified zero-copy GPU GLSL flip shader with steady-`hwdec` fallback; added drag-and-drop, arrow-button, and keyboard reordering for Library Favorites category folders plus optional hideable `"Remove all favorites"`; added optional `Center playback controls`, `Show EQ button`, and `Show Picture button` toggles in `Edit Layout → Toolbar & chrome`; and added fullscreen mouse-wheel volume adjustment with a clean volume HUD across both HTML5/IPTV and embedded native MPV).
+> See the [v0.3.1 Release Notes](docs/RELEASE_NOTES_0.3.1.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

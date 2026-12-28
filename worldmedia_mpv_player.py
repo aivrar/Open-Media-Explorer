@@ -18,13 +18,25 @@ import os
 import queue
 import secrets
 import subprocess
+import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
 from worldmedia_mpv import mpv_picture_properties
 from worldmedia_security import safe_message
 
+
+FLIP_SHADER_DESC = "worldmedia-hflip"
+FLIP_RENDER_TIMEOUT = 0.75
+FLIP_SHADER = f"""//!HOOK MAIN
+//!BIND HOOKED
+//!DESC {FLIP_SHADER_DESC}
+vec4 hook() {{
+    return HOOKED_tex(vec2(1.0 - HOOKED_pos.x, HOOKED_pos.y));
+}}
+"""
 
 PROBE_FLAGS = (
     "--idle=yes",
@@ -35,6 +47,8 @@ PROBE_FLAGS = (
     "--osd-level=0",
     "--keep-open=yes",
     "--hwdec=auto-safe",
+    # "auto" doesn't tell us whether the renderer can run custom shaders.
+    "--gpu-dumb-mode=no",
     "--audio-display=no",
     "--ytdl=no",
     "--autoload-files=no",
@@ -42,7 +56,12 @@ PROBE_FLAGS = (
     "--load-scripts=no",
     "--sub-auto=no",
     "--input-default-bindings=no",
-    "--input-cursor=no",
+)
+# A scalable binding preserves high-resolution WM_MOUSEWHEEL deltas in
+# client-message events. Plain script-message rounds them to whole presses.
+WHEEL_BINDINGS = (
+    "WHEEL_UP script-binding worldmedia-wheel\n"
+    "WHEEL_DOWN script-binding worldmedia-wheel"
 )
 OBSERVED_PROPERTIES = (
     "time-pos",
@@ -181,8 +200,9 @@ def normalize_wid(wid: int | None) -> int | None:
 def build_mpv_command(mpv_path: str | Path, pipe_name: str, wid: int | None) -> list[str]:
     command = [str(mpv_path), *PROBE_FLAGS, f"--input-ipc-server={pipe_name}"]
     if wid is None:
-        command.append("--force-window=no")
+        command.extend(("--force-window=no", "--input-cursor=no"))
     else:
+        command.append("--input-cursor=yes")
         command.append(f"--wid={int(wid)}")
         command.append("--force-window=yes")
     return command
@@ -199,6 +219,14 @@ def _require_finite(value: object, message: str) -> float:
     if not math.isfinite(number):
         raise MpvPlayerError(message, code="INVALID_ARGUMENT")
     return number
+
+
+def _pass_descriptions(report: object, kind: str) -> list[str]:
+    entries = report.get(kind) if isinstance(report, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [entry["desc"] for entry in entries
+            if isinstance(entry, dict) and isinstance(entry.get("desc"), str)]
 
 
 def _as_bool(value: object) -> bool | None:
@@ -424,7 +452,6 @@ class MpvPipeClient:
     def _connect(self, timeout: float, aborted: Callable[[], bool]) -> None:
         if os.name != "nt" or kernel32 is None or _OVERLAPPED is None:
             raise MpvPlayerError("mpv IPC pipes require Windows.", code="IPC_UNSUPPORTED")
-        import time
         self._read_ov = _OVERLAPPED()
         self._write_ov = _OVERLAPPED()
         self._read_buffer = ctypes.create_string_buffer(65536)
@@ -595,6 +622,7 @@ class MpvPlayer:
         paths=None,
         executable_provider=None,
         on_state_change: Callable[[dict], None] | None = None,
+        on_video_wheel: Callable[[int], None] | None = None,
         ipc_factory: Callable[[str], object] | None = None,
         process_factory: Callable[[list[str]], object] | None = None,
         quit_wait: float = QUIT_WAIT_SECONDS,
@@ -603,6 +631,7 @@ class MpvPlayer:
         self._paths = paths
         self._executable_provider = executable_provider
         self._on_state_change = on_state_change
+        self._on_video_wheel = on_video_wheel
         self._ipc_factory = ipc_factory
         self._process_factory = process_factory
         self._quit_wait = max(0.0, float(quit_wait))
@@ -611,6 +640,8 @@ class MpvPlayer:
         self._picture = {}
         self._flip_h: bool | None = False
         self._hwdec: str | None = "auto-safe"
+        self._flip_property: str | None = None
+        self._shader_path: Path | None = None
         self._stopping = threading.Event()
         self._file_ready = threading.Event()
         self._load_gen = 0
@@ -823,6 +854,27 @@ class MpvPlayer:
         if name == "path":
             self._props["path"] = data if isinstance(data, str) and data else None
 
+    def _handle_wheel_binding(self, args) -> None:
+        if self._on_video_wheel is None or self._stopping.is_set() or not self._ipc_ready:
+            return
+        # mpv sends [key-binding, name, state, key, text, scale, ...].
+        if (not isinstance(args, list) or len(args) < 6
+                or args[:2] != ["key-binding", "worldmedia-wheel"]
+                or not isinstance(args[2], str) or not args[2].startswith("p")
+                or args[3] not in ("WHEEL_UP", "WHEEL_DOWN") or not isinstance(args[5], str)):
+            return
+        try:
+            scale = float(args[5])
+        except ValueError:
+            return
+        if not math.isfinite(scale) or scale <= 0:
+            return
+        delta = round(min(10, scale) * 120)
+        try:
+            self._on_video_wheel(delta if args[3] == "WHEEL_UP" else -delta)
+        except Exception:
+            pass  # A closing host must not interrupt the IPC reader.
+
     def _handle_line(self, raw: bytes) -> None:
         try:
             message = json.loads(raw.decode("utf-8"))
@@ -868,6 +920,8 @@ class MpvPlayer:
                         self._props.pop(name, None)
                     self._file_ready.set()
                     callback_snapshot = self._snapshot_locked()
+        if event_name == "client-message":
+            self._handle_wheel_binding(message.get("args"))
         if callback_snapshot is not None:
             self._queue_callback(callback_snapshot)
 
@@ -1039,6 +1093,9 @@ class MpvPlayer:
                 self._reader.start()
                 for index, name in enumerate(OBSERVED_PROPERTIES, start=1):
                     self.send_command(["observe_property", index, name])
+                if selected is not None and self._on_video_wheel is not None:
+                    self.send_command(["define-section", "worldmedia-wheel", WHEEL_BINDINGS, "force"])
+                    self.send_command(["enable-section", "worldmedia-wheel"])
             except Exception:
                 self.shutdown()
                 raise
@@ -1089,7 +1146,9 @@ class MpvPlayer:
                 self.ensure_started(wid)
             self._picture.clear()
             self._apply_picture(properties)
-            self.set_flip_h(flip_h is True)
+            # Decoder and filter fallback choices belong to one file. Probe
+            # the replacement's VO again after file-loaded, even if still flipped.
+            self._reset_flip()
             if volume is not None:
                 self.set_volume(volume)
             if muted is not None:
@@ -1119,6 +1178,10 @@ class MpvPlayer:
                     return
                 if not ready or self._loading or not self._is_running():
                     raise MpvPlayerError(self._error or "mpv could not load the video.", code="MPV_LOAD_FAILED")
+                # current-vo is unavailable on a fresh, idle process.
+                # Choose the flip path while the new file is still paused.
+                if flip_h:
+                    self.set_flip_h(True)
                 for subtitle in subtitles:
                     if self.current_load_gen() != load_gen:
                         return
@@ -1147,8 +1210,29 @@ class MpvPlayer:
         with self._start_lock:
             self._apply_picture(properties)
 
+    def _flip_shader(self) -> str:
+        if self._shader_path is None:
+            shader = tempfile.NamedTemporaryFile(prefix="worldmedia-hflip-", suffix=".glsl", delete=False)
+            try:
+                with shader:
+                    shader.write(FLIP_SHADER.encode("ascii"))
+            except OSError:
+                Path(shader.name).unlink(missing_ok=True)
+                raise
+            self._shader_path = Path(shader.name)
+        return str(self._shader_path)
+
     def _read_flip_state(self) -> tuple[bool, str]:
-        """Read the complete filter/decoder pair after an uncertain write."""
+        """Read back the selected flip path and decoder after an uncertain write."""
+        shader = False
+        if self._flip_property != "vf":
+            reply = self.send_command(["get_property", "glsl-shaders"])
+            shaders = reply.get("data") if isinstance(reply, dict) else None
+            path = str(self._shader_path)
+            if shaders in ([path], path):
+                shader = True
+            elif shaders not in ([], ""):
+                raise MpvPlayerError("Could not read mpv shaders.", code="IPC_INVALID_REPLY")
         vf = self.send_command(["get_property", "vf"])
         hwdec = self.send_command(["get_property", "hwdec"])
         filters = vf.get("data") if isinstance(vf, dict) else None
@@ -1158,7 +1242,9 @@ class MpvPlayer:
         if not isinstance(mode, str) or not mode:
             raise MpvPlayerError("Could not read mpv decoder.", code="IPC_INVALID_REPLY")
         if filters in ("", []):
-            return False, mode
+            return shader, mode
+        if self._flip_property != "vf":
+            raise MpvPlayerError("Unexpected mpv filters.", code="IPC_INVALID_REPLY")
         if filters == "hflip":
             return True, mode
         if isinstance(filters, list) and len(filters) == 1:
@@ -1168,7 +1254,10 @@ class MpvPlayer:
         # An unexpected chain cannot safely be treated as an empty filter.
         raise MpvPlayerError("Could not read mpv filters.", code="IPC_INVALID_REPLY")
 
-    def _write_flip_property(self, name: str, value: str) -> None:
+    def _write_flip_property(self, name: str, value: str | list[str]) -> None:
+        # Installing a shader (including a successful readback) only proves
+        # that mpv accepted it. Publish True after checking the renderer.
+        installing_shader = name == "glsl-shaders" and bool(value)
         try:
             self.send_command(["set_property", name, value])
         except MpvPlayerError as error:
@@ -1179,52 +1268,137 @@ class MpvPlayer:
                 flipped, mode = self._read_flip_state()
             except MpvPlayerError:
                 with self._lock:
-                    self._flip_h = self._hwdec = None
+                    self._flip_h = None
+                    if name == "hwdec":
+                        self._hwdec = None
                 raise error
             with self._lock:
-                self._flip_h, self._hwdec = flipped, mode
-            observed = mode if name == "hwdec" else ("hflip" if flipped else "")
-            if observed != value:
+                self._hwdec = mode
+                if flipped and name == "glsl-shaders" and (installing_shader or self._flip_h is None):
+                    self._flip_h = None
+                else:
+                    self._flip_h = flipped
+            confirmed = mode == value if name == "hwdec" else flipped == bool(value)
+            if not confirmed:
                 raise
             return
         with self._lock:
             if name == "hwdec":
                 self._hwdec = value
             else:
-                self._flip_h = bool(value)
+                self._flip_h = None if installing_shader else bool(value)
 
     def _set_hwdec(self, mode: str) -> None:
         if mode != self._hwdec:
             self._write_flip_property("hwdec", mode)
 
+    def _flip_shader_rendered(self, vo: str) -> bool:
+        # The first pass report can still describe the previous frame while
+        # the VO compiles the shader. Never seek or unpause to force a frame.
+        deadline = time.monotonic() + FLIP_RENDER_TIMEOUT
+        while True:
+            try:
+                reply = self.send_command(["get_property", "vo-passes"],
+                                          timeout=max(0.01, deadline - time.monotonic()))
+            except MpvPlayerError as error:
+                if not error.command_rejected:
+                    return False
+                reply = None  # The VO may still be opening after file-loaded.
+            report = reply.get("data") if isinstance(reply, dict) else None
+            fresh = _pass_descriptions(report, "fresh")
+            redraw = _pass_descriptions(report, "redraw")
+            with self._lock:
+                paused = self._props.get("pause") is True
+            if vo == "gpu" and paused and redraw:
+                # Legacy gpu leaves "fresh" frozen at the last playing
+                # frame. A cached blit overwrites the paused shader passes
+                # and is only possible when the renderer is not in dumb mode.
+                if "redraw cached frame" in redraw:
+                    return True
+                current = redraw
+            elif vo == "gpu":
+                current = fresh or redraw
+            else:
+                # gpu-next can report a paused shader in the fresh passes.
+                current = fresh + redraw
+            if any(FLIP_SHADER_DESC in desc for desc in current):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+
+    def _try_flip_shader(self) -> bool:
+        if self._flip_property == "vf":
+            return False
+        try:
+            vo = self.send_command(["get_property", "current-vo"])
+            if not isinstance(vo, dict) or vo.get("data") not in ("gpu", "gpu-next"):
+                return False
+            # A disabled option cannot rule out hardware-forced dumb mode.
+            dumb = self.send_command(["get_property", "gpu-dumb-mode"])
+            if not isinstance(dumb, dict) or _as_bool(dumb.get("data")) is not False:
+                return False
+            try:
+                path = self._flip_shader()
+            except OSError:
+                return False  # The temporary directory may not be writable.
+            self._flip_property = "glsl-shaders"
+            self._write_flip_property("glsl-shaders", [path])
+        except MpvPlayerError as error:
+            if error.command_rejected:
+                return False
+            raise  # An uncertain shader must never be doubled with hflip.
+        if not self._flip_shader_rendered(vo["data"]):
+            return False
+        with self._lock:
+            self._flip_h = True
+        return True
+
+    def _reset_flip(self) -> None:
+        self.set_flip_h(False)
+        self._set_hwdec("auto-safe")
+        self._flip_property = None
+
     def set_flip_h(self, flipped: bool) -> None:
         if not isinstance(flipped, bool):
             raise MpvPlayerError("Flip flag is invalid.", code="INVALID_ARGUMENT")
         with self._start_lock:
-            if not flipped or self._flip_h is None or self._hwdec is None:
-                # Unknown state must be cleaned up before either a load or a toggle.
-                if self._flip_h is not False:
+            if self._flip_h is flipped:
+                return
+            # Only one path can be installed. Clear an uncertain write on
+            # that same path before trying anything else.
+            if not flipped or self._flip_h is None:
+                if self._flip_property != "vf":
+                    self._write_flip_property("glsl-shaders", [])
+                else:
                     self._write_flip_property("vf", "")
-                # Retry a failed decoder restore even if vf was already cleared.
-                self._set_hwdec("auto-safe")
                 if not flipped:
                     return
-            if self._flip_h:
+
+            if self._try_flip_shader():
                 return
-            # hflip needs CPU-readable frames. Zero-copy D3D11 surfaces can
-            # otherwise leave the picture unchanged despite a successful IPC reply.
-            previous = self._hwdec
-            for mode in ("auto-copy", "no"):
+            if self._flip_property != "vf":
+                self._flip_property = None
                 try:
-                    self._set_hwdec(mode)
+                    self._write_flip_property("glsl-shaders", [])
+                except MpvPlayerError as error:
+                    # Some VOs reject the property altogether. Only proceed
+                    # on explicit rejection with no previously active shader.
+                    if not error.command_rejected or self._flip_h is not False:
+                        raise
+                self._flip_property = "vf"
+            # hflip needs CPU-readable frames. Keep the working decoder
+            # across toggles, even if this video requires software decoding.
+            if self._hwdec != "no":
+                try:
+                    self._set_hwdec("auto-copy")
                     self._write_flip_property("vf", "hflip")
                     return
                 except MpvPlayerError as error:
-                    if mode == "auto-copy" and error.command_rejected:
-                        continue
-                    if self._flip_h is False:
-                        self._set_hwdec(previous)
-                    raise
+                    if not error.command_rejected:
+                        raise
+            self._set_hwdec("no")
+            self._write_flip_property("vf", "hflip")
 
     def play(self) -> None:
         self.send_command(["set_property", "pause", False])
@@ -1235,7 +1409,7 @@ class MpvPlayer:
     def stop(self) -> None:
         with self._start_lock:
             self.send_command(["stop"])
-            self.set_flip_h(False)
+            self._reset_flip()
             if self._picture:
                 self._apply_picture(mpv_picture_properties())
         with self._lock:
@@ -1332,6 +1506,13 @@ class MpvPlayer:
             self._process = None
             self._ipc = None
             self._reader = None
+            if self._shader_path is not None:
+                try:
+                    self._shader_path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # A locked temporary file must not block shutdown.
+                self._shader_path = None
+            self._flip_property = None
             with self._lock:
                 for event, _holder in self._pending.values():
                     event.set()

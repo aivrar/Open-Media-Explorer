@@ -15,7 +15,8 @@ export function createVideoFlipController(ctx) {
 
   let localVideoFlipped = false;
   let localFlipSeq = 0;
-  let mpvFlipInflight = 0;
+  let mpvFlipInflight = false;
+  let queuedFlip = null;
   const mirroredCueTracks = new Set();
   let mirroredTrackList = null;
   let clearingBrowserFlip = false;
@@ -119,17 +120,30 @@ export function createVideoFlipController(ctx) {
     localVideoFlipped = Boolean(next);
     syncVideoFlipSurface();
     if (!isMpvPlaybackActive()) return;
-    mpvFlipInflight++;
-    void setMpvFlipH(next).then(res => {
-      if (seq === localFlipSeq && typeof res?.flip_h === 'boolean') localVideoFlipped = res.flip_h;
-    }, () => {
-      if (seq !== localFlipSeq) return;
-      const confirmed = getMpvSnapshot()?.flip_h;
-      localVideoFlipped = typeof confirmed === 'boolean' ? confirmed : prev;
-    }).finally(() => {
-      mpvFlipInflight = Math.max(0, mpvFlipInflight - 1);
+    queuedFlip = { next, prev, seq };
+    if (!mpvFlipInflight) void sendQueuedFlips();
+  }
+
+  async function sendQueuedFlips() {
+    mpvFlipInflight = true;
+    try {
+      while (queuedFlip && isMpvPlaybackActive()) {
+        const { next, prev, seq } = queuedFlip;
+        queuedFlip = null;
+        try {
+          const res = await setMpvFlipH(next);
+          if (seq === localFlipSeq && typeof res?.flip_h === 'boolean') localVideoFlipped = res.flip_h;
+        } catch {
+          if (seq !== localFlipSeq) continue;
+          const confirmed = getMpvSnapshot()?.flip_h;
+          localVideoFlipped = typeof confirmed === 'boolean' ? confirmed : prev;
+        }
+      }
+    } finally {
+      queuedFlip = null;
+      mpvFlipInflight = false;
       syncSkipAndFlipControls();
-    });
+    }
   }
 
   function setTransportVisible(button, visible) {
@@ -210,7 +224,7 @@ export function createVideoFlipController(ctx) {
     resetVideoTracks, applyLocalVideoFlip, skipPlaybackBy, toggleVideoFlip,
     get flipped() { return localVideoFlipped; },
     get hasMirroredTracks() { return Boolean(mirroredTrackList); },
-    invalidateFlip() { localFlipSeq++; },
+    invalidateFlip() { localFlipSeq++; queuedFlip = null; },
     syncMpvFlip(value) {
       if (!mpvFlipInflight && typeof value === 'boolean') localVideoFlipped = value;
     },

@@ -1,8 +1,8 @@
 /**
  * The Favorites categories row: a second row of chips under the type and sort
- * buttons. "All categories", one chip per category (in the order they were
- * made, with how many favorites each holds), "Uncategorized" once there is a
- * category, and "+ New category". The chosen chip filters the Favorites view
+ * buttons. "All categories" is followed by named categories in saved order
+ * with counts, then "Uncategorized" and "+ New category".
+ * The chosen chip filters the Favorites view
  * together with the type buttons, the search box and both sort orders; it is
  * kept for the session in view.personalFilters.favorites.category.
  *
@@ -13,7 +13,8 @@
 import { retireStationEq, syncCategoryPins } from './eq-pins.js';
 import {
   createFavoriteGroup, deleteFavoriteGroup, favoriteGroupCounts,
-  favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, renameFavoriteGroup, UNCATEGORIZED,
+  favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, moveFavoriteGroup, renameFavoriteGroup,
+  reorderFavoriteGroups, UNCATEGORIZED,
 } from '../../lib/favorite-groups.js';
 import { getState } from '../../lib/state.js';
 import { isWebBookmarkItem } from '../../lib/browser-client.js';
@@ -59,6 +60,95 @@ function chooseCategory(value) {
   refresh();
 }
 
+const GROUP_DRAG = 'application/x-worldmedia-favorite-group';
+
+function namedChips() {
+  return [...ui.categoryChips.children].filter(node => node.hasAttribute('draggable'));
+}
+
+function moveCategory(id, delta, button = null) {
+  const visible = namedChips().map(node => node.getAttribute('data-category'));
+  const from = visible.indexOf(id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= visible.length || !delta) return;
+  const { groups, nameOf } = favoriteGroupsSnapshot();
+  let result;
+  if (visible.length === groups.length) {
+    result = moveFavoriteGroup(id, delta);
+  } else {
+    // A type filter can hide some folders. Keep their slots untouched.
+    const slots = new Set(visible);
+    visible.splice(from, 1);
+    visible.splice(to, 0, id);
+    let index = 0;
+    result = reorderFavoriteGroups(groups.map(group => slots.has(group.id) ? visible[index++] : group.id));
+  }
+  if (!result.ok) { setStatus(result.error); return; }
+  syncFavoriteCategories();
+  const moved = namedChips().find(node => node.getAttribute('data-category') === id);
+  (button && !button.disabled ? button : moved)?.focus();
+  moved?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  setStatus(`Moved "${nameOf(id)}" to position ${to + 1} of ${visible.length}.`);
+}
+
+function bindCategoryMove(button, id) {
+  button.setAttribute('draggable', 'true');
+  button.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
+  button.addEventListener('keydown', event => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moveCategory(id, event.key === 'ArrowLeft' ? -1 : 1);
+  });
+  button.addEventListener('dragstart', event => {
+    event.dataTransfer.setData(GROUP_DRAG, id);
+    event.dataTransfer.effectAllowed = 'move';
+  });
+  const isGroup = event => Array.from(event.dataTransfer?.types || []).includes(GROUP_DRAG);
+  const after = event => {
+    const rect = button.getBoundingClientRect();
+    return event.clientX >= rect.left + rect.width / 2;
+  };
+  const clear = () => button.classList.remove('is-drop-before', 'is-drop-after');
+  button.addEventListener('dragover', event => {
+    if (!isGroup(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const right = after(event);
+    button.classList.toggle('is-drop-before', !right);
+    button.classList.toggle('is-drop-after', right);
+  });
+  button.addEventListener('dragleave', event => {
+    if (!button.contains(event.relatedTarget)) clear();
+  });
+  button.addEventListener('dragend', () => {
+    for (const node of namedChips()) node.classList.remove('is-drop-before', 'is-drop-after');
+  });
+  button.addEventListener('drop', event => {
+    clear();
+    if (!isGroup(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const source = event.dataTransfer.getData(GROUP_DRAG);
+    const chips = namedChips();
+    const from = chips.findIndex(node => node.getAttribute('data-category') === source);
+    if (from < 0 || source === id) return;
+    const gap = chips.indexOf(button) + Number(after(event));
+    moveCategory(source, gap - from - Number(from < gap));
+  });
+}
+
+function moveButton(direction, delta) {
+  const button = el('button', {
+    className: 'chip category-tool category-move', text: delta < 0 ? '\u2190' : '\u2192',
+    attrs: { type: 'button', 'aria-label': `Move category ${direction}`,
+      title: `Move category ${direction} (Alt+Arrow${delta < 0 ? 'Left' : 'Right'})` },
+    on: { click: () => moveCategory(selectedFavoriteCategory(), delta, button) },
+  });
+  return button;
+}
+
 function chip(value, name, count, selected, showCount = count != null) {
   const button = el('button', {
     className: `chip category-chip${selected ? ' is-active' : ''}`,
@@ -70,6 +160,7 @@ function chip(value, name, count, selected, showCount = count != null) {
     },
     on: { click: () => chooseCategory(value) },
   }, el('span', { className: 'category-chip-name', text: name }));
+  if (value && value !== UNCATEGORIZED) bindCategoryMove(button, value);
   setEmptyChip(button, count, selected, showCount ? `${name} (${plural(count)})` : name);
   if (showCount) button.appendChild(el('span', { className: 'category-chip-count', text: String(count), attrs: { 'aria-hidden': 'true' } }));
   return button;
@@ -141,6 +232,8 @@ export function buildFavoriteCategories() {
     className: 'category-chips',
     attrs: { role: 'group', 'aria-label': 'Show favorites in a category' },
   });
+  ui.categoryMoveLeft = moveButton('left', -1);
+  ui.categoryMoveRight = moveButton('right', 1);
   ui.categoryRename = el('button', { className: 'chip category-tool', text: 'Rename', attrs: { type: 'button' },
     on: { click: () => {
       const id = selectedFavoriteCategory();
@@ -179,7 +272,8 @@ export function buildFavoriteCategories() {
   });
   ui.categoryStatus = el('span', { className: 'category-status', attrs: { role: 'status', 'aria-live': 'polite' } });
   const tools = el('div', { className: 'category-tools' },
-    ui.categoryRename, ui.categoryDelete, ui.categoryNew, ui.categoryForm, ui.categoryStatus);
+    ui.categoryMoveLeft, ui.categoryMoveRight, ui.categoryRename, ui.categoryDelete,
+    ui.categoryNew, ui.categoryForm, ui.categoryStatus);
   ui.favoriteCategories = el('div', { className: 'favorite-categories' }, ui.categoryChips, tools);
   formState = null;
   syncFavoriteCategories();
@@ -232,6 +326,10 @@ export function syncFavoriteCategories() {
   syncCategoryPins(scopedFavorites, groups);
   const named = groups.has(current);
   const name = named ? groups.nameOf(current) : '';
+  const index = visibleGroups.findIndex(group => group.id === current);
+  ui.categoryMoveLeft.hidden = ui.categoryMoveRight.hidden = !named || groups.groups.length < 2;
+  ui.categoryMoveLeft.disabled = index <= 0;
+  ui.categoryMoveRight.disabled = index < 0 || index === visibleGroups.length - 1;
   ui.categoryRename.hidden = !named;
   ui.categoryDelete.hidden = !named;
   if (named) {

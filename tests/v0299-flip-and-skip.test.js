@@ -606,7 +606,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
   const actions = [];
   const loads = [];
   const controls = [];
-  const firstLoad = Promise.withResolvers();
+  let loadGate = Promise.withResolvers();
   const statusReady = Promise.withResolvers();
   let rejectFlip = false;
   let flipGate;
@@ -635,7 +635,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     }
     if (path === '/api/v1/mpv/player/load') {
       loads.push(JSON.parse(options.body));
-      await firstLoad.promise;
+      await loadGate.promise;
       return ok({ active: true, running: true, position: 28, duration: 60, seekable,
         flip_h: loads.at(-1).flip_h === true });
     }
@@ -807,6 +807,86 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     assert.equal(video.controls, !active);
     assert.equal(flip.getAttribute('aria-pressed'), String(active));
   };
+  const wheel = (deltaY, target = dock, gesture = {}) => {
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY, ...gesture });
+    Object.defineProperty(event, 'target', { value: target });
+    dock.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await t.test('fullscreen wheel leaves zoom and swipes alone and accumulates natural touchpad scroll', async () => {
+    await playTv();
+    const volume = elements['player-volume'];
+    player.setVolume(50);
+    document.fullscreenElement = dock;
+    assert.equal(wheel(-100, dock, { ctrlKey: true }), false);
+    assert.equal(wheel(100, dock, { deltaX: -150 }), false);
+    assert.equal(volume.value, '50');
+    for (let i = 0; i < 4; i++) assert.equal(wheel(1), true);
+    assert.equal(volume.value, '50');
+    assert.equal(wheel(96), true);
+    assert.equal(volume.value, '55');
+    wheel(-65);
+    document.fullscreenElement = null;
+    documentEvents.dispatchEvent(new Event('fullscreenchange'));
+    document.fullscreenElement = dock;
+    wheel(-35);
+    assert.equal(volume.value, '55', 'fullscreen exit clears the partial gesture');
+    wheel(-65);
+    assert.equal(volume.value, '50');
+    wheel(75);
+    player.stop();
+    document.fullscreenElement = dock;
+    wheel(25);
+    assert.equal(volume.value, '50', 'stop discards the last partial notch');
+    document.fullscreenElement = null;
+    documentEvents.dispatchEvent(new Event('fullscreenchange'));
+  });
+  await t.test('fullscreen IPTV wheel respects menus, user volume, mute, ducking and HUD timeout', async t => {
+    await playTv();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const volume = elements['player-volume'];
+    player.setVolume(70);
+    player.setMuted(true);
+    assert.equal(wheel(-120), false);
+    assert.equal(volume.value, '70');
+    document.fullscreenElement = dock;
+    for (const selector of ['.picture-panel', '[role="menu"]', 'select']) {
+      assert.equal(wheel(-1, { closest: list => list.includes(selector) }), false);
+    }
+    assert.equal(wheel(0), false);
+    window.__worldMediaVideoWheel(1);
+    assert.equal(volume.value, '70');
+    assert.equal(wheel(-100), true);
+    assert.equal(volume.value, '75');
+    assert.equal(elements['player-mute'].getAttribute('aria-pressed'), 'false');
+    assert.equal(video.muted, false);
+    assert.equal(video.volume, 0.75);
+    const hud = dock.children.find(node => node.className === 'video-volume-hud');
+    assert.equal(hud.getAttribute('aria-hidden'), 'true');
+    assert.equal(hud.textContent, 'Volume 75%');
+    assert.equal(player.setCommercial(true, { immediate: true }), true);
+    t.mock.timers.tick(1000);
+    assert.equal(wheel(100, dock, { wheelDeltaY: -120 }), true);
+    assert.equal(volume.value, '70');
+    assert.equal(elements['player-volume-readout'].textContent, '70');
+    assert.ok(Math.abs(video.volume - 0.28) < 1e-6);
+    t.mock.timers.tick(200);
+    assert.equal(hud.hidden, false);
+    t.mock.timers.tick(900);
+    assert.equal(hud.hidden, true);
+    player.setCommercial(false, { immediate: true });
+    player.setVolume(2);
+    wheel(100);
+    assert.equal(volume.value, '0');
+    assert.equal(hud.textContent, 'Muted');
+    player.setVolume(99);
+    wheel(-100);
+    assert.equal(volume.value, '100');
+    document.fullscreenElement = null;
+    documentEvents.dispatchEvent(new Event('fullscreenchange'));
+    assert.equal(hud.hidden, true);
+    player.stop();
+  });
   await t.test('live IPTV mirrors independently of Browser, seekability, mode and dock fullscreen', async () => {
     const mode = getState().mode;
     setMode('library');
@@ -1021,7 +1101,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
   assert.equal(Object.hasOwn(loads[0], 'flip_h'), false);
   assert.equal(flip.hidden, false);
   click(flip);
-  firstLoad.resolve();
+  loadGate.resolve();
   await opening;
   await settle();
   assert.ok(controls.some(c => c.action === 'flip_h' && c.flipped === true));
@@ -1030,12 +1110,82 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
   click(back);
   await settle();
   assert.equal(controls.filter(c => c.action === 'seek').at(-1).seconds, 8);
-  await player.playItem(movie('b'));
+  await t.test('a fullscreen MPV replacement adopts the latest user volume and mute after loading', async () => {
+    player.setVolume(50);
+    player.setMuted(true);
+    await settle();
+    document.fullscreenElement = dock;
+    loadGate = Promise.withResolvers();
+    const replacing = player.playItem(movie('b'));
+    await settle();
+    assert.equal(loads[1].volume, 50);
+    assert.equal(loads[1].muted, true);
+    const before = controls.length;
+    const changes = () => controls.slice(before).filter(c => ['volume', 'mute'].includes(c.action));
+    window.__worldMediaVideoWheel(2);
+    window.__worldMediaVideoWheel(-1);
+    assert.equal(elements['player-volume'].value, '55');
+    assert.equal(player.isMuted(), false);
+    await settle();
+    assert.deepEqual(changes(), []);
+    loadGate.resolve();
+    await replacing;
+    await settle();
+    assert.deepEqual(changes(), [
+      { action: 'volume', value: 55 }, { action: 'mute', muted: false },
+    ]);
+    document.fullscreenElement = null;
+    documentEvents.dispatchEvent(new Event('fullscreenchange'));
+  });
   assert.equal(loads[1].flip_h, true);
   assert.equal(flip.getAttribute('aria-pressed'), 'true');
   click(flip);
   await settle();
   assert.ok(controls.some(c => c.action === 'flip_h' && c.flipped === false));
+  await t.test('the native wheel bridge adjusts MPV only in dock fullscreen', async () => {
+    const volume = elements['player-volume'];
+    player.setVolume(75);
+    player.setMuted(true);
+    await settle();
+    const start = controls.length;
+    window.__worldMediaVideoWheel(-2);
+    assert.equal(volume.value, '75');
+    document.fullscreenElement = dock;
+    window.__worldMediaVideoWheel(-2);
+    assert.equal(volume.value, '65');
+    assert.equal(player.isMuted(), true);
+    window.__worldMediaVideoWheel(1);
+    assert.equal(volume.value, '70');
+    assert.equal(player.isMuted(), false);
+    assert.equal(dock.children.find(node => node.className === 'video-volume-hud').textContent, 'Volume 70%');
+    await settle();
+    assert.deepEqual(controls.slice(start).filter(c => ['volume', 'mute'].includes(c.action)), [
+      { action: 'volume', value: 65 }, { action: 'volume', value: 70 }, { action: 'mute', muted: false },
+    ]);
+    document.fullscreenElement = null;
+    documentEvents.dispatchEvent(new Event('fullscreenchange'));
+  });
+  await t.test('rapid MPV flips wait for the active request and send only the last target', async () => {
+    const start = controls.length;
+    const sent = () => controls.slice(start).filter(c => c.action === 'flip_h').map(c => c.flipped);
+    flipGate = Promise.withResolvers();
+    click(flip);
+    await settle();
+    for (let i = 0; i < 31; i++) click(flip);
+    await settle();
+    assert.deepEqual(sent(), [true]);
+    assert.equal(flip.getAttribute('aria-pressed'), 'false');
+    const first = flipGate;
+    flipGate = Promise.withResolvers();
+    first.resolve();
+    await settle();
+    assert.deepEqual(sent(), [true, false]);
+    assert.equal(flip.getAttribute('aria-pressed'), 'false');
+    flipGate.resolve();
+    flipGate = null;
+    await settle();
+    assert.equal(getMpvSnapshot().flip_h, false);
+  });
   await t.test('rejected MPV flip restores the last confirmed button state', async () => {
     rejectFlip = true;
     click(flip);

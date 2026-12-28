@@ -231,6 +231,7 @@ class MpvVideoHost:
         self._manager = mpv_manager
         self._player = player if player is not None else MpvPlayer(
             executable_provider=mpv_manager.mpv_executable, on_state_change=self._on_player_state,
+            on_video_wheel=self._on_video_wheel,
         )
         self._loopback = loopback if loopback is not None else ProcessAudioLoopback()
         self._loopback_pid = 0
@@ -988,6 +989,45 @@ class MpvVideoHost:
         if timer is not None:
             timer.cancel()
 
+    def _on_video_wheel(self, delta: int) -> None:
+        # The child HWND lives in mpv.exe, outside the WinForms message
+        # pump. mpv consumes that wheel message and reports it over IPC.
+        panel = self._panel
+        if panel is not None and not self._closing:
+            self._run_on_ui(lambda: self._forward_wheel(panel, delta))
+
+    def _on_mouse_wheel(self, sender, args) -> None:
+        try:
+            from System.Windows.Forms import Control, Keys
+
+            if int(Control.ModifierKeys) & int(Keys.Control):
+                return  # Leave zoom gestures out of the partial-notch accumulator.
+        except (ImportError, AttributeError, TypeError, ValueError):
+            pass  # Headless hosts may have no WinForms keyboard state.
+        try:
+            delta = int(args.Delta)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return
+        self._forward_wheel(sender, delta)
+
+    def _forward_wheel(self, panel, delta: int) -> None:
+        if self._closing or self._disposed or panel != self._panel:
+            return
+        # Accumulate fractional notches from high-resolution wheels.
+        total = self._wheel_remainder + max(-1200, min(1200, delta))
+        steps = int(total / 120)
+        self._wheel_remainder = total - steps * 120
+        if not steps:
+            return
+        try:
+            webview = getattr(self._get_form(), "webview", None)
+            if webview is not None and not webview.IsDisposed:
+                core = getattr(webview, "CoreWebView2", None)
+                if core is not None:
+                    core.ExecuteScriptAsync(f"window.__worldMediaVideoWheel?.({steps})")
+        except Exception:
+            pass  # WebView2 can detach during navigation or shutdown.
+
     def _on_mouse_down(self, _sender, args) -> None:
         if str(getattr(args, "Button", "Left")) != "Left" or self._closing:
             return
@@ -1181,7 +1221,6 @@ class MpvVideoHost:
         if self._panel_factory is create_video_panel:
             from System.Windows.Forms import SystemInformation
             self._double_click_seconds = (SystemInformation.DoubleClickTime + 30) / 1000
-        self._bind_mouse(panel)
         with self._lock:
             if self._disposed or self._closing:
                 self._drop_panel(form, panel)
@@ -1190,6 +1229,7 @@ class MpvVideoHost:
             self._form = form
             self._wid = handle
             self._visible = False
+        self._bind_mouse(panel)
         form.Resize += self._on_form_resize
         form.FormClosing += self._on_form_closing
         form.Disposed += self._on_form_disposed
@@ -1197,12 +1237,15 @@ class MpvVideoHost:
         return True
 
     def _bind_mouse(self, panel) -> None:
-        if not hasattr(panel, "MouseDown"):
-            return
+        self._wheel_remainder = 0
         try:
             panel.MouseDown += self._on_mouse_down
         except Exception:
-            return
+            pass
+        try:
+            panel.MouseWheel += self._on_mouse_wheel
+        except Exception:
+            pass
 
     def _apply_bounds_on_ui(
         self,
@@ -1218,6 +1261,10 @@ class MpvVideoHost:
         with self._lock:
             if self._closing or not self._accept_updates:
                 return
+            # Discard partial notches when switching between dock and
+            # fullscreen. Changes to the HUD cutout alone keep the same size.
+            if self._last_css is None or self._last_css[2:4] != (width, height):
+                self._wheel_remainder = 0
             self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h,
                               controls_w, controls_h, corner_radius)
             self._want_visible = visible
@@ -1275,6 +1322,7 @@ class MpvVideoHost:
 
     def _hide_panel_on_ui(self) -> None:
         with self._lock:
+            self._wheel_remainder = 0
             panel = self._panel
             self._visible = False
         if panel is None:
@@ -1305,14 +1353,20 @@ class MpvVideoHost:
                 form.Disposed -= self._on_form_disposed
             except Exception:
                 pass
-        if panel is None or panel.IsDisposed:
+        if panel is None:
             return
         try:
-            panel.Visible = False
+            panel.MouseDown -= self._on_mouse_down
         except Exception:
             pass
         try:
-            panel.MouseDown -= self._on_mouse_down
+            panel.MouseWheel -= self._on_mouse_wheel
+        except Exception:
+            pass
+        if panel.IsDisposed:
+            return
+        try:
+            panel.Visible = False
         except Exception:
             pass
         if form is not None:

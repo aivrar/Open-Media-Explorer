@@ -14,9 +14,24 @@ export function bindPlayerBarFit(bar, {
   let pending = false;
   let forceFit = false;
   let disposed = false;
+  const root = bar.ownerDocument?.documentElement;
+
   function syncAppLayout() {
     globalThis.document?.getElementById?.('app')?.classList?.toggle('player-stacked', bar.dataset.fit === 'stack');
   }
+
+  function measureCenteredControls() {
+    // Measure while all tracks still have their intrinsic widths. Include
+    // optional part/shuffle buttons beyond the four core transport buttons.
+    const play = bar.querySelector('#player-play').getBoundingClientRect();
+    const skip = bar.querySelector('#player-skip-forward:not([hidden])');
+    const end = (skip || bar.querySelector('#player-stop')).getBoundingClientRect();
+    const center = (play.left + end.right) / 2;
+    const controls = bar.querySelector('.player-controls').getBoundingClientRect();
+    const volume = bar.querySelector('.player-volume').getBoundingClientRect();
+    bar.style.setProperty('--player-center-tail', (controls.right - center + volume.width) + 'px');
+  }
+
   function fit() {
     const width = bar.getBoundingClientRect().width;
     previousWidth = width;
@@ -35,6 +50,7 @@ export function bindPlayerBarFit(bar, {
         break;
       }
     }
+    if (root?.dataset.chromeCenterPlayerControls === 'on' && result !== 'stack') measureCenteredControls();
     delete bar.dataset.measuring;
     bar.dataset.fit = result;
     syncAppLayout();
@@ -72,6 +88,11 @@ export function bindPlayerBarFit(bar, {
   });
   changes.observe(bar, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'inert', 'class', 'data-state', 'data-shuffle-scope-label'],
     childList: true, characterData: true });
+  // Locking a layout can reveal or hide actions without resizing the footer.
+  if (root) changes.observe(root, {
+    attributes: true, attributeOldValue: true,
+    attributeFilter: ['data-chrome-player-eq', 'data-chrome-player-picture', 'data-chrome-center-player-controls'],
+  });
   fit();
   return () => {
     disposed = true;

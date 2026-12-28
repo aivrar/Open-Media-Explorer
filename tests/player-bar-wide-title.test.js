@@ -57,6 +57,41 @@ test('the live footer refits at each boundary and after content changes', t => {
   assert.equal(bar.dataset.fit, 'full');
 });
 
+test('centering measures the core separately from optional buttons and refits on chrome changes', t => {
+  const root = new FakeElement('root');
+  const bar = new FakeElement('player-bar', 'footer');
+  bar.ownerDocument = { documentElement: root };
+  let skip = true;
+  const boxes = {
+    '#player-play': { left: 14 }, '#player-stop': { right: 98 },
+    '#player-skip-forward:not([hidden])': { right: 182 },
+    '.player-controls': { right: 222 }, '.player-volume': { width: 110 },
+  };
+  bar.querySelector = selector => {
+    if (!boxes[selector] || (!skip && selector.includes('skip'))) return null;
+    return { getBoundingClientRect: () => boxes[selector] };
+  };
+  bar.getBoundingClientRect = () => ({ width: 1440 });
+  bar.style.setProperty = (key, value) => { bar.style[key] = value; };
+  let onMutation;
+  class Resize { observe() {} disconnect() {} }
+  class Mutation extends Resize {
+    constructor(callback) { super(); onMutation = callback; }
+    observe(node, options) {
+      if (node === root) assert.ok(options.attributeFilter.includes('data-chrome-center-player-controls'));
+    }
+  }
+  t.after(bindPlayerBarFit(bar, { ResizeObserver: Resize, MutationObserver: Mutation }));
+  assert.equal(bar.style['--player-center-tail'], undefined);
+  root.dataset.chromeCenterPlayerControls = 'on';
+  onMutation([{ type: 'attributes', target: root, attributeName: 'data-chrome-center-player-controls', oldValue: 'off' }]);
+  assert.equal(bar.style['--player-center-tail'], '234px');
+  skip = false;
+  boxes['.player-controls'].right = 138;
+  onMutation([{ type: 'attributes', target: bar, attributeName: 'hidden', oldValue: '' }]);
+  assert.equal(bar.style['--player-center-tail'], '192px');
+});
+
 test('Shuffle keeps its compact width and the bar refits when the scope label changes', async t => {
   const css = await readCss('src/styles/base.css');
   assert.match(css, /\.player-shuffle \{\s*width: 32px;/);

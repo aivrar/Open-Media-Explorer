@@ -153,7 +153,7 @@ function current() {
   return cache.doc;
 }
 
-/** The categories in the order they were made: [{ id, name }]. */
+/** The categories in their saved display order: [{ id, name }]. */
 export function getFavoriteGroups() {
   return current().groups.map(({ id, name }) => ({ id, name }));
 }
@@ -386,6 +386,33 @@ export function createFavoriteGroup(value, { assign = '', append = false } = {})
   }
   const result = commit([...doc.groups, group], assignments, { action: 'create', groupId: group.id });
   return result.ok ? { ...result, group: { ...group } } : result;
+}
+
+/** Require a complete permutation so a stale drag cannot remove a category. */
+export function reorderFavoriteGroups(orderedIds) {
+  const doc = current();
+  if (doc.locked) return lockedResult();
+  const ids = new Set(Array.isArray(orderedIds) ? orderedIds : []);
+  if (!Array.isArray(orderedIds) || orderedIds.length !== doc.groups.length
+      || doc.groups.some(group => !ids.has(group.id))) {
+    return { ok: false, error: 'The categories changed. Try moving the category again.' };
+  }
+  if (doc.groups.every((group, i) => group.id === orderedIds[i])) return { ok: true, changed: false, error: '' };
+  const byId = new Map(doc.groups.map(group => [group.id, group]));
+  return commit(orderedIds.map(id => byId.get(id)), doc.assign, { action: 'reorder' });
+}
+
+export function moveFavoriteGroup(groupId, delta) {
+  const doc = current();
+  if (doc.locked) return lockedResult();
+  const ids = doc.groups.map(group => group.id);
+  const from = ids.indexOf(groupId);
+  if (from < 0) return { ok: false, error: 'That category no longer exists.' };
+  if (!Number.isSafeInteger(delta)) return { ok: false, error: 'Invalid category position.' };
+  const to = Math.max(0, Math.min(ids.length - 1, from + delta));
+  ids.splice(from, 1);
+  ids.splice(to, 0, groupId);
+  return reorderFavoriteGroups(ids);
 }
 
 export function renameFavoriteGroup(groupId, value) {

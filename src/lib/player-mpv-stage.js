@@ -111,11 +111,14 @@ export function readMpvStageBounds(dock = $('video-dock'), video, mode = getStat
     // frame during WebView2 resize, especially at fractional display scales.
     dock.toggleAttribute?.('data-mpv-clipped', false);
     const exit = dock.querySelector?.('.video-fullscreen-btn')?.getBoundingClientRect?.();
+    // A WebView overlay cannot paint over the native HWND. Extend the
+    // existing exit-button cutout only while the adjoining HUD is visible.
+    const hud = dock.querySelector?.('.video-volume-hud:not([hidden])')?.getBoundingClientRect?.();
     return {
       left: 0, top: 0, width: viewport_w, height: viewport_h, dpr, viewport_w, viewport_h,
       visible: true, corner_radius: 0,
-      controls_w: Math.min(viewport_w, exit?.width || 32),
-      controls_h: Math.min(viewport_h / 2, exit?.height || 32),
+      controls_w: Math.min(viewport_w, (exit?.width || 32) + (hud?.width || 0)),
+      controls_h: Math.min(viewport_h / 2, Math.max(exit?.height || 32, hud?.height || 0)),
     };
   }
   const style = window.getComputedStyle?.(dock);
@@ -464,8 +467,8 @@ export function createMpvStageController(ctx) {
     let start = Number(options.startAt);
     if (!Number.isFinite(start) || start < 0) start = mpvResume.startPosition(knownDuration);
     if (!Number.isFinite(start) || start < 0) start = 0;
-    const volume = Math.max(0, Math.min(100, Math.round(Number(shared.elements.vol?.value) || 0)));
-    const muted = shared.elements.audio?.muted === true;
+    const volume = ctx.effectiveMpvVolume();
+    const muted = ctx.isMuted();
     selectMpvItem(item, start);
     showMpvStage(item);
     shared.setPictureItem(item);
@@ -492,6 +495,12 @@ export function createMpvStageController(ctx) {
         // Preserve a toggle made during load before the first transport sync.
         if (flipAtLoad !== ctx.videoFlip.flipped) applyLocalVideoFlip(ctx.videoFlip.flipped);
         else ctx.videoFlip.adoptMpvFlip(snapshot?.flip_h);
+        // User adjustments made while load was pending only reached the
+        // local controls. This session can now receive their latest values.
+        const latestVolume = ctx.effectiveMpvVolume();
+        const latestMuted = ctx.isMuted();
+        if (latestVolume !== volume) void controlMpvPlayback({ action: 'volume', value: latestVolume });
+        if (latestMuted !== muted) void controlMpvPlayback({ action: 'mute', muted: latestMuted });
         adoptMpvItem(snapshot);
       },
     });

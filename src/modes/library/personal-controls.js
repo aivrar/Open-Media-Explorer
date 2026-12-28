@@ -768,7 +768,7 @@ export function buildPersonalControls() {
   // Remove all favorites: asks first, with the count (removeAllFavoritesAsked).
   const favoritesMessage = el('span', { className: 'playlist-message', attrs: { role: 'status', 'aria-live': 'polite' } });
   ui.favoritesMessage = favoritesMessage;
-  ui.favoritesRemoveAll = el('button', { className: 'btn', text: 'Remove all favorites', attrs: {
+  ui.favoritesRemoveAll = el('button', { className: 'btn favorites-remove-all', text: 'Remove all favorites', attrs: {
     type: 'button', title: 'Remove every favorite. You are asked first; a backup can be made in Settings > Storage.',
   }, on: { click: () => { favoritesMessage.textContent = removeAllFavoritesAsked().message; } } });
   const addUrl = el('button', { className: 'btn', text: '+ Add URL',

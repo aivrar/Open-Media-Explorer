@@ -273,6 +273,24 @@ test('topbar preserves built-in identity and browser audio through rearrangement
   assert.ok(nav.children.every(node => !node.children.length && !node.hasAttribute('draggable')));
 });
 
+test('classic player controls stay visible and centering previews before locking', t => {
+  const root = createMediaDom(t).doc.documentElement;
+  applyLayoutDocumentState(root, {});
+  const { dataset } = root;
+  assert.equal(dataset.chromePlayerEq, 'on');
+  assert.equal(dataset.chromePlayerPicture, 'on');
+  assert.equal(dataset.chromeRemoveAllFavorites, 'on');
+  assert.equal(dataset.chromeCenterPlayerControls, 'off');
+  const chrome = { showPlayerEq: false, showPlayerPicture: false, showRemoveAllFavorites: false, centerPlayerControls: true };
+  for (const editing of [true, false]) {
+    applyLayoutDocumentState(root, { uiLayout: { ...custom('music'), chrome } }, editing);
+    assert.equal(dataset.chromeCenterPlayerControls, 'on');
+    for (const key of ['chromePlayerEq', 'chromePlayerPicture', 'chromeRemoveAllFavorites']) {
+      assert.equal(dataset[key], editing ? 'on' : 'off');
+    }
+  }
+});
+
 test('editing temporarily reveals all controls and suspends compact spacing', t => {
   const root = createMediaDom(t).doc.documentElement;
   const chrome = Object.fromEntries(Object.keys(DEFAULT_LAYOUT_CHROME).map(key => [key, key === 'compactTopbar']));
@@ -378,6 +396,9 @@ test('chrome popover persists each control and Escape dismisses the panel before
   assert.equal(checks.find(el => el.dataset.chrome === 'showComputerViewSwitchers').parentNode.textContent,
     'File view & folder layout switchers');
   assert.deepEqual(checks.map(check => check.dataset.chrome), Object.keys(DEFAULT_LAYOUT_CHROME));
+  for (const label of ['Show EQ button', 'Show Picture button', 'Center playback controls', 'Show "Remove all favorites"']) {
+    assert.ok(checks.some(check => check.parentNode.textContent === label));
+  }
   for (const check of checks) {
     check.checked = !check.checked;
     fire(check, 'change');

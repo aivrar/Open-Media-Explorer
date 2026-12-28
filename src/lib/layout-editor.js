@@ -6,6 +6,10 @@ const CHROME_LABELS = {
   showTopbarSleep: 'Sleep timer',
   showTopbarSongLog: 'Song log',
   showTopbarFullscreen: 'Full screen',
+  showPlayerEq: 'Show EQ button',
+  showPlayerPicture: 'Show Picture button',
+  centerPlayerControls: 'Center playback controls',
+  showRemoveAllFavorites: 'Show "Remove all favorites"',
   showComputerViewSwitchers: 'File view & folder layout switchers',
   showComputerPersonalStrip: 'Favorites and playlists',
   showComputerExpandLock: 'Folder expand lock',
@@ -171,7 +175,7 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
   }
 
   function chromeChoices(panel) {
-    panel.append(element('p', 'layout-hint', 'Unchecked controls hide automatically when layout is locked.'));
+    panel.append(element('p', 'layout-hint', 'Visibility changes apply when you lock the layout. Preview centered playback controls here.'));
     for (const [key, label] of Object.entries(CHROME_LABELS)) {
       const row = element('label', 'layout-choice');
       const input = element('input');

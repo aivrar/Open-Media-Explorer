@@ -1,7 +1,7 @@
 /** Floating HTML video, dock clearance, fade and the first decoded picture. */
 import { getState, subscribe, saveSettings } from './state.js';
 import { isComputerItem } from './item-model.js';
-import { mpvLoadIsLive } from './mpv-playback.js';
+import { mpvLoadIsLive, syncMpvSurface } from './mpv-playback.js';
 import { observePictureSize } from './video-quality.js';
 import { expectsPicture, hasPicture } from './video-picture.js';
 import { streamFactsFromHlsLevel } from './played-streams.js';
@@ -9,6 +9,7 @@ import { START_FAILOVER_MS } from './start-failover.js';
 import { MEDIA_ADVANCING_EVENT } from './play-clock.js';
 import { $ } from './player-ui.js';
 import { exitDockFullscreen } from './video-veil.js';
+import { volumeWheelDelta, VOLUME_WHEEL_STEP } from './volume-stepper.js';
 
 export function createVideoDock(ctx) {
   const {
@@ -20,6 +21,62 @@ export function createVideoDock(ctx) {
   const { setCommercial } = ctx.commercial;
 
   let stopObservingPictureSize = null;
+  let wheelPool = { px: 0 };
+
+  function bindVideoWheel(dock) {
+    if (!dock) return () => {};
+    const doc = document;
+    const win = globalThis.window;
+    let hud;
+    let timer;
+    function hideVolume() {
+      clearTimeout(timer);
+      if (!hud || hud.hidden) return;
+      hud.hidden = true;
+      if (mpvLoadIsLive()) void syncMpvSurface();
+    }
+    function resetWheel() {
+      wheelPool = { px: 0 };
+      hideVolume();
+    }
+    function adjustVolume(steps) {
+      if (doc.fullscreenElement !== dock || !Number.isSafeInteger(steps) || !steps) return;
+      const { vol } = shared.elements;
+      ctx.setVolume(Number(vol.value) + steps * 5);
+      if (steps > 0 && ctx.isMuted()) ctx.setMuted(false);
+      if (!hud) {
+        hud = doc.createElement('span');
+        hud.className = 'video-volume-hud';
+        hud.setAttribute('aria-hidden', 'true');
+        dock.appendChild(hud);
+      }
+      hud.textContent = ctx.isMuted() || Number(vol.value) === 0 ? 'Muted' : `Volume ${vol.value}%`;
+      hud.hidden = false;
+      if (mpvLoadIsLive()) void syncMpvSurface();
+      clearTimeout(timer);
+      timer = setTimeout(hideVolume, 1100);
+    }
+    function onWheel(event) {
+      if (doc.fullscreenElement !== dock || event.defaultPrevented || !event.deltaY || event.ctrlKey
+          || Math.abs(Number(event.deltaX) || 0) > Math.abs(event.deltaY)
+          || event.target?.closest?.('.picture-panel, [role="menu"], [popover], select')) return;
+      event.preventDefault();
+      adjustVolume(volumeWheelDelta(wheelPool, event) / VOLUME_WHEEL_STEP);
+    }
+    function onNativeWheel(steps) {
+      if ($('app')?.classList.contains('is-mpv')) adjustVolume(steps);
+    }
+    dock.addEventListener('wheel', onWheel, { passive: false });
+    doc.addEventListener?.('fullscreenchange', resetWheel);
+    if (win) win.__worldMediaVideoWheel = onNativeWheel;
+    return () => {
+      dock.removeEventListener('wheel', onWheel);
+      doc.removeEventListener?.('fullscreenchange', resetWheel);
+      if (win?.__worldMediaVideoWheel === onNativeWheel) delete win.__worldMediaVideoWheel;
+      resetWheel();
+      hud?.remove();
+    };
+  }
 
   // The floating video's position and size live in base.css (.video-dock).
   // Its width follows the window, and the corner button switches between the
@@ -236,6 +293,7 @@ export function createVideoDock(ctx) {
       return;
     }
 
+    wheelPool = { px: 0 };
     clearFlippedVideoCaptions({ restore: false });
     syncHtmlVideoFlip(false);
     shared.setPictureItem(null);
@@ -280,7 +338,7 @@ export function createVideoDock(ctx) {
   return {
     maybeRevealVideoVeil, releaseVideoClearance, showVideo, setVideoClearance, releaseTunerVideoSpace,
     syncVideoClearance, syncVideoTrack, veilVideoReattach, noteHlsAudio, reserveTunerVideoSpace,
-    reserveVideoClearance, canFadeVideoDock, bindVideoSizeButton, bindVideoPicture,
+    reserveVideoClearance, canFadeVideoDock, bindVideoSizeButton, bindVideoPicture, bindVideoWheel,
     get cancelVideoFade() { return cancelVideoFade; },
     resetTunerVideo() { tunerVideoHandled = false; },
   };

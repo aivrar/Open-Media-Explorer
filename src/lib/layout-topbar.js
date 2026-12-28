@@ -52,9 +52,9 @@ export function applyLayoutDocumentState(rootEl, settings, editing = false) {
   data.layoutEditing = String(editing);
   data.layoutLocked = String(!editing);
   for (const [key, enabled] of Object.entries(chrome)) {
-    const compact = key === 'compactTopbar';
-    const name = compact ? 'CompactTopbar' : key.slice('show'.length);
-    data['chrome' + name] = (editing ? !compact : enabled) ? 'on' : 'off';
+    if (key.startsWith('show')) data['chrome' + key.slice(4)] = editing || enabled ? 'on' : 'off';
   }
+  data.chromeCenterPlayerControls = chrome.centerPlayerControls ? 'on' : 'off';
+  data.chromeCompactTopbar = !editing && chrome.compactTopbar ? 'on' : 'off';
   rootEl.classList.toggle('is-compact-topbar', !editing && chrome.compactTopbar);
 }

@@ -23,6 +23,8 @@ export const ui = {
   // Favorites categories row (favorite-categories.js)
   favoriteCategories: null,
   categoryChips: null,
+  categoryMoveLeft: null,
+  categoryMoveRight: null,
   categoryRename: null,
   categoryDelete: null,
   categoryNew: null,

@@ -2018,32 +2018,292 @@ class PlayerTests(unittest.TestCase):
                 self.assertIs(player._flip_h, previous)
                 self.assertIs(player.state()["flip_h"], previous)
 
-    def test_flip_retries_decoder_or_filter_rejection_in_software(self):
-        player = self.player()
-        self.addCleanup(player.shutdown)
-        for reject_decoder in (False, True):
-            with self.subTest(reject_decoder=reject_decoder), mock.patch.object(player, "send_command") as send:
-                rejected = MpvPlayerError("Rejected.", code="IPC_ERROR")
-                prepare = [mock.call(["set_property", "hwdec", "auto-copy"])]
-                filter_call = mock.call(["set_property", "vf", "hflip"])
-                if not reject_decoder:
-                    prepare.append(filter_call)
-                prepare.extend([mock.call(["set_property", "hwdec", "no"]), filter_call])
-                first_attempt = [rejected] if reject_decoder else [None, rejected]
-                restore = mock.call(["set_property", "hwdec", "auto-safe"])
-                send.side_effect = first_attempt + [None, rejected, None]
-                with self.assertRaises(MpvPlayerError):
+    def test_gpu_flip_reuses_one_shader_without_changing_decoder(self):
+        media = self.base / "video.mp4"
+        media.touch()
+        for vo in ("gpu", "gpu-next"):
+            with self.subTest(vo=vo), self.player() as player:
+                player.ensure_started()
+                send = player.send_command
+
+                def output(command, **kwargs):
+                    if command == ["get_property", "current-vo"]:
+                        self.assertTrue(player.state()["active"])
+                        return {"data": vo}
+                    if command == ["get_property", "gpu-dumb-mode"]:
+                        return {"data": False}
+                    if command == ["get_property", "vo-passes"]:
+                        desc = "user shader: worldmedia-hflip (rgb)" if vo == "gpu" else "worldmedia-hflip"
+                        return {"data": {"fresh": [{"desc": desc}]}}
+                    return send(command, **kwargs)
+
+                with mock.patch.object(player, "send_command", side_effect=output):
+                    player.load(media, flip_h=True)
+                    for i in range(1, 41):
+                        player.set_flip_h(i % 2 == 0)
+                        self.assertEqual(player.state()["flip_h"], i % 2 == 0)
+                    player.stop()
+                writes = [m["command"][1:] for m in self.ipcs[-1].commands
+                          if m["command"][0] == "set_property" and m["command"][1] in ("hwdec", "vf", "glsl-shaders")]
+                path = Path(writes[0][1][0])
+                self.assertEqual(writes, [["glsl-shaders", [str(path)]], ["glsl-shaders", []]] * 21)
+                source = path.read_text("ascii")
+                self.assertTrue(source.startswith("//!HOOK MAIN\n//!BIND HOOKED\n"))
+                self.assertIn("//!DESC worldmedia-hflip\n", source)
+                self.assertIn("HOOKED_tex(vec2(1.0 - HOOKED_pos.x, HOOKED_pos.y))", source)
+            self.assertFalse(path.exists())
+
+    def test_hardware_forced_dumb_mode_clears_accepted_shader_before_filter(self):
+        restricted = {"fresh": [{"desc": "map frame (hwdec)"}, {"desc": "color conversion + output to screen"}],
+                      "redraw": [{"desc": "color conversion + output to screen"}, {"desc": "drawing osd"}]}
+        stale = {**restricted, "fresh": [{"desc": "user shader: worldmedia-hflip (rgb)"}]}
+        for vo, passes in (("gpu", restricted), ("gpu", stale), ("gpu-next", {"fresh": [{"desc": "color decoding"}]})):
+            with self.subTest(vo=vo, passes=passes), self.player() as player:
+                def reply(command, **kwargs):
+                    if command == ["get_property", "current-vo"]:
+                        return {"data": vo}
+                    if command == ["get_property", "gpu-dumb-mode"]:
+                        return {"data": False}  # Configured option, despite a failed GPU framebuffer.
+                    if command == ["get_property", "vo-passes"]:
+                        self.assertIsNone(player.state()["flip_h"])
+                        return {"data": passes}
+
+                player._handle_line(b'{"event":"property-change","name":"pause","data":true}')
+                with mock.patch("worldmedia_mpv_player.FLIP_RENDER_TIMEOUT", 0), \
+                        mock.patch.object(player, "send_command", side_effect=reply) as send:
                     player.set_flip_h(True)
-                self.assertFalse(player.state()["flip_h"])
-                self.assertEqual(player._hwdec, "auto-safe")
-                self.assertEqual(send.call_args_list, [*prepare, restore])
-                send.reset_mock()
-                send.side_effect = first_attempt + [None, None, None, None]
+                    self.assertTrue(player.state()["flip_h"])
+                    player.set_flip_h(False)
+                    player.set_flip_h(True)
+                    self.assertEqual([call.args[0] for call in send.call_args_list], [
+                        ["get_property", "current-vo"], ["get_property", "gpu-dumb-mode"],
+                        ["set_property", "glsl-shaders", [str(player._shader_path)]],
+                        ["get_property", "vo-passes"], ["set_property", "glsl-shaders", []],
+                        ["set_property", "hwdec", "auto-copy"], ["set_property", "vf", "hflip"],
+                        ["set_property", "vf", ""], ["set_property", "vf", "hflip"],
+                    ])
+
+    def test_unverified_shader_must_be_cleared_before_filter_fallback(self):
+        timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
+        with self.player() as player, mock.patch.object(player, "send_command") as send:
+            path = player._flip_shader()
+            send.side_effect = [
+                {"data": "gpu"}, {"data": False}, None, timeout,
+                timeout, {"data": [path]}, {"data": []}, {"data": "auto-safe"},
+            ]
+            with self.assertRaises(MpvPlayerError):
                 player.set_flip_h(True)
-                self.assertTrue(player.state()["flip_h"])
-                self.assertEqual(player._hwdec, "no")
+            self.assertIsNone(player.state()["flip_h"])
+            self.assertEqual([c.args[0] for c in send.call_args_list if c.args[0][0] == "set_property"], [
+                ["set_property", "glsl-shaders", [path]], ["set_property", "glsl-shaders", []],
+            ])
+            send.reset_mock(side_effect=True)
+            player.set_flip_h(False)
+            send.assert_called_once_with(["set_property", "glsl-shaders", []])
+            self.assertIs(player.state()["flip_h"], False)
+
+    def test_paused_gpu_cache_and_delayed_gpu_next_pass_keep_zero_copy(self):
+        cached = {"redraw": [{"desc": "redraw cached frame"}, {"desc": "drawing osd"}]}
+        for vo in ("gpu", "gpu-next"):
+            with self.subTest(vo=vo), self.player() as player:
+                player._handle_line(b'{"event":"property-change","name":"pause","data":true}')
+                replies = [{"data": vo}, {"data": False}, None, {"data": cached}]
+                if vo == "gpu-next":
+                    replies.append({"data": {"fresh": [{"desc": "worldmedia-hflip"}]}})
+                with mock.patch.object(player, "send_command", side_effect=replies) as send:
+                    player.set_flip_h(True)
+                    self.assertTrue(player.state()["flip_h"])
+                    self.assertEqual(player._hwdec, "auto-safe")
+                    self.assertEqual(send.call_count, len(replies))
+                    self.assertEqual([c.args[0] for c in send.call_args_list if c.args[0][0] != "get_property"],
+                                     [["set_property", "glsl-shaders", [str(player._shader_path)]]])
+
+    def test_playing_gpu_does_not_trust_a_previous_paused_redraw(self):
+        with self.player() as player, mock.patch.object(player, "send_command") as send:
+            send.side_effect = [
+                {"data": "gpu"}, {"data": False}, None,
+                {"data": {"redraw": [{"desc": "redraw cached frame"}]}},
+                {"data": {"fresh": [{"desc": "user shader: worldmedia-hflip (rgb)"}]}},
+            ]
+            player.set_flip_h(True)
+            self.assertEqual(send.call_count, 5)
+            self.assertIs(player.state()["flip_h"], True)
+
+    def test_shader_timeout_reads_back_before_deciding_whether_to_retry(self):
+        timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
+        with self.player() as player, mock.patch.object(player, "send_command") as send:
+            path = player._flip_shader()
+            send.side_effect = [
+                {"data": "gpu-next"}, {"data": False},
+                timeout, {"data": [path]}, {"data": []}, {"data": ["auto-safe"]},
+                {"data": {"fresh": [{"desc": "worldmedia-hflip"}]}},
+                timeout, {"data": []}, {"data": []}, {"data": "auto-safe"},
+                {"data": "gpu-next"}, {"data": False},
+                timeout, {"data": []}, {"data": []}, {"data": "auto-safe"},
+                {"data": "gpu-next"}, {"data": False},
+                timeout, timeout, None,
+            ]
+            player.set_flip_h(True)
+            self.assertTrue(player.state()["flip_h"])
+            player.set_flip_h(False)
+            self.assertFalse(player.state()["flip_h"])
+            with self.assertRaises(MpvPlayerError):
+                player.set_flip_h(True)
+            self.assertIs(player.state()["flip_h"], False)
+            with self.assertRaises(MpvPlayerError):
+                player.set_flip_h(True)
+            self.assertIsNone(player.state()["flip_h"])
+            player.set_flip_h(False)
+            self.assertIs(player.state()["flip_h"], False)
+            send.assert_called_with(["set_property", "glsl-shaders", []])
+            writes = [args[0][1] for args, _ in send.call_args_list if args[0][0] == "set_property"]
+            self.assertEqual(writes, ["glsl-shaders"] * 5)
+
+    def test_fallback_keeps_copy_or_software_decoder_until_stop(self):
+        for vo in ("gpu", "direct3d"):
+            for reject in ("", "hwdec", "vf"):
+                with self.subTest(vo=vo, reject=reject), self.player() as player:
+                    rejected = False
+
+                    def reply(command):
+                        nonlocal rejected
+                        if command == ["get_property", "current-vo"]:
+                            return {"data": vo}
+                        if command == ["get_property", "gpu-dumb-mode"]:
+                            return {"data": False}
+                        if command[:2] == ["set_property", "glsl-shaders"]:
+                            raise MpvPlayerError("No shaders.", code="IPC_ERROR")
+                        if not rejected and command[:2] == ["set_property", reject]:
+                            rejected = True
+                            raise MpvPlayerError("Rejected.", code="IPC_ERROR")
+
+                    with mock.patch.object(player, "send_command", side_effect=reply) as send:
+                        for _ in range(20):
+                            player.set_flip_h(True)
+                            self.assertTrue(player.state()["flip_h"])
+                            player.set_flip_h(False)
+                            self.assertFalse(player.state()["flip_h"])
+                        self.assertEqual(player._hwdec, "no" if reject else "auto-copy")
+                        player.stop()
+                        commands = [args[0] for args, _ in send.call_args_list]
+                        self.assertEqual(sum(c[:2] == ["set_property", "glsl-shaders"] for c in commands),
+                                         1 + int(vo == "gpu"))
+                        self.assertLess(commands.index(["set_property", "glsl-shaders", []]),
+                                        commands.index(["set_property", "vf", "hflip"]))
+                        modes = [c[2] for c in commands if c[:2] == ["set_property", "hwdec"]]
+                        self.assertEqual(modes, ["auto-copy"] + (["no"] if reject else []) + ["auto-safe"])
+                        self.assertEqual(commands[-2:], [["stop"], ["set_property", "hwdec", "auto-safe"]])
+                        self.assertEqual(commands.count(["set_property", "vf", ""]), 20)
+                        self.assertEqual(commands.count(["set_property", "vf", "hflip"]), 20 + (reject == "vf"))
+
+    def test_dumb_or_unconfirmed_render_mode_clears_shaders_before_filter(self):
+        for mode in (True, "yes", "auto", None):
+            with self.subTest(mode=mode), self.player() as player:
+                def output(command):
+                    if command[0] == "get_property":
+                        return {"data": {"current-vo": "gpu", "gpu-dumb-mode": mode}[command[1]]}
+
+                with mock.patch.object(player, "send_command", side_effect=output) as send:
+                    player.set_flip_h(True)
+                    self.assertTrue(player.state()["flip_h"])
+                    self.assertIsNone(player._shader_path)
+                    self.assertEqual([call.args[0] for call in send.call_args_list], [
+                        ["get_property", "current-vo"], ["get_property", "gpu-dumb-mode"],
+                        ["set_property", "glsl-shaders", []], ["set_property", "hwdec", "auto-copy"],
+                        ["set_property", "vf", "hflip"],
+                    ])
+
+    def test_uncertain_shader_clear_must_be_confirmed_before_fallback(self):
+        timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
+        with self.player() as player, mock.patch.object(player, "send_command") as send:
+            send.side_effect = [{"data": "gpu"}, {"data": True}, timeout, timeout]
+            with self.assertRaises(MpvPlayerError):
+                player.set_flip_h(True)
+            self.assertIsNone(player.state()["flip_h"])
+            send.assert_called_with(["get_property", "glsl-shaders"])
+            send.side_effect = [None, {"data": "gpu"}, {"data": True}, timeout,
+                                {"data": []}, {"data": []}, {"data": "auto-safe"}, None, None]
+            player.set_flip_h(True)
+            self.assertTrue(player.state()["flip_h"])
+            send.assert_called_with(["set_property", "vf", "hflip"])
+
+    def test_flipped_replacement_retries_shader_after_copy_or_software_fallback(self):
+        first = self.base / "a.mp4"
+        second = self.base / "b.mp4"
+        first.touch()
+        second.touch()
+        for software in (False, True):
+            with self.subTest(software=software), self.player() as player:
+                player.ensure_started()
+                send = player.send_command
+                commands = []
+                reject = True
+
+                def output(command, **kwargs):
+                    commands.append(command)
+                    if command == ["get_property", "current-vo"]:
+                        return {"data": "gpu-next"}
+                    if command == ["get_property", "gpu-dumb-mode"]:
+                        return {"data": False}
+                    if command == ["get_property", "vo-passes"]:
+                        return {"data": {"fresh": [{"desc": "worldmedia-hflip"}]}}
+                    if reject and command[:2] == ["set_property", "glsl-shaders"] and command[2]:
+                        raise MpvPlayerError("Rejected shader.", code="COMMAND_FAILED")
+                    if software and player._hwdec == "auto-copy" and command == ["set_property", "vf", "hflip"]:
+                        raise MpvPlayerError("Rejected filter.", code="COMMAND_FAILED")
+                    return send(command, **kwargs)
+
+                with mock.patch.object(player, "send_command", side_effect=output):
+                    player.load(first, flip_h=True)
+                    self.assertTrue(player.state()["flip_h"])
+                    self.assertEqual(player._hwdec, "no" if software else "auto-copy")
+                    self.assertLess(commands.index(["set_property", "glsl-shaders", []]),
+                                    commands.index(["set_property", "vf", "hflip"]))
+                    reject = False
+                    commands.clear()
+                    player.load(second, flip_h=True)
+                    self.assertEqual(player._hwdec, "auto-safe")
+                    self.assertTrue(player.state()["flip_h"])
+                    commands = [cmd for cmd in commands if cmd[0] != "set_property"
+                                or cmd[1] in ("vf", "hwdec", "glsl-shaders")]
+                    self.assertEqual(commands[:2], [
+                        ["set_property", "vf", ""], ["set_property", "hwdec", "auto-safe"],
+                    ])
+                    self.assertEqual(commands[2][0], "loadfile")
+                    self.assertEqual(commands[3:6], [
+                        ["get_property", "current-vo"], ["get_property", "gpu-dumb-mode"],
+                        ["set_property", "glsl-shaders", [str(player._shader_path)]],
+                    ])
+                    self.assertNotIn(["set_property", "vf", "hflip"], commands)
+
+    def test_unavailable_shader_file_uses_filter_until_next_unflipped_load(self):
+        media = self.base / "movie.mp4"
+        media.touch()
+        with self.player() as player:
+            player.ensure_started()
+            send = player.send_command
+
+            def output(command, **kwargs):
+                if command == ["get_property", "current-vo"]:
+                    return {"data": "gpu"}
+                if command == ["get_property", "gpu-dumb-mode"]:
+                    return {"data": False}
+                if command == ["get_property", "vo-passes"]:
+                    return {"data": {"redraw": [{"desc": "user shader: worldmedia-hflip (rgb)"}]}}
+                return send(command, **kwargs)
+
+            with mock.patch.object(player, "send_command", side_effect=output):
+                with mock.patch.object(player, "_flip_shader", side_effect=OSError):
+                    player.load(media, flip_h=True)
                 player.set_flip_h(False)
-                self.assertEqual(send.call_args_list, [*prepare, mock.call(["set_property", "vf", ""]), restore])
+                player.set_flip_h(True)
+                self.assertEqual(player._hwdec, "auto-copy")
+                self.assertIsNone(player._shader_path)
+                player.load(media, flip_h=False)
+                self.assertEqual(player._hwdec, "auto-safe")
+                player.set_flip_h(True)
+                self.assertTrue(player._shader_path.is_file())
+                self.assertEqual(player._hwdec, "auto-safe")
 
     def test_timed_out_flip_and_clear_are_confirmed_by_readback(self):
         player = self.player()
@@ -2051,34 +2311,35 @@ class PlayerTests(unittest.TestCase):
         timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
         readback = [mock.call(["get_property", name]) for name in ("vf", "hwdec")]
         with mock.patch.object(player, "send_command", side_effect=[
-            None, timeout, {"data": [{"name": "hflip", "enabled": True}]}, {"data": ["auto-copy"]},
-            timeout, {"data": []}, {"data": "auto-copy"}, None,
+            {"data": "null"}, None, None, timeout, {"data": [{"name": "hflip", "enabled": True}]}, {"data": ["auto-copy"]},
+            timeout, {"data": []}, {"data": "auto-copy"},
         ]) as send:
             player.set_flip_h(True)
             self.assertIs(player.state()["flip_h"], True)
             self.assertEqual(player._hwdec, "auto-copy")
             player.set_flip_h(False)
             self.assertIs(player.state()["flip_h"], False)
-            self.assertEqual(player._hwdec, "auto-safe")
+            self.assertEqual(player._hwdec, "auto-copy")
             self.assertEqual(send.call_args_list, [
+                mock.call(["get_property", "current-vo"]),
+                mock.call(["set_property", "glsl-shaders", []]),
                 mock.call(["set_property", "hwdec", "auto-copy"]),
                 mock.call(["set_property", "vf", "hflip"]), *readback,
                 mock.call(["set_property", "vf", ""]), *readback,
-                mock.call(["set_property", "hwdec", "auto-safe"]),
             ])
 
-    def test_unconfirmed_filter_write_restores_decoder_without_blind_retry(self):
+    def test_unconfirmed_filter_write_does_not_blindly_retry_or_change_decoder(self):
         player = self.player()
         self.addCleanup(player.shutdown)
         timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
         with mock.patch.object(player, "send_command", side_effect=[
-            None, timeout, {"data": []}, {"data": "auto-copy"}, None,
+            {"data": "null"}, None, None, timeout, {"data": []}, {"data": "auto-copy"},
         ]) as send:
             with self.assertRaises(MpvPlayerError) as error:
                 player.set_flip_h(True)
             self.assertEqual(error.exception.code, "IPC_TIMEOUT")
-            self.assertEqual((player._flip_h, player._hwdec), (False, "auto-safe"))
-            send.assert_called_with(["set_property", "hwdec", "auto-safe"])
+            self.assertEqual((player._flip_h, player._hwdec), (False, "auto-copy"))
+            send.assert_called_with(["get_property", "hwdec"])
 
     def test_unreadable_decoder_ack_recovers_without_switching_to_software(self):
         player = self.player()
@@ -2095,13 +2356,14 @@ class PlayerTests(unittest.TestCase):
             if command != ["set_property", "hwdec", "auto-copy"]:
                 message["error"] = "success"
                 if command[0] == "get_property":
-                    message["data"] = {"hwdec": "auto-copy", "vf": []}[command[1]]
+                    message["data"] = {"current-vo": "null", "hwdec": "auto-copy", "vf": []}[command[1]]
             player._handle_line(json.dumps(message).encode("ascii"))
 
         with mock.patch.object(self.ipcs[0], "write", side_effect=reply):
             player.set_flip_h(True)
         self.assertEqual((player._flip_h, player._hwdec), (True, "auto-copy"))
         self.assertEqual(commands, [
+            ["get_property", "current-vo"], ["set_property", "glsl-shaders", []],
             ["set_property", "hwdec", "auto-copy"], ["get_property", "vf"],
             ["get_property", "hwdec"], ["set_property", "vf", "hflip"],
         ])
@@ -2113,34 +2375,36 @@ class PlayerTests(unittest.TestCase):
             timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
             failed_read = [timeout] if requested else [{"data": "hflip"}, {}]
             with self.subTest(requested=requested), mock.patch.object(player, "send_command") as send:
-                send.side_effect = [None, timeout, *failed_read]
+                send.side_effect = [{"data": "null"}, None, None, timeout, *failed_read]
                 with self.assertRaises(MpvPlayerError) as error:
                     player.set_flip_h(True)
                 self.assertEqual(error.exception.code, "IPC_TIMEOUT")
                 self.assertIsNone(player.state()["flip_h"])
-                self.assertIsNone(player._hwdec)
+                self.assertEqual(player._hwdec, "auto-copy")
                 send.reset_mock(side_effect=True)
                 player.set_flip_h(requested)
-                self.assertEqual(send.call_args_list[:2], [
-                    mock.call(["set_property", "vf", ""]),
-                    mock.call(["set_property", "hwdec", "auto-safe"]),
-                ])
-                self.assertEqual((player._flip_h, player._hwdec),
-                                 (requested, "auto-copy" if requested else "auto-safe"))
+                expected = [mock.call(["set_property", "vf", ""])]
+                if requested:
+                    expected.append(mock.call(["set_property", "vf", "hflip"]))
+                self.assertEqual(send.call_args_list, expected)
+                self.assertEqual((player._flip_h, player._hwdec), (requested, "auto-copy"))
 
     def test_flip_restore_failure_can_be_retried_without_clearing_the_filter_twice(self):
         player = self.player()
         self.addCleanup(player.shutdown)
         rejected = MpvPlayerError("Decoder busy.", code="IPC_ERROR")
-        with mock.patch.object(player, "send_command", side_effect=[None, None, None, rejected, None]) as send:
+        with mock.patch.object(player, "send_command", side_effect=[
+            {"data": "null"}, None, None, None, None, None, rejected, None, None,
+        ]) as send:
             player.set_flip_h(True)
             with self.assertRaises(MpvPlayerError):
-                player.set_flip_h(False)
+                player.stop()
             self.assertFalse(player.state()["flip_h"])
-            player.set_flip_h(False)
-            self.assertEqual(send.call_args_list[-3:], [
+            player.stop()
+            self.assertEqual(send.call_args_list[-4:], [
                 mock.call(["set_property", "vf", ""]),
                 mock.call(["set_property", "hwdec", "auto-safe"]),
+                mock.call(["stop"]),
                 mock.call(["set_property", "hwdec", "auto-safe"]),
             ])
 
@@ -2175,14 +2439,15 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(filters(), cycle)
         player.set_flip_h(True)
         player.set_flip_h(False)
-        self.assertEqual(filters(), cycle * 2)
+        self.assertEqual(filters(), cycle + enable + [["vf", ""]])
         player.set_flip_h(True)
         player.load(media, flip_h=False)
-        self.assertEqual(filters(), cycle * 3)
+        expected = cycle + enable + [["vf", ""]] + cycle[1:]
+        self.assertEqual(filters(), expected)
         player.load(media, flip_h=True)
         player.stop()
         player.load(media)
-        self.assertEqual(filters(), cycle * 4)
+        self.assertEqual(filters(), expected + cycle)
 
     def test_picture_load_live_fit_changes_and_stop(self):
         media = self.base / "movie.mkv"
@@ -2220,6 +2485,24 @@ class PlayerTests(unittest.TestCase):
         for key in expected:
             self.assertEqual(properties()[key], 0)
 
+    def test_embedded_wheel_binding_is_installed_once_per_player_process(self):
+        received = []
+        with self.player(on_video_wheel=received.append) as player:
+            player.ensure_started()
+            self.assertFalse(any(m["command"][0] == "define-section" for m in self.ipcs[0].commands))
+            for wid in (123, 456):
+                player.ensure_started(wid)
+                player.ensure_started(wid)
+                commands = [m["command"] for m in self.ipcs[-1].commands if m["command"][0].endswith("-section")]
+                self.assertEqual(commands, [
+                    ["define-section", "worldmedia-wheel",
+                     "WHEEL_UP script-binding worldmedia-wheel\nWHEEL_DOWN script-binding worldmedia-wheel", "force"],
+                    ["enable-section", "worldmedia-wheel"],
+                ])
+                player._handle_line(b'{"event":"client-message","args":["key-binding","worldmedia-wheel",'
+                                    b'"pm-","WHEEL_DOWN","","0.500000",""]}')
+        self.assertEqual(received, [-60, -60])
+
     def test_command_flags_wid_and_spawn_never_use_a_shell(self) -> None:
         headless = build_mpv_command(self.base / "mpv.exe", r"\\.\pipe\worldmedia-mpv-abc", None)
         self.assertIn("--idle=yes", headless)
@@ -2235,6 +2518,11 @@ class PlayerTests(unittest.TestCase):
         self.assertIn("--force-window=no", headless)
         self.assertFalse(any(item.startswith("--wid=") for item in headless))
         embedded = build_mpv_command("mpv.exe", r"\\.\pipe\worldmedia-mpv-abc", 12345)
+        self.assertIn("--input-cursor=no", headless)
+        self.assertIn("--input-cursor=yes", embedded)
+        self.assertNotIn("--input-cursor=no", embedded)
+        self.assertIn("--input-default-bindings=no", embedded)
+        self.assertIn("--gpu-dumb-mode=no", embedded)
         self.assertIn("--wid=12345", embedded)
         self.assertIn("--force-window=yes", embedded)
         for value in (False, True, 0, -1, "12345"):

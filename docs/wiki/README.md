@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.3.0. Learn to install the app, browse ten public sources,
+It covers version 0.3.1. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,19 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.3.0
+## New in 0.2.16 to 0.3.1
+
+- **Zero-Copy GPU MPV Flip Fix, Rearrangeable Favorites Categories, Player Bar Chrome Options & Fullscreen Wheel Volume (v0.3.1):**
+  Fixed embedded native **MPV** horizontal flip (`⇄`) stopping after repeated
+  toggles in a session by using a runtime-verified zero-copy GPU GLSL flip
+  shader on `vo=gpu` / `vo=gpu-next` (zero `hwdec` reinit) with steady-`hwdec`
+  `vf=hflip` fallback and serialized rapid clicks. Added drag-and-drop,
+  arrow-button, and `Alt+←`/`Alt+→` keyboard reordering for the **Library →
+  Favorites** category folder chips, added optional **`Center playback
+  controls`**, **`Show EQ button`**, **`Show Picture button`**, and **`Show
+  "Remove all favorites"`** toggles under **`Edit Layout → Toolbar & chrome`**,
+  and added **fullscreen mouse-wheel volume adjustment** (5% steps with a brief
+  translucent volume HUD) across both HTML5/IPTV and embedded native MPV.
 
 - **Foobar2000-Style `Edit Layout` / `Lock Layout`, Dedicated Media Tabs, Film Showcase Genres Fix & Core Modularization (v0.3.0):**
   Added an optional **Edit Layout / Lock Layout** workflow (open via right-clicking

@@ -462,6 +462,7 @@ function bindVideoDock() {
     },
   });
   const fullscreen = dockFullscreen;
+  const unbindWheel = videoDock.bindVideoWheel(dock);
   const unbindPosition = bindVideoPosition(dock, $('video-dock-pos-btn'), () => {
     if (isMpvPlaybackActive()) void syncMpvSurface({ immediate: true });
     else repositionEqQuickMenu();
@@ -490,6 +491,7 @@ function bindVideoDock() {
   doc.addEventListener?.('keydown', onVideoKeydown);
   doc.addEventListener?.('keydown', onCommercialEscape);
   unbindVideoDock = () => {
+    unbindWheel();
     unbindPosition();
     fullscreen.destroy();
     fullscreenButton?.removeEventListener('keydown', suppressTransportRepeat);
@@ -1348,6 +1350,10 @@ export function stop() {
   syncPlaybackUi('stop');
 }
 
+function effectiveMpvVolume() {
+  return clampVolume(userVolume() * commercial.duck * 100);
+}
+
 export function setVolume(pct) {
   const v = Math.max(0, Math.min(1, pct / 100));
   const level = Math.round(v * 100);
@@ -1365,7 +1371,7 @@ export function setVolume(pct) {
   }
   elements.vol.value = String(level);
   saveVolume(v * 100);
-  if (isMpvPlaybackActive()) void controlMpvPlayback({ action: 'volume', value: level });
+  if (isMpvPlaybackActive()) void controlMpvPlayback({ action: 'volume', value: effectiveMpvVolume() });
   syncVolumeUi();
   syncBrowserVolume(level);
 }
@@ -1665,7 +1671,7 @@ const {
 // Factories only capture stable dependencies. Getters defer calls across
 // controllers until construction is complete.
 const context = {
-  userVolume, mediaElements, getActiveEl, syncVolumeUi, isBrowserLeadingBar, startWatch,
+  userVolume, effectiveMpvVolume, mediaElements, getActiveEl, syncVolumeUi, isBrowserLeadingBar, startWatch,
   applyPictureAspect, streamAddressesCurrent, activeStreamKind, playback, tunerPlaybackStatus,
   setMediaAdvancing, canAdvanceAfterTrack, playItem, stop, setMediaPriority, startOutcome,
   publishStreamStatus, finishStreamAttempt, streamFailoverStatus, startPlayback, clearAudioStarts,

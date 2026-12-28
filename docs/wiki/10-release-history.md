@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.3.1 (2026-12-28)
+
+**Zero-Copy GPU MPV Flip Fix, Rearrangeable Favorites Category Folders, Player Bar Layout Options & Fullscreen Mouse-Wheel Volume (Issue #11):**
+Replaced repeated mid-stream MPV `hwdec` toggling on horizontal video flip (`⇄`) with a runtime-verified zero-copy GPU GLSL flip shader (`//!DESC worldmedia-hflip` checked via `vo-passes` across `gpu`/`gpu-next`, paused frames, and hardware-forced dumb mode) with steady-`hwdec` `vf=hflip` fallback (restoring `auto-safe` only on `stop()`/new load) and serialized JS rapid-click handling. Added drag-and-drop, `←`/`→` button, and `Alt+Arrow` keyboard reordering for **Library → Favorites** category chips, added optional **`Show EQ button`**, **`Show Picture button`**, **`Show "Remove all favorites"`**, and **`Center playback controls`** toggles in **`Edit Layout → Toolbar & chrome`**, and added **fullscreen mouse-wheel volume adjustment** (5% steps, touchpad/Ctrl gesture guards, brief translucent volume HUD, mid-load MPV volume reconciliation) across HTML5/IPTV and embedded native MPV.
+[Release notes](../RELEASE_NOTES_0.3.1.md)
+
 ## v0.3.0 (2026-12-28)
 
 **Foobar2000-Style `Edit Layout` / `Lock Layout` Mode, Dedicated Media Tabs, Film Showcase Genres Fix & Major Core Modularization (Discussion #9):**

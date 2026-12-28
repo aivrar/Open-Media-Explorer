@@ -415,6 +415,67 @@ test('Add URL keeps its canonical media, category and custom name after profile 
 
 /* ============ The chip row ============ */
 
+test('named categories move by keyboard, button and group drag without moving fixed chips or changing selection', () => {
+  withLibrary(four(), () => {
+    const [rock, talk] = ['Rock', 'Talk', 'Jazz'].map(name => createFavoriteGroup(name).group.id);
+    const labels = () => chips().map(node => node.children[0].textContent);
+    assert.equal(chips()[0].hasAttribute('draggable'), false);
+    assert.equal(chips().at(-1).hasAttribute('draggable'), false);
+    assert.equal(ui.categoryMoveLeft.hidden, true);
+    click(chipFor('Rock'));
+    assert.equal(ui.categoryMoveLeft.disabled, true);
+    click(ui.categoryMoveRight);
+    assert.deepEqual(labels(), ['All categories', 'Talk', 'Rock', 'Jazz', 'Uncategorized']);
+    assert.equal(document.activeElement, ui.categoryMoveRight);
+    click(ui.categoryMoveRight);
+    assert.equal(document.activeElement, chipFor('Rock'));
+    assert.equal(ui.categoryMoveRight.disabled, true);
+    const move = Object.assign(key('ArrowLeft'), { altKey: true });
+    chipFor('Rock').dispatchEvent(move);
+    assert.ok(move.defaultPrevented);
+    assert.equal(document.activeElement, chipFor('Rock'));
+    assert.equal(pressedChip(), rock);
+    const data = new Map();
+    const dataTransfer = {
+      get types() { return [...data.keys()]; },
+      setData: (type, id) => data.set(type, id), getData: type => data.get(type),
+    };
+    const drag = (target, type) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), { dataTransfer, clientX: 90 });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const target = chipFor('Jazz');
+    target.getBoundingClientRect = () => ({ left: 0, width: 100 });
+    data.set('text/plain', talk);
+    assert.equal(drag(target, 'dragover'), false);
+    assert.equal(drag(target, 'drop'), false);
+    drag(chipFor('Talk'), 'dragstart');
+    assert.equal(data.get('application/x-worldmedia-favorite-group'), talk);
+    assert.equal(drag(target, 'dragover'), true);
+    assert.ok(target.classList.contains('is-drop-after'));
+    assert.equal(drag(target, 'drop'), true);
+    assert.deepEqual(labels(), ['All categories', 'Rock', 'Jazz', 'Talk', 'Uncategorized']);
+    assert.equal(document.activeElement, chipFor('Talk'));
+    assert.equal(pressedChip(), rock);
+  });
+});
+
+test('reordering filtered category chips leaves the hidden folders in their slots', () => {
+  withLibrary(four(), () => {
+    rockAndTalk();
+    createFavoriteGroup('Jazz', { assign: 'd' });
+    click(ui.personalType.children.find(node => node.getAttribute('data-type') === 'radio'));
+    assert.deepEqual(chipText(), ['All categories', 'Rock 2', 'Jazz 1']);
+    click(chipFor('Rock'));
+    click(ui.categoryMoveRight);
+    assert.deepEqual(chipText(), ['All categories', 'Jazz 1', 'Rock 2']);
+    assert.deepEqual(getFavoriteGroups().map(group => group.name), ['Jazz', 'Talk', 'Rock']);
+    assert.equal(document.activeElement, chipFor('Rock'));
+    assert.deepEqual(shownIds(), ['a', 'c']);
+  });
+});
+
 test('the category row shows in Favorites only, under the type and sort buttons', () => {
   withLibrary(four(), () => {
     const controls = ui.personalControls.children;

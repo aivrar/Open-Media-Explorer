@@ -129,7 +129,12 @@
   :root.is-compact-topbar .mode-btn { padding-inline: 4px; }
 }
 
+#layout-chrome { width: min(276px, calc(100vw - 16px)); }
+
 /* Leave scan progress, Cancel and the media security lock available. */
+:root[data-layout-locked="true"][data-chrome-remove-all-favorites="off"] .favorites-remove-all,
+:root[data-layout-locked="true"][data-chrome-player-eq="off"] :is(#player-eq, #player-eq-quick),
+:root[data-layout-locked="true"][data-chrome-player-picture="off"] :is(#player-picture, #player-picture-slot),
 :root[data-layout-locked="true"][data-chrome-topbar-sleep="off"] #sleep-timer,
 :root[data-layout-locked="true"][data-chrome-topbar-song-log="off"] #song-log-btn,
 :root[data-layout-locked="true"][data-chrome-topbar-fullscreen="off"] #app-fullscreen-btn,
@@ -140,6 +145,26 @@
 :root[data-layout-locked="true"][data-chrome-computer-expand-lock="off"] .computer-expand-lock,
 :root[data-layout-locked="true"][data-chrome-computer-rescan="off"] .computer-scan:has(.computer-rescan:not([hidden])) {
   display: none;
+}
+
+/* Split the bar at the middle of the transport. The title and waveform
+   share the left half. Let either side take extra room at its minimum size.
+   Override the live and wide-waveform grids only outside fit measurements. */
+:root[data-chrome-center-player-controls="on"] #player-bar:not(.is-capture-only, [data-measuring], [data-fit="stack"]) {
+  column-gap: 0;
+  grid-template-areas: "meta progress controls actions volume" !important;
+  grid-template-columns: minmax(var(--player-meta-min), 1.4fr) var(--center-progress, minmax(max-content, 1fr))
+    max-content minmax(max-content, calc(50% - var(--player-center-tail, 190px) - 8px)) max-content !important;
+  /* Hidden progress has no extra gap. The final 8px is the volume margin. */
+  & :is(.player-controls, .player-progress, .player-actions, .player-volume) { margin-left: 8px; }
+  & .player-actions { justify-content: flex-end; }
+}
+:root[data-chrome-center-player-controls="on"] :is(#app[data-wide-waveform="true"], #app:has(#player-seek.is-live)) {
+  --center-progress: max-content;
+}
+:root[data-chrome-center-player-controls="on"] #player-bar[data-fit="stack"] .player-primary {
+  overflow-x: auto;
+  & .player-meta { order: -1; min-width: var(--player-meta-min); }
 }
 
 @media (prefers-reduced-motion: reduce) {

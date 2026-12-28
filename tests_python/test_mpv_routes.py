@@ -68,6 +68,7 @@ class FakePanel:
         self.Invalidate = mock.Mock()
         self.Update = mock.Mock()
         self.MouseDown = EventHook()
+        self.MouseWheel = EventHook()
 
     def BringToFront(self) -> None:
         self.front += 1
@@ -660,6 +661,102 @@ class HostTests(unittest.TestCase):
         self.assertGreaterEqual(rect[2], 1)
         self.assertGreaterEqual(rect[3], 1)
 
+    def test_panel_wheel_forwards_bounded_whole_notches_to_webview(self) -> None:
+        panel, form, _window = self.attach()
+        core = mock.Mock()
+        form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
+        self.assertEqual(panel.MouseWheel.handlers, [self.host._on_mouse_wheel])
+        wheel = panel.MouseWheel.handlers[0]
+        for delta in (0, 120, -240, 60, 60, None, float("inf"), 999999, -999999):
+            wheel(panel, SimpleNamespace(Delta=delta))
+        form.webview.IsDisposed = True
+        wheel(panel, SimpleNamespace(Delta=120))
+        self.assertEqual(core.ExecuteScriptAsync.call_args_list, [
+            mock.call(f"window.__worldMediaVideoWheel?.({steps})") for steps in (1, -2, 1, 10, -10)
+        ])
+        self.assertFalse(self.player.commands)
+        self.host.shutdown(timeout=1)
+        self.assertFalse(panel.MouseWheel.handlers)
+
+    def test_panel_ctrl_wheel_does_not_forward_or_change_partial_notches(self) -> None:
+        panel, form, _window = self.attach()
+        core = mock.Mock()
+        form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
+        wheel = panel.MouseWheel.handlers[0]
+        keys = SimpleNamespace(Control=0x20000, Shift=0x10000)
+        control = SimpleNamespace(ModifierKeys=0)
+        forms = SimpleNamespace(Control=control, Keys=keys)
+        with mock.patch.dict("sys.modules", {"System.Windows.Forms": forms}):
+            wheel(panel, SimpleNamespace(Delta=60))
+            control.ModifierKeys = keys.Control
+            wheel(panel, SimpleNamespace(Delta=-120))
+            control.ModifierKeys |= keys.Shift
+            wheel(panel, SimpleNamespace(Delta=60))
+            core.ExecuteScriptAsync.assert_not_called()
+            control.ModifierKeys = 0
+            wheel(panel, SimpleNamespace(Delta=60))
+            core.ExecuteScriptAsync.assert_called_once_with("window.__worldMediaVideoWheel?.(1)")
+        self.host.shutdown(timeout=1)
+
+    def test_partial_wheel_notches_do_not_cross_dock_or_hidden_boundaries(self) -> None:
+        panel, form, _window = self.attach()
+        core = mock.Mock()
+        form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
+        wheel = panel.MouseWheel.handlers[0]
+        self.host.set_bounds(0, 0, 800, 600)
+        wheel(panel, SimpleNamespace(Delta=60))
+        self.host.set_bounds(30, 40, 300, 200)
+        wheel(panel, SimpleNamespace(Delta=60))
+        self.host.set_bounds(0, 0, 800, 600)
+        wheel(panel, SimpleNamespace(Delta=60))
+        self.host.set_bounds(0, 0, 800, 600, visible=False)
+        self.host.set_bounds(0, 0, 800, 600)
+        wheel(panel, SimpleNamespace(Delta=60))
+        core.ExecuteScriptAsync.assert_not_called()
+        with mock.patch("worldmedia_mpv_host._set_panel_region"):
+            self.host.set_bounds(0, 0, 800, 600, controls_w=100, controls_h=32)
+        wheel(panel, SimpleNamespace(Delta=60))
+        core.ExecuteScriptAsync.assert_called_once_with("window.__worldMediaVideoWheel?.(1)")
+        self.host.shutdown(timeout=1)
+
+    def test_child_wheel_ipc_forwards_scaled_notches_once_on_ui_and_stops_on_dispose(self) -> None:
+        self.host = MpvVideoHost(self.manager, panel_factory=self._panel)
+        panel, form, _window = self.attach(invoke_required=True)
+        core = mock.Mock()
+        form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
+        player = self.host._player
+        player._ipc_ready = True
+
+        def child(key, scale, state="pm-", binding="worldmedia-wheel"):
+            args = ["key-binding", binding, state, key, "", scale, ""]
+            player._handle_line(json.dumps({"event": "client-message", "args": args}).encode())
+
+        before = form.ui_calls
+        child("WHEEL_UP", "1.000000")
+        child("WHEEL_DOWN", "0.250000")
+        child("WHEEL_DOWN", "0.750000")
+        child("WHEEL_UP", "2.000000")
+        child("WHEEL_DOWN", "100.000000")
+        self.assertGreater(form.ui_calls, before)
+        child("WHEEL_LEFT", "1")
+        child("Ctrl+WHEEL_UP", "1")
+        child("Ctrl+WHEEL_DOWN", "1")
+        child("WHEEL_UP", "1", state="um-")
+        child("WHEEL_UP", "1", binding="other")
+        for invalid in (None, "", "NaN", "inf", "-1", "0", "bad"):
+            child("WHEEL_UP", invalid)
+        # Simulate a message still queued on the UI thread during shutdown.
+        with mock.patch.object(self.host, "_begin_invoke") as invoke:
+            child("WHEEL_UP", "1")
+            queued = invoke.call_args.args[1]
+        self.host.shutdown(timeout=1)
+        queued()
+        child("WHEEL_UP", "1")
+        self.assertFalse(panel.MouseWheel.handlers)
+        self.assertEqual(core.ExecuteScriptAsync.call_args_list, [
+            mock.call(f"window.__worldMediaVideoWheel?.({steps})") for steps in (1, -1, 2, -10)
+        ])
+
     def test_single_click_toggles_and_double_click_does_not(self) -> None:
         panel, form, _window = self.attach()
         form.webview = SimpleNamespace(IsDisposed=False, Focus=mock.Mock())
@@ -1032,6 +1129,7 @@ class HostTests(unittest.TestCase):
         self.assertTrue(panel.IsDisposed)
         self.assertNotIn(panel, form.Controls.items)
         self.assertFalse(panel.MouseDown.handlers)
+        self.assertFalse(panel.MouseWheel.handlers)
         self.assertFalse(form.Resize.handlers)
         self.assertFalse(form.FormClosing.handlers)
         self.assertFalse(form.Disposed.handlers)

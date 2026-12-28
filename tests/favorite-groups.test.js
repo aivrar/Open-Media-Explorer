@@ -6,7 +6,7 @@ import {
   addFavoriteToGroup, assignFavoriteToGroup, checkGroupName, cleanGroupName, createFavoriteGroup,
   deleteFavoriteGroup, FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupOf, favoriteGroupsOf,
   favoriteGroupsSnapshot, getFavoriteGroups, MAX_FAVORITE_GROUPS, pruneFavoriteGroups,
-  removeFavoriteFromGroup, renameFavoriteGroup, toggleFavoriteInGroup,
+  moveFavoriteGroup, removeFavoriteFromGroup, renameFavoriteGroup, reorderFavoriteGroups, toggleFavoriteInGroup,
 } from '../src/lib/favorite-groups.js';
 import {
   clearCache, getState, normalizeSettings, persistFavoriteMetadata, removeFavorite, STORAGE_KEYS, subscribe,
@@ -86,6 +86,27 @@ test('creating a category saves once, sends one event and keeps the stored layou
     assert.equal(events.length, 1);
     assert.deepEqual(saved(), { version: 1, groups: [{ id: result.group.id, name: 'Rock' }], assign: {} });
     assert.deepEqual(getFavoriteGroups(), [{ id: result.group.id, name: 'Rock' }]);
+  });
+});
+
+test('category order persists in v1 without changing memberships or emitting for invalid and boundary moves', () => {
+  withStore([fav('a')], ({ storage, events, saved }) => {
+    const [a, b, c] = ['One', 'Two', 'Three'].map(name => createFavoriteGroup(name).group);
+    addFavoriteToGroup('a', a.id);
+    addFavoriteToGroup('a', b.id);
+    const before = storage.writes;
+    events.length = 0;
+    for (const invalid of [null, [a.id], [a.id, a.id, b.id], [a.id, b.id, 'missing']]) {
+      assert.equal(reorderFavoriteGroups(invalid).ok, false);
+    }
+    assert.equal(moveFavoriteGroup(a.id, -1).changed, false);
+    assert.equal(moveFavoriteGroup('missing', 1).ok, false);
+    assert.equal(reorderFavoriteGroups([c.id, a.id, b.id]).ok, true);
+    assert.deepEqual(getFavoriteGroups(), [c, a, b]);
+    assert.equal(moveFavoriteGroup(b.id, -1).ok, true);
+    assert.deepEqual(saved(), { version: 1, groups: [c, b, a], assign: { a: [a.id, b.id] } });
+    assert.deepEqual(events.map(event => event.action), ['reorder', 'reorder']);
+    assert.equal(storage.writes, before + 2);
   });
 });
 
