@@ -3,6 +3,7 @@ import { getState, setCurrentItem, setPlaying, setStartingVideo } from './state.
 import { eqPosition, overlapsDock } from './eq-placement.js';
 import { repositionEqQuickMenu } from './eq-quick-menu.js';
 import { isComputerItem } from './item-model.js';
+import { DEDICATED_TAB_DEFS } from './layout-config.js';
 import { normalizeChapters } from '../modes/computer-chapters.js';
 import {
   setComputerQueue, computerQueueState, createComputerResume, moveComputerQueue,
@@ -72,7 +73,7 @@ function mpvOverlayOpen(stage = null) {
   // across a different part of the screen.
   return open('.eq-backdrop, .eq-modal, .modal-backdrop, dialog[open], [role="dialog"]:not(dialog, [popover], #np-options)')
     || open(':popover-open[aria-modal="true"]') || open('select:open')
-    || open('.category-menu, .eq-quick-menu, #np-options, .np-wiki-editor, [role="menu"]:not([popover]), '
+    || open('.category-menu, .layout-popover, .eq-quick-menu, #np-options, .np-wiki-editor, [role="menu"]:not([popover]), '
       + '.computer-folders[data-floating="true"], .drop-hint, .persistence-notice, .favorite-undo-toast', true)
     || open(':popover-open', true);
 }
@@ -83,7 +84,8 @@ export function readMpvStageBounds(dock = $('video-dock'), video, mode = getStat
   const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
   const full = globalThis.document?.fullscreenElement;
   const fullscreen = Boolean(dock && full === dock);
-  const narrowDetail = mode === 'library' && viewport_w > 0 && viewport_w <= 980
+  const surface = DEDICATED_TAB_DEFS[mode]?.target;
+  const narrowDetail = (mode === 'library' || surface === 'library-surface') && viewport_w > 0 && viewport_w <= 980
     && globalThis.document?.querySelector?.('.library-root.has-detail .detail-panel:not([hidden])');
   repositionEqQuickMenu();
   // A toast, menu or detail pane behind the fullscreen top layer cannot
@@ -160,7 +162,8 @@ export function readMpvStageBounds(dock = $('video-dock'), video, mode = getStat
   const stage = picture.width === outer.width && picture.height === outer.height
     && picture.left === outer.left && picture.top === outer.top ? inner : picture;
   const tuner = mode === 'tuner';
-  const rail = mode === 'computer' && (dock.dataset?.dockPosition ?? 'bottom-right') === 'bottom-right';
+  const rail = (mode === 'computer' || surface === 'computer-surface')
+    && (dock.dataset?.dockPosition ?? 'bottom-right') === 'bottom-right';
   const dx = inner.width - stage.width;
   const dy = inner.height - stage.height;
   if (!fits(stage, inner.left, inner.top, inner.left + inner.width, inner.top + inner.height)

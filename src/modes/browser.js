@@ -101,7 +101,7 @@ function normalizeUrlKey(raw) {
 
 function hasOpenAppOverlay(doc) {
   if (!doc) return false;
-  if (doc.querySelector('.modal-backdrop, .category-menu')) return true;
+  if (doc.querySelector('.modal-backdrop, .category-menu, .layout-popover')) return true;
   const app = doc.getElementById?.('app');
   if (app?.classList?.contains('has-video') && !app.classList.contains('is-mpv')) return true;
   if (doc.querySelector('.drop-hint:not([hidden]), .persistence-notice:not([hidden]), .favorite-undo-toast:not([hidden])')) return true;
@@ -1248,7 +1248,8 @@ export function renderBrowser(host, options = {}) {
     const modalHost = document.getElementById('modal-host');
     if (modalHost) mutationObserver.observe(modalHost, { childList: true });
     const appRoot = document.getElementById('app');
-    if (appRoot) mutationObserver.observe(appRoot, { attributes: true, attributeFilter: ['class'] });
+    // The layout editor and its menus mount as direct children of #app.
+    if (appRoot) mutationObserver.observe(appRoot, { childList: true, attributes: true, attributeFilter: ['class'] });
     watchBodyOverlays();
   }
   const onToggle = () => checkAppOverlays();

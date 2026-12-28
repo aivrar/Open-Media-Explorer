@@ -1,9 +1,10 @@
 import {
-  getState, saveSettings, subscribe, LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
+  emit, getState, saveSettings, subscribe, LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
 } from '../../state.js';
 import { THEME_OPTIONS } from '../../themes.js';
 import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize } from '../../tuner-card-size.js';
 import { TOP_TABS, isTabShown } from '../../top-tabs.js';
+import { activeTopTabs, applyLayoutPreset, layoutTabLabel, LAYOUT_PRESETS } from '../../layout-config.js';
 import { TUNER_BACKGROUND_RELEASED, TUNER_BACKGROUND_TEXT } from '../../tuner-background.js';
 
 export function renderAppearanceTabHtml() {
@@ -20,10 +21,21 @@ export function renderAppearanceTabHtml() {
               ${THEME_OPTIONS.map(({ id, label }) => `<option value="${id}">${label}</option>`).join('')}
             </select>
           </div>
+          <fieldset class="settings-tabs-shown">
+            <legend>Layout &amp; Tabs</legend>
+            <div class="row settings-layout-row">
+              <label for="settings-layout-preset">Layout preset</label>
+              <select id="settings-layout-preset">
+                ${Object.entries(LAYOUT_PRESETS).map(([id, preset]) => `<option value="${id}">${preset.label}</option>`).join('')}
+                <option value="custom" disabled hidden>Custom</option>
+              </select>
+              <button class="btn" type="button" data-act="edit-layout" aria-keyshortcuts="Control+Shift+L">Edit Layout\u2026</button>
+            </div>
+          </fieldset>
           <div class="row">
             <div>
               <label for="settings-default-mode">Default mode on launch</label>
-              <span class="description">If the chosen tab is hidden, World Media opens Library.</span>
+              <span class="description">If the chosen tab is hidden, World Media opens the first visible tab.</span>
             </div>
             <select id="settings-default-mode" data-field="defaultMode">
               <option value="library">Library</option>
@@ -90,14 +102,21 @@ export function renderAppearanceTabHtml() {
   };
 }
 
-export function bindAppearanceTab(root, state) {
+export function bindAppearanceTab(root, state, close) {
   const themeSel = root.querySelector('select[data-field="theme"]');
   themeSel.value = state.settings.theme;
   themeSel.addEventListener('change', () => saveSettings({ theme: themeSel.value }));
 
   const modeSel = root.querySelector('select[data-field="defaultMode"]');
-  modeSel.value = state.settings.defaultMode;
   modeSel.addEventListener('change', () => saveSettings({ defaultMode: modeSel.value }));
+  const preset = root.querySelector('#settings-layout-preset');
+  preset.addEventListener('change', () => saveSettings({
+    uiLayout: applyLayoutPreset(preset.value, getState().settings.uiLayout),
+  }));
+  root.querySelector('[data-act="edit-layout"]').addEventListener('click', () => {
+    close();
+    emit('edit-layout');
+  });
 
   const libraryCardSizeSel = root.querySelector('select[data-field="libraryCardSize"]');
   libraryCardSizeSel.value = normalizeLibraryCardSize(state.settings.libraryCardSize);
@@ -113,13 +132,33 @@ export function bindAppearanceTab(root, state) {
 
   const tabToggles = root.querySelectorAll('input[data-show-tab]');
   const processorAbout = root.querySelector('[data-act="processor-about"]');
+  let launchChoices;
   function syncTabControls(settings) {
-    for (const toggle of tabToggles) toggle.checked = isTabShown(toggle.dataset.showTab, settings);
+    const layout = settings.uiLayout;
+    const tabs = activeTopTabs(settings);
+    const choices = layout.customized ? tabs : ['library', 'tuner', 'computer'];
+    if (!choices.includes(settings.defaultMode) && tabs.includes(settings.defaultMode)) choices.push(settings.defaultMode);
+    if (launchChoices !== choices.join()) {
+      modeSel.replaceChildren(...choices.map(id => {
+        const option = root.ownerDocument.createElement('option');
+        option.value = id;
+        option.textContent = layoutTabLabel(id);
+        return option;
+      }));
+      launchChoices = choices.join();
+    }
+    modeSel.value = settings.defaultMode;
+    preset.querySelector('option[value="custom"]').hidden = layout.preset !== 'custom';
+    preset.value = layout.preset;
+    for (const toggle of tabToggles) {
+      const id = toggle.dataset.showTab;
+      toggle.checked = tabs.includes(id);
+      toggle.disabled = layout.customized ? toggle.checked && tabs.length === 1 : id === 'library';
+    }
     processorAbout.hidden = !isTabShown('about', settings);
   }
   syncTabControls(state.settings);
   for (const toggle of tabToggles) {
-    if (toggle.disabled) continue;
     toggle.addEventListener('change', () => saveSettings({
       tabsShown: { ...getState().settings.tabsShown, [toggle.dataset.showTab]: toggle.checked },
     }));

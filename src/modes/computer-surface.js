@@ -277,6 +277,7 @@ export function renderComputerSurface(host, deps = {}) {
   const view = select('Music view', musicViews, preferences.music, (value) => chooseView('music', value));
   const videoView = select('Video view', videoViews, preferences.video, (value) => chooseView('video', value));
   const bookView = select('Audiobook view', bookViews, preferences.audiobook, (value) => chooseView('audiobook', value));
+  for (const picker of [view, videoView, bookView]) picker.className = 'computer-view-picker';
   const searchBox = element('div', 'computer-search');
   const search = element('input');
   search.type = 'search';
@@ -670,7 +671,7 @@ export function renderComputerSurface(host, deps = {}) {
   progress.setAttribute('aria-label', 'Tags read');
   const scanText = element('div', 'computer-scan-progress');
   scanText.append(phase, progress);
-  const rescan = button('Rescan all', () => currentRescanTarget().run());
+  const rescan = button('Rescan all', () => currentRescanTarget().run(), 'btn computer-rescan');
   rescan.title = 'Rescan all saved folders';
   const lockButton = button('Lock tab', () => {
     if (appState().currentItem?.source === 'computer') stopPlayback();

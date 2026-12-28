@@ -1,7 +1,23 @@
 import { isComputerItem } from './item-model.js';
-import { isFavorite } from './state.js';
+import { getState, isFavorite } from './state.js';
 import { savedPlaylistStation } from './playlists.js';
 import { SOURCE_IDS } from './sources.js';
+import { isAudiobook, isAudioSnippet } from './computer-catalog.js';
+import { layoutTabLabel, mediaDestination } from './layout-config.js';
+
+export function computerDestination(settings, item) {
+  // The player has a normalized item, Library's detail action has a file entry.
+  const info = item._extra?.computer;
+  const book = info ? info.kind === 'Audiobook' : isAudiobook(item);
+  const snippet = isAudioSnippet(info ? { kind: item.type, duration: info.duration } : item);
+  const tab = item.type === 'video' || item.kind === 'video' ? 'movies'
+    : book && !snippet ? 'audiobooks' : 'music';
+  return mediaDestination(settings, 'computer', tab);
+}
+
+export function stationDestination(settings, item) {
+  return mediaDestination(settings, 'library', item.type === 'radio' || item.type === 'tv' ? item.type : null);
+}
 
 export function stationLocation(item, favorite = isFavorite) {
   if (!item?.id || isComputerItem(item) || item.source === 'browser' || item.stream_kind === 'web'
@@ -17,6 +33,18 @@ export function stationLocation(item, favorite = isFavorite) {
 }
 
 export const PLAYER_LOCATE_LABEL = 'Show in Computer';
+
+export function locateLabel(settings, item, favorite = isFavorite) {
+  if (isComputerItem(item)) {
+    if (item._extra?.computer?.ephemeral || (!settings?.uiLayout?.customized && settings?.tabsShown?.computer === false)) return '';
+    const target = computerDestination(settings, item);
+    return target === 'computer' ? PLAYER_LOCATE_LABEL : 'Show in ' + layoutTabLabel(target);
+  }
+  const location = stationLocation(item, favorite);
+  if (!location) return '';
+  const target = stationDestination(settings, item);
+  return target === 'library' ? location.label : 'Show in ' + layoutTabLabel(target);
+}
 
 export function bindPlayerLocate({
   doc = document, getCurrentItem, subscribe, library, canLocate = () => true, browserLeading, onLocate,
@@ -56,12 +84,13 @@ export function bindPlayerLocate({
   function sync() {
     if (browserOwnsBar()) return setEnabled('');
     const item = getCurrentItem?.();
-    if (!isComputerItem(item)) return setEnabled(stationLocation(item)?.label || '');
+    const label = locateLabel(getState().settings, item);
+    if (!isComputerItem(item)) return setEnabled(label);
     const id = !item._extra?.computer?.ephemeral
       && typeof item.id === 'string' && item.id.startsWith('computer:')
       ? item.id.slice('computer:'.length) : '';
     setEnabled(Boolean(id) && canLocate() === true
-      && (!snapshot?.loaded || snapshot.items.some((entry) => entry.id === id)) ? PLAYER_LOCATE_LABEL : '');
+      && (!snapshot?.loaded || snapshot.items.some((entry) => entry.id === id)) ? label : '');
   }
 
   // A current-item event can precede the Browser handing its title back.

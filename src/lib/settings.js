@@ -148,7 +148,7 @@ function buildModal() {
   const unsubscribeUpdateDot = subscribeUpdateStatus(syncUpdateDot);
 
   let disposed = false;
-  const { unsubscribeTunerVisualizer, unsubscribeTabControls } = bindAppearanceTab(root, state);
+  const { unsubscribeTunerVisualizer, unsubscribeTabControls } = bindAppearanceTab(root, state, close);
   const { unsubscribePlayback, unsubscribeNight } = bindPlaybackTab(root, state);
   const stopLockControls = bindContentTab(root, state);
   const tools = bindToolsTab(root, state);

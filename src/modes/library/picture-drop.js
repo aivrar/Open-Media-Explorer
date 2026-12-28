@@ -12,6 +12,7 @@ import {
 } from '../../lib/station-image-files.js';
 import { loadStationImages, stationImageSourceFor, stationPictureFileKey } from '../../lib/station-images.js';
 import { ui } from './shell-refs.js';
+import { view } from './state.js';
 
 const pending = new Map();
 const writes = new Map();
@@ -26,7 +27,7 @@ function dropTarget(target) {
     // Playback can move on during an upload. The bar uses the saved image
     // through its existing artwork subscription when the write completes.
   } else {
-    if (state.mode !== 'library') return null;
+    if (state.mode !== view.surfaceMode) return null;
     node = target?.closest?.('.card[data-id], .detail-picture-drop');
     if (!node || (!ui.resultsHost?.contains?.(node) && !ui.detailPanel?.contains?.(node))) return null;
     surface = node.__thumb || node;

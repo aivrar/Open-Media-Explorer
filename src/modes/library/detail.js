@@ -10,7 +10,8 @@ import { getState, isFavorite, isLocalFileFavorite, addFavorite, removeFavorite,
 import { playlistBadgeName } from '../../lib/playlists.js';
 import { getSourceLabel } from '../../lib/sources.js';
 import { isComputerItem, safeExternalUrl, shownLicense } from '../../lib/item-model.js';
-import { isTabShown } from '../../lib/top-tabs.js';
+import { computerDestination } from '../../lib/player-locate.js';
+import { layoutTabLabel } from '../../lib/layout-config.js';
 import { computerCardSubtitle, computerItemForView, computerFileState, playLibraryItem } from './computer.js';
 import {
   artworkSourceFor, isArtworkRelayUrl, isStationImageSource, loadArtworkImage, playlistCoverSourceFor,
@@ -405,10 +406,13 @@ export function openDetail(item, options = {}) {
     actions.appendChild(favBtn);
     actions.appendChild(listsBtn);
   }
-  if (local && ui.showInComputer && isTabShown('computer', getState().settings) && computerFileState(item).entry) {
+  const settings = getState().settings;
+  const localEntry = local && ui.showInComputer && computerFileState(item).entry;
+  if (localEntry && (settings.uiLayout?.customized || settings.tabsShown?.computer !== false)) {
+    const tab = computerDestination(settings, localEntry);
     actions.appendChild(el('button', {
       className: 'btn',
-      text: 'Show in Computer tab',
+      text: 'Show in ' + layoutTabLabel(tab) + ' tab',
       on: { click: () => {
         const { entry } = computerFileState(item);
         if (entry) ui.showInComputer(entry);

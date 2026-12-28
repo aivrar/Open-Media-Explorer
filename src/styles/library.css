@@ -899,7 +899,7 @@
   }
   /* Shift center only as far as needed to clear the 360px editor by 16px.
      Auto margins split the inset between the two sides. */
-  #view-host[data-mode="library"]:has(.library-root.has-detail) ~ .video-dock[data-dock-position="bottom-center"] {
+  #view-host:is([data-mode="library"], [data-surface="library-surface"]):has(.library-root.has-detail) ~ .video-dock[data-dock-position="bottom-center"] {
     --dock-center-inset: max(0px, 752px + var(--video-w) - 100vw);
   }
   /* A large centered frame can reach into the source list beside details. */

@@ -1,12 +1,11 @@
 import { normalizeNowPlayingBackgroundBlur, nowPlayingBlurPercent } from '../../lib/state.js';
 import { isMpvPlaybackActive } from '../../lib/mpv-playback.js';
-import { stationLocation, PLAYER_LOCATE_LABEL } from '../../lib/player-locate.js';
+import { locateLabel } from '../../lib/player-locate.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import {
   computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, invalidateExpiredArtwork, isArtworkRelayUrl,
   STATION_IMAGE_CLASS,
 } from '../../lib/artwork.js';
-import { isTabShown } from '../../lib/top-tabs.js';
 import { parseRadioSongQuery } from '../../lib/song-artwork.js';
 import { isWebBookmarkItem, webItemUrl } from '../../lib/browser-client.js';
 import {
@@ -58,9 +57,7 @@ export function createArtworkController(ctx, { root, layout, infoHead, details, 
 
   function syncArtLocate() {
     const item = deps.getCurrentItem();
-    const label = deps.isBrowserLeadingBar?.() ? '' : isComputerItem(item)
-      ? (!item._extra?.computer?.ephemeral && isTabShown('computer', deps.getSettings()) ? PLAYER_LOCATE_LABEL : '')
-      : stationLocation(item, deps.isFavorite)?.label;
+    const label = deps.isBrowserLeadingBar?.() ? '' : locateLabel(deps.getSettings(), item, deps.isFavorite);
     artLocate.hidden = !label || !deps.locatePlaying;
     artLocate.title = label || '';
     artLocate.setAttribute('aria-label', label || '');

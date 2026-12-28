@@ -167,12 +167,13 @@
 
 /* Same right edge and width for the docked video as for the rail (the
    values live on #app because the dock is a sibling of the view). */
+#view-host[data-surface="computer-surface"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]),
 #view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) {
   right: var(--computer-rail-right, 20px);
   width: var(--computer-rail-w, var(--video-w));
   max-width: none;
 }
-#view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) video:where(:not(.video-fit-fill)) {
+#view-host:is([data-mode="computer"], [data-surface="computer-surface"]):has(.computer-results-layout.has-docked-rail) ~ .video-dock:not(:fullscreen):not([data-dock-position="bottom-left"], [data-dock-position="bottom-center"]) video:where(:not(.video-fit-fill)) {
   object-fit: contain;
 }
 

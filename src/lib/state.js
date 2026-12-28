@@ -15,6 +15,7 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  *     theme: 'system' | 'light' | 'dark' | 'midnight' | 'forest' | 'ember' | 'amethyst',
  *     defaultMode: string,
  *     tabsShown: Record<mode, bool>,
+ *     uiLayout: object,
  *     recordingEnabled: bool,
  *     enabledSources: Record<adapterId, bool>,
  *     showExplicitContent: bool,
@@ -93,7 +94,8 @@ import { applyTheme, normalizeTheme } from './themes.js';
 import { FAVORITES_SORT_MANUAL, favoritesInDisplayOrder, normalizeFavoritesSort } from './favorites-order.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
 import { TUNER_CARD_SMALL, normalizeTunerCardSize } from './tuner-card-size.js';
-import { normalizeTabsShown, TOP_TABS } from './top-tabs.js';
+import { normalizeTabsShown } from './top-tabs.js';
+import { activeTopTabs, BUILTIN_TAB_IDS, isValidLayoutTab, normalizeUiLayout } from './layout-config.js';
 import {
   DEFAULT_VISUALIZER_BRIGHTNESS, DEFAULT_VISUALIZER_DEBUG, DEFAULT_VISUALIZER_FPS, DEFAULT_VISUALIZER_QUALITY,
   DEFAULT_VISUALIZER_SCENE, DEFAULT_VISUALIZER_SHOW_FPS, normalizeVisualizerBrightness, normalizeVisualizerFps,
@@ -304,6 +306,7 @@ function freshDefaultSettings() {
   return {
     ...DEFAULT_SETTINGS,
     tabsShown: normalizeTabsShown(),
+    uiLayout: normalizeUiLayout(),
     enabledSources: { ...DEFAULT_SETTINGS.enabledSources },
     computerTableColumns: {},
   };
@@ -338,20 +341,32 @@ export function normalizeSettings(value) {
   const version = Number.isInteger(source.version) && source.version > 0
     ? source.version
     : SETTINGS_VERSION;
+  const uiLayout = normalizeUiLayout(source.uiLayout);
+  const tabsShown = uiLayout.customized
+    ? Object.fromEntries(BUILTIN_TAB_IDS.map(id => [id, uiLayout.tabs.includes(id)]))
+    : normalizeTabsShown(source.tabsShown);
+  const active = activeTopTabs({ tabsShown, uiLayout });
+  // Older profiles remember a hidden launch preference. The topbar resolves
+  // it at launch, so re-enabling the tab also restores the preference.
+  const launch = source.uiLayout ? {
+    defaultMode: active.includes(source.defaultMode) ? source.defaultMode : active[0] || 'library',
+  } : {
+    defaultMode: ['library', 'tuner', 'computer', 'about'].includes(source.defaultMode)
+      ? source.defaultMode : DEFAULT_SETTINGS.defaultMode,
+  };
   return {
     ...source,
     version,
     theme: normalizeTheme(source.theme),
-    defaultMode: ['library', 'tuner', 'computer', 'about'].includes(source.defaultMode)
-      ? source.defaultMode
-      : DEFAULT_SETTINGS.defaultMode,
+    ...launch,
     browserVideoFullscreen: source.browserVideoFullscreen === 'whole-screen' ? 'whole-screen' : 'in-app',
     keepMonitorAwake: source.keepMonitorAwake !== false,
     showSkipButtons: source.showSkipButtons !== false,
     showVideoFlipButton: source.showVideoFlipButton !== false,
     sleepTimerTurnOffMonitor: source.sleepTimerTurnOffMonitor === true,
     computerMediaLock: normalizeComputerMediaLock(source.computerMediaLock),
-    tabsShown: normalizeTabsShown(source.tabsShown),
+    tabsShown,
+    uiLayout,
     recordingEnabled: source.recordingEnabled !== false,
     recordingQuality: normalizeRecordingQuality(source.recordingQuality),
     showExplicitContent: source.showExplicitContent === true,
@@ -588,7 +603,7 @@ export function favoritesLoaded() { return favoritesKnown; }
 export function favoritesSafeToPrune() { return !favoritesCorrupt; }
 
 export function setMode(mode) {
-  state.mode = Object.hasOwn(TOP_TABS, mode) ? mode : 'library';
+  state.mode = isValidLayoutTab(mode) ? mode : 'library';
   emit('mode-change', state.mode);
 }
 
@@ -1544,6 +1559,7 @@ function readExtraSettings(raw) {
 
 function extraSettings(settings) {
   return {
+    uiLayout: settings.uiLayout,
     browserVideoFullscreen: settings.browserVideoFullscreen === 'whole-screen' ? 'whole-screen' : 'in-app',
     tunerToneKnobs: settings.tunerToneKnobs === true,
     tunerStations: settings.tunerStations !== false,
@@ -1562,6 +1578,23 @@ function extraSettings(settings) {
   };
 }
 
+function syncLayoutChanges(current, requested) {
+  if (Object.hasOwn(requested, 'uiLayout')) {
+    requested.uiLayout = normalizeUiLayout(requested.uiLayout);
+    if (!requested.uiLayout.customized) requested.tabsShown = normalizeTabsShown();
+  } else if (requested.tabsShown && current.uiLayout?.customized) {
+    const layout = normalizeUiLayout(current.uiLayout);
+    const changes = requested.tabsShown;
+    const tabs = layout.tabs.filter(id => !BUILTIN_TAB_IDS.includes(id) || changes[id] !== false);
+    for (const id of BUILTIN_TAB_IDS) {
+      if (changes[id] === true && !tabs.includes(id)) tabs.push(id);
+    }
+    if (tabs.length && !sameSettingValue(tabs, layout.tabs)) {
+      requested.uiLayout = { ...layout, tabs, preset: 'custom' };
+    }
+  }
+}
+
 export function saveSettings(partial, authorization = null) {
   const requested = partial && typeof partial === 'object' && !Array.isArray(partial)
     ? { ...partial }
@@ -1576,10 +1609,10 @@ export function saveSettings(partial, authorization = null) {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.settings);
     if (savedSettingsRaw !== undefined && raw !== savedSettingsRaw) {
-      currentSettings = normalizeSettings({
+      currentSettings = {
         ...(raw ? JSON.parse(raw) : null),
         ...extraSettings(currentSettings),
-      });
+      };
     }
     const extra = localStorage.getItem(EXTRA_SETTINGS_STORAGE_KEY);
     if (extra !== savedExtraSettingsRaw) {
@@ -1588,14 +1621,23 @@ export function saveSettings(partial, authorization = null) {
     }
   } catch (_) { /* Keep the settings in use when storage cannot be read. */ }
   let saved = false;
-  state.settings = normalizeSettings({ ...currentSettings, ...requested });
+  syncLayoutChanges(currentSettings, requested);
+  // A launch choice made here uses the full tab registry. Mark it as a
+  // layout-aware preference even when the user kept the classic strip.
+  if (Object.hasOwn(requested, 'defaultMode') && !requested.uiLayout) {
+    requested.uiLayout = normalizeUiLayout(currentSettings.uiLayout);
+  }
+  const merged = { ...currentSettings, ...requested };
+  if (!Object.hasOwn(requested, 'uiLayout') && !merged.uiLayout?.customized
+      && !readExtraSettings(savedExtraSettingsRaw).uiLayout) delete merged.uiLayout;
+  state.settings = normalizeSettings(merged);
   try {
     const {
       tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingShowSurprise,
       nowPlayingWikipedia, nowPlayingWideWaveform,
       videoDockPosition, libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
       loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
-      volumeLevelling, levellingPreamp, browserVideoFullscreen, ...legacySettings
+      volumeLevelling, levellingPreamp, browserVideoFullscreen, uiLayout, ...legacySettings
     } = state.settings;
     const raw = JSON.stringify(legacySettings);
     if (Object.hasOwn(requested, 'computerSessionPlaylists') || Object.hasOwn(requested, 'computerFavoritesOrder')) {
@@ -1610,7 +1652,7 @@ export function saveSettings(partial, authorization = null) {
         nowPlayingWikipedia, nowPlayingWideWaveform,
         videoDockPosition, libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
         loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
-        volumeLevelling, levellingPreamp, browserVideoFullscreen,
+        volumeLevelling, levellingPreamp, browserVideoFullscreen, uiLayout,
       }).filter(([key]) => Object.hasOwn(requested, key)),
     );
     if (Object.keys(updates).length) {
@@ -1653,19 +1695,21 @@ export function setSourceEnabled(sourceId, enabled) {
   saveSettings({ enabledSources: next });
 }
 
+export { saveSettings as setSettings };
+
 function loadSettings() {
-  state.settings = freshDefaultSettings();
+  let legacy = freshDefaultSettings();
   savedSettingsRaw = undefined;
   savedExtraSettingsRaw = undefined;
   try {
     savedSettingsRaw = localStorage.getItem(STORAGE_KEYS.settings);
-    if (savedSettingsRaw) state.settings = normalizeSettings(JSON.parse(savedSettingsRaw));
+    if (savedSettingsRaw) legacy = JSON.parse(savedSettingsRaw);
   } catch (e) { console.warn('Could not load settings:', e); }
-  Object.assign(state.settings, extraSettings({}));
   try {
     savedExtraSettingsRaw = localStorage.getItem(EXTRA_SETTINGS_STORAGE_KEY);
-    Object.assign(state.settings, extraSettings(readExtraSettings(savedExtraSettingsRaw)));
   } catch (e) { console.warn('Could not load extra settings:', e); }
+  // Validate the launch mode only after both halves of the profile are available.
+  state.settings = normalizeSettings({ ...legacy, ...extraSettings(readExtraSettings(savedExtraSettingsRaw)) });
 }
 
 /* ============ Init ============ */

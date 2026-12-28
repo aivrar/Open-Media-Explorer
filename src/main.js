@@ -13,7 +13,7 @@ import { initPlayer, getCurrentItem, getAudioSignal, getNowPlaying, isBrowserLea
 import { refreshMpvStatus } from './lib/mpv-client.js';
 import { bindPlayerBarFit } from './lib/player-bar-fit.js';
 import { loadPlaylists, playlistsLoaded } from './lib/playlists.js';
-import { bindPlayerLocate, stationLocation } from './lib/player-locate.js';
+import { bindPlayerLocate, computerDestination, stationDestination, stationLocation } from './lib/player-locate.js';
 import { initPlayerMeter } from './lib/player-meter.js';
 import { startSongLog } from './lib/song-log.js';
 import { starredSongs } from './lib/starred-songs.js';
@@ -37,7 +37,8 @@ import { clearPersistenceFailure, initPersistenceNotice, reportPersistenceFailur
 import { initFavoriteUndoToast } from './lib/favorite-undo.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
-import { isTabShown, selectTopTab, syncTopTabs } from './lib/top-tabs.js';
+import { activeTopTabs, DEDICATED_TAB_DEFS, isValidLayoutTab } from './lib/layout-config.js';
+import { applyLayoutDocumentState, syncLayoutTopbar } from './lib/layout-topbar.js';
 import { droppedPlaylistItems } from './lib/computer-dropped-files.js';
 import { createComputerSessionPlaylist } from './lib/computer-session-playlists.js';
 import { tunerBand } from './lib/tuner-band.js';
@@ -75,7 +76,8 @@ function lazyMode(modeId, loadModule, exportName) {
   const draw = (host, options) => {
     if (render) return render(host, options);
     const generation = modeGeneration;
-    const current = () => generation === modeGeneration && host.dataset.mode === modeId;
+    const surfaceMode = options?.surfaceMode || modeId;
+    const current = () => generation === modeGeneration && host.dataset.mode === surfaceMode;
     // The tab is never a dead blank while its code arrives.
     host.innerHTML = '<div class="empty-state" role="status"><p>Loading...</p></div>';
     return load()
@@ -96,6 +98,7 @@ function lazyMode(modeId, loadModule, exportName) {
 
 const renderTuner = lazyMode('tuner', () => import('./modes/tuner.js'), 'renderTuner');
 const renderComputer = lazyMode('computer', () => import('./modes/computer.js'), 'renderComputer');
+const renderComputerSurface = lazyMode('computer', () => import('./modes/computer.js'), 'renderComputerSurface');
 const renderAbout = lazyMode('about', () => import('./modes/about.js'), 'renderAbout');
 const renderNowPlaying = lazyMode('now-playing', () => import('./modes/now-playing.js'), 'renderNowPlaying');
 const renderBrowser = lazyMode('browser', () => import('./modes/browser.js'), 'renderBrowser');
@@ -114,7 +117,51 @@ const MODES = {
 let unbindCatalogSettings = null;
 let unbindMediaPriority = null;
 let playerLocate;
-let visitingHiddenComputer = false;
+let visitingHiddenSurface = false;
+let layoutEditor;
+let renderedPersonalStrip = true;
+
+function showPersonalStrip() {
+  return layoutEditor?.editing || getState().settings.uiLayout.chrome.showComputerPersonalStrip;
+}
+
+function showInComputer(entry) {
+  setMode(computerDestination(getState().settings, entry), { entry });
+}
+
+function resolveModeRenderer(mode) {
+  if (Object.hasOwn(MODES, mode)) return MODES[mode];
+  const def = DEDICATED_TAB_DEFS[mode];
+  if (def.target === 'computer-surface') {
+    return (host, options) => {
+      renderedPersonalStrip = showPersonalStrip();
+      return renderComputerSurface(host, {
+        ...options, surfaceMode: mode, lockedKind: def.kind, defaultView: def.defaultView,
+        showPersonalStrip: renderedPersonalStrip,
+      });
+    };
+  }
+  return host => renderLibrary(host, { surfaceMode: mode, lockedSource: def.source, showInComputer });
+}
+
+function syncLayout(settings, mode) {
+  const editing = layoutEditor?.editing === true;
+  applyLayoutDocumentState(document.documentElement, settings, editing);
+  const visible = syncLayoutTopbar(document.getElementById('modes-nav'), settings, mode, { editing });
+  layoutEditor?.sync();
+  return visible;
+}
+
+function refreshLayout() {
+  const { settings, mode } = getState();
+  const visible = syncLayout(settings, mode);
+  if (visible === mode) visitingHiddenSurface = false;
+  if (visible !== mode && !visitingHiddenSurface) setMode(visible);
+  else if (DEDICATED_TAB_DEFS[mode]?.target === 'computer-surface' && renderedPersonalStrip !== showPersonalStrip()) {
+    // Phase 3 omits the personal strip from these surfaces entirely when off.
+    setMode(mode);
+  }
+}
 
 function syncCatalogSourceSettings(settings) {
   for (const sourceId of SOURCE_IDS) {
@@ -138,8 +185,10 @@ function syncMediaPriority(active) {
 
 async function locatePlaying(item) {
   if (item.source === 'computer') {
-    if (getState().mode === 'computer' && document.querySelector('#view-host .computer-root')) emit('computer-locate-playing');
-    else setMode('computer', { locate: item.id });
+    const target = computerDestination(getState().settings, item);
+    if (getState().mode === target && document.querySelector('#view-host .computer-root')) emit('computer-locate-playing');
+    else if (target === 'computer') setMode('computer', { locate: item.id });
+    else setMode(target, { locate: item.id });
     return;
   }
   if (!isFavorite(item.id) && !playlistsLoaded()) {
@@ -150,40 +199,44 @@ async function locatePlaying(item) {
   if (isBrowserLeadingBar()) return;
   const location = stationLocation(item);
   if (!location) return;
-  if (getState().mode !== 'library') setMode('library');
-  locateStation(location);
+  const target = stationDestination(getState().settings, item);
+  if (getState().mode !== target) setMode(target);
+  const lockedSource = DEDICATED_TAB_DEFS[target]?.source;
+  locateStation(lockedSource ? { item: location.item, source: lockedSource } : location);
 }
 
 function setMode(mode, options) {
-  if (!Object.hasOwn(MODES, mode)) mode = 'library';
-  // An explicit file drop can open Computer for this visit even if its tab
-  // is hidden. Leave the user's saved tab visibility alone.
-  const tabs = document.querySelectorAll('.mode-btn');
   const settings = getState().settings;
-  const temporary = mode === 'computer' && options?.droppedPlaylist && !isTabShown(mode, settings);
-  if (!selectTopTab(mode, temporary ? {} : settings, tabs)) return;
-  visitingHiddenComputer = Boolean(temporary);
+  const tabs = activeTopTabs(settings);
+  if (!isValidLayoutTab(mode)) mode = tabs[0];
+  // Drops, favorites and locate commands may visit a hidden surface without
+  // changing the saved tabs. A hidden button itself cannot navigate there.
+  const temporary = mode === 'library' || (mode === 'computer' && (options?.droppedPlaylist || options?.locate || options?.entry));
+  if (!tabs.includes(mode) && !temporary) return;
+  visitingHiddenSurface = !tabs.includes(mode);
   modeGeneration += 1;
   const releaseHandoff = holdVisualizerHandoff();
   setStateMode(mode);
+  syncLayout(settings, mode);
   const host = document.getElementById('view-host');
   host.innerHTML = '';
   host.dataset.mode = mode;
+  host.dataset.surface = DEDICATED_TAB_DEFS[mode]?.target || mode;
   let pending;
   try {
     const modeOptions = mode === 'library'
-      ? { showInComputer: (entry) => setMode('computer', { entry }) }
+      ? { showInComputer }
       : mode === 'browser'
         ? { ...(options || {}), openFavorites: (groupId = '') => { showFavorites(groupId); setMode('library'); } }
         : options;
-    pending = MODES[mode](host, mode === 'now-playing' ? { ...modeOptions, locatePlaying } : modeOptions);
+    pending = resolveModeRenderer(mode)(host, mode === 'now-playing' ? { ...modeOptions, locatePlaying } : modeOptions);
   } catch (err) {
     renderModeError(host, err);
   }
   if (pending && typeof pending.finally === 'function') pending.finally(releaseHandoff);
   else releaseHandoff();
   // Library search and Favorites share Computer's snapshot even with its tab hidden.
-  if (mode !== 'computer') void computerLibrary.ensureComputerLibrary();
+  if (mode !== 'computer' && host.dataset.surface !== 'computer-surface') void computerLibrary.ensureComputerLibrary();
 }
 
 // A playlist file dropped anywhere on the window goes to Library > My
@@ -275,10 +328,63 @@ function prefetchTabs() {
   whenIdle(next);
 }
 
+async function openLayoutEditor(action) {
+  try {
+    if (!layoutEditor) {
+      const { createLayoutEditor } = await import('./lib/layout-editor.js');
+      layoutEditor ||= createLayoutEditor({
+        getState, saveSettings, setMode,
+        onEditingChange() {
+          visitingHiddenSurface = false;
+          refreshLayout();
+        },
+      });
+    }
+    clearPersistenceFailure('layout-editor');
+    action(layoutEditor);
+  } catch (error) {
+    console.error('Layout editor could not be opened:', error);
+    reportPersistenceFailure('layout-editor', 'Could not open the layout editor. Please try again.');
+  }
+}
+
+function bindLayoutControls(nav) {
+  nav.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    void openLayoutEditor(editor => editor.openContextMenu(event));
+  });
+  subscribe('edit-layout', () => openLayoutEditor(editor => editor.setEditing(true)));
+  subscribe('profile-cleared', () => layoutEditor?.setEditing(false));
+  document.addEventListener('keydown', onLayoutKeydown, true);
+}
+
+export function onLayoutKeydown(event) {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return;
+  const toggle = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'l';
+  const escape = event.key === 'Escape' && (layoutEditor?.editing || layoutEditor?.panelOpen);
+  if (!toggle && !escape) return;
+  if (toggle && (event.target.isContentEditable || event.target.closest?.('input, textarea'))) return;
+  // Browser keeps its dialog inside a hidden parent between visits.
+  if (document.querySelector('.modal-backdrop, dialog[open], [aria-modal="true"]:not([hidden], [hidden] *, dialog:not([open]))')) return;
+  if (!layoutEditor?.panelOpen && document.querySelector(
+    '[role="menu"]:not([hidden], [hidden] *, [popover]), #np-options:not([hidden]), .np-wiki-editor:not([hidden]), '
+    + '.computer-folders[data-floating="true"]:not([hidden])',
+  )) return;
+  try {
+    if (document.querySelector(':popover-open') || document.querySelector('select:open')) return;
+  } catch (_) { /* Older WebViews may lack these selectors. */ }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (escape) layoutEditor.handleEscape();
+  else return openLayoutEditor(editor => editor.setEditing(!editor.editing));
+}
+
 function bindTopBar() {
-  document.getElementById('modes-nav').addEventListener('click', (e) => {
+  const nav = document.getElementById('modes-nav');
+  bindLayoutControls(nav);
+  nav.addEventListener('click', (e) => {
     const btn = e.target.closest('.mode-btn');
-    if (!btn) return;
+    if (!btn || btn.hidden) return;
     setMode(btn.dataset.mode);
   });
   const settingsBtn = document.getElementById('settings-btn');
@@ -382,7 +488,6 @@ async function boot() {
   const state = getState();
   syncCatalogSourceSettings(state.settings);
   syncTechnicalDetails(state.settings);
-  const modeButtons = document.querySelectorAll('.mode-btn');
   const browserBtn = document.querySelector('.mode-btn[data-mode="browser"]');
   // Works before the Browser tab's code has loaded: the address waits in the options.
   setOpenBrowserHandler((url) => setMode('browser', { url }));
@@ -395,16 +500,11 @@ async function boot() {
     }
   });
   syncPowerWake();
-  const startMode = syncTopTabs(state.settings, modeButtons, state.settings.defaultMode);
+  const startMode = syncLayout(state.settings, state.settings.defaultMode);
   if (!unbindCatalogSettings) {
     unbindCatalogSettings = subscribe('settings-change', syncCatalogSourceSettings);
     subscribe('settings-change', syncTechnicalDetails);
-    subscribe('settings-change', (settings) => {
-      const { mode } = getState();
-      const visible = syncTopTabs(settings, modeButtons, mode);
-      if (visible !== mode && !visitingHiddenComputer) setMode(visible);
-      if (visible === mode) visitingHiddenComputer = false;
-    });
+    subscribe('settings-change', refreshLayout);
   }
   if (!unbindMediaPriority) {
     syncMediaPriority(false);
@@ -414,7 +514,6 @@ async function boot() {
   playerLocate?.destroy();
   playerLocate = bindPlayerLocate({
     getCurrentItem, subscribe, library: computerLibrary, browserLeading: isBrowserLeadingBar,
-    canLocate: () => isTabShown('computer', getState().settings),
     onLocate: locatePlaying,
   });
   setMode(startMode);

@@ -82,7 +82,8 @@ export function filteredItemsForCurrentView(pool = view.items) {
     if (local.length) combined = [...local, ...items];
   }
   const located = view.locatedStation;
-  if (located && !(view.query || '').trim() && !view.filters.type && !view.filters.types.length && !hasBoxFilters()
+  if (located && !(view.query || '').trim() && (!view.filters.type || (view.lockedSource && view.filters.type === located.type))
+      && !view.filters.types.length && !hasBoxFilters()
       && isContentAllowed(located, getState().settings) && !combined.some(item => item.id === located.id)) {
     combined = [located, ...combined];
   }
