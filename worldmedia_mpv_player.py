@@ -154,6 +154,10 @@ class MpvPlayerError(RuntimeError):
         if code:
             self.code = code
 
+    @property
+    def command_rejected(self) -> bool:
+        return self.code in ("IPC_ERROR", "COMMAND_FAILED")
+
 
 def _windows_process_flags() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -605,7 +609,8 @@ class MpvPlayer:
         self._lock = threading.RLock()
         self._start_lock = threading.RLock()
         self._picture = {}
-        self._flip_h = False
+        self._flip_h: bool | None = False
+        self._hwdec: str | None = "auto-safe"
         self._stopping = threading.Event()
         self._file_ready = threading.Event()
         self._load_gen = 0
@@ -775,8 +780,10 @@ class MpvPlayer:
         response = holder.get("response")
         if response is None:
             raise MpvPlayerError("mpv disconnected.", code="NOT_RUNNING")
-        if not isinstance(response, dict) or response.get("error") != "success":
-            detail = response.get("error") if isinstance(response, dict) else "ipc"
+        if not isinstance(response, dict) or not isinstance(response.get("error"), str) or not response["error"]:
+            raise MpvPlayerError("mpv returned an unreadable reply.", code="IPC_INVALID_REPLY")
+        if response["error"] != "success":
+            detail = response["error"]
             self._set_error(f"mpv command failed ({detail}).")
             raise MpvPlayerError(f"mpv command failed ({detail}).", code="IPC_ERROR")
         with self._lock:
@@ -1082,8 +1089,7 @@ class MpvPlayer:
                 self.ensure_started(wid)
             self._picture.clear()
             self._apply_picture(properties)
-            if flip_h is True or self._flip_h:
-                self.set_flip_h(flip_h is True)
+            self.set_flip_h(flip_h is True)
             if volume is not None:
                 self.set_volume(volume)
             if muted is not None:
@@ -1141,13 +1147,84 @@ class MpvPlayer:
         with self._start_lock:
             self._apply_picture(properties)
 
+    def _read_flip_state(self) -> tuple[bool, str]:
+        """Read the complete filter/decoder pair after an uncertain write."""
+        vf = self.send_command(["get_property", "vf"])
+        hwdec = self.send_command(["get_property", "hwdec"])
+        filters = vf.get("data") if isinstance(vf, dict) else None
+        mode = hwdec.get("data") if isinstance(hwdec, dict) else None
+        if isinstance(mode, list) and len(mode) == 1:
+            mode = mode[0]
+        if not isinstance(mode, str) or not mode:
+            raise MpvPlayerError("Could not read mpv decoder.", code="IPC_INVALID_REPLY")
+        if filters in ("", []):
+            return False, mode
+        if filters == "hflip":
+            return True, mode
+        if isinstance(filters, list) and len(filters) == 1:
+            entry = filters[0]
+            if isinstance(entry, dict) and entry.get("name") == "hflip" and entry.get("enabled", True) is True:
+                return True, mode
+        # An unexpected chain cannot safely be treated as an empty filter.
+        raise MpvPlayerError("Could not read mpv filters.", code="IPC_INVALID_REPLY")
+
+    def _write_flip_property(self, name: str, value: str) -> None:
+        try:
+            self.send_command(["set_property", name, value])
+        except MpvPlayerError as error:
+            if error.command_rejected:
+                raise  # MPV explicitly rejected this command.
+            # A timed-out command may have taken effect before its reply was lost.
+            try:
+                flipped, mode = self._read_flip_state()
+            except MpvPlayerError:
+                with self._lock:
+                    self._flip_h = self._hwdec = None
+                raise error
+            with self._lock:
+                self._flip_h, self._hwdec = flipped, mode
+            observed = mode if name == "hwdec" else ("hflip" if flipped else "")
+            if observed != value:
+                raise
+            return
+        with self._lock:
+            if name == "hwdec":
+                self._hwdec = value
+            else:
+                self._flip_h = bool(value)
+
+    def _set_hwdec(self, mode: str) -> None:
+        if mode != self._hwdec:
+            self._write_flip_property("hwdec", mode)
+
     def set_flip_h(self, flipped: bool) -> None:
         if not isinstance(flipped, bool):
             raise MpvPlayerError("Flip flag is invalid.", code="INVALID_ARGUMENT")
         with self._start_lock:
-            self.send_command(["set_property", "vf", "hflip" if flipped else ""])
-            with self._lock:
-                self._flip_h = flipped
+            if not flipped or self._flip_h is None or self._hwdec is None:
+                # Unknown state must be cleaned up before either a load or a toggle.
+                if self._flip_h is not False:
+                    self._write_flip_property("vf", "")
+                # Retry a failed decoder restore even if vf was already cleared.
+                self._set_hwdec("auto-safe")
+                if not flipped:
+                    return
+            if self._flip_h:
+                return
+            # hflip needs CPU-readable frames. Zero-copy D3D11 surfaces can
+            # otherwise leave the picture unchanged despite a successful IPC reply.
+            previous = self._hwdec
+            for mode in ("auto-copy", "no"):
+                try:
+                    self._set_hwdec(mode)
+                    self._write_flip_property("vf", "hflip")
+                    return
+                except MpvPlayerError as error:
+                    if mode == "auto-copy" and error.command_rejected:
+                        continue
+                    if self._flip_h is False:
+                        self._set_hwdec(previous)
+                    raise
 
     def play(self) -> None:
         self.send_command(["set_property", "pause", False])
@@ -1158,8 +1235,7 @@ class MpvPlayer:
     def stop(self) -> None:
         with self._start_lock:
             self.send_command(["stop"])
-            if self._flip_h:
-                self.set_flip_h(False)
+            self.set_flip_h(False)
             if self._picture:
                 self._apply_picture(mpv_picture_properties())
         with self._lock:
@@ -1262,6 +1338,8 @@ class MpvPlayer:
                 self._pending.clear()
             with self._lock:
                 self._props.clear()
+                self._flip_h = False
+                self._hwdec = "auto-safe"
                 self._audio_tracks = []
                 self._subtitle_tracks = []
             self._stopping.clear()

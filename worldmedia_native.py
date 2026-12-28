@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+import worldmedia_window_state as window_state
 from worldmedia_browser import WebViewFullscreenWindow
 from worldmedia_runtime import (
     DEFAULT_SERVER_PORT,
@@ -66,6 +67,104 @@ def _hidden_context_menu_items(items):
                 separator = None
             kept.add(index)
     return [index for index in reversed(range(len(items))) if index not in kept]
+
+
+def _initial_window_bounds(saved, form=None):
+    try:
+        import clr
+
+        # Match pywebview's DPI awareness before WinForms caches screen sizes.
+        if form is None and os.name == "nt":
+            from ctypes import windll
+
+            windll.user32.SetProcessDPIAware()
+        clr.AddReference("System.Windows.Forms")
+        from System.Windows.Forms import Screen
+
+        primary = window_state.rectangle_tuple(Screen.PrimaryScreen.WorkingArea)
+        monitors = [window_state.rectangle_tuple(screen.WorkingArea) for screen in Screen.AllScreens]
+        return window_state.resolve_window_bounds(saved, monitors, primary, scale=window_state.dpi_scale(form))
+    except Exception as error:
+        print(f"[native] Screen working areas unavailable: {error}", flush=True)
+        return None
+
+
+def _webview_geometry(bounds):
+    # pywebview 6.2.1 multiplies all five arguments by the starting monitor's
+    # scale before moving the HWND. before_show sets the exact physical rect.
+    if bounds is None:
+        return dict(width=1280, height=860, x=None, y=None, min_size=(980, 660))
+    scale = window_state.dpi_scale()
+    return dict(width=round(bounds.width / scale), height=round(bounds.height / scale),
+                x=round(bounds.x / scale), y=round(bounds.y / scale),
+                min_size=tuple(round(value / scale) for value in bounds.min_size))
+
+
+def _bind_window_state(form, fullscreen, state_dir, bounds):
+    """Restore and track outer bounds on the WinForms UI thread."""
+    from System.Drawing import Rectangle, Size
+    from System.Windows.Forms import FormStartPosition, FormWindowState, Timer
+
+    # pywebview scales the creation arguments by DPI. Work directly in the
+    # same units as Screen.WorkingArea, including the minimum and title bar.
+    form.StartPosition = FormStartPosition.Manual
+    form.WindowState = FormWindowState.Normal
+    form.MinimumSize = Size(*bounds.min_size)
+    form.Bounds = Rectangle(bounds.x, bounds.y, bounds.width, bounds.height)
+    # Snapshot the actual normal bounds before maximizing. The first event
+    # after binding may already be a minimize.
+    latest = window_state.state_from_bounds(form.Bounds, bounds.maximized)
+    if bounds.maximized:
+        form.WindowState = FormWindowState.Maximized
+
+    timer = Timer()
+    timer.Interval = 350
+    last_saved = None
+
+    def capture():
+        nonlocal latest
+        try:
+            state = window_state.capture_window_state(form, fullscreen)
+            if state is not None:
+                latest = state
+                return True
+        except Exception as error:
+            print(f"[native] Could not capture window placement: {error}", flush=True)
+        return False
+
+    def flush(*_args):
+        nonlocal last_saved
+        timer.Stop()
+        try:
+            if latest != last_saved:
+                window_state.save_window_state(state_dir, latest)
+                last_saved = latest
+        except Exception as error:
+            print(f"[native] Could not save window placement: {error}", flush=True)
+
+    def save(*_args):
+        capture()
+        flush()
+
+    def changed(*_args):
+        # Debounce only disk writes. A minimize or fullscreen transition can
+        # invalidate the form's live bounds before the timer fires.
+        if capture():
+            timer.Stop()
+            timer.Start()
+
+    def closed(_sender, _args):
+        fullscreen.on_restored = None
+        timer.Dispose()
+
+    fullscreen.on_restored = changed
+    timer.Tick += flush
+    form.Move += changed
+    form.Resize += changed
+    form.ResizeEnd += save
+    form.FormClosing += save
+    form.FormClosed += closed
+    return save
 
 
 def _bind_webview_fullscreen(form, core, fullscreen_window=None):
@@ -506,13 +605,14 @@ def _run(paths, instance, *, headless: bool) -> int:
             import webview
 
             bridge = NativeWindowBridge(saved_theme(os.environ.get("WORLDMEDIA_STATE_DIR")))
+            state_dir = runtime / "state"
+            saved = window_state.load_window_state(state_dir)
+            initial = _initial_window_bounds(saved)
             window = webview.create_window(
                 APP_TITLE,
                 url,
                 js_api=bridge,
-                width=1280,
-                height=860,
-                min_size=(980, 660),
+                **_webview_geometry(initial),
                 background_color="#11151b",
                 text_select=False,
             )
@@ -523,14 +623,27 @@ def _run(paths, instance, *, headless: bool) -> int:
             worldmedia_server.BROWSER_HOST.bind_window(window)
             worldmedia_server.MPV_HOST.attach(window)
 
+            save_placement = None
+
             def _on_window_created():
+                nonlocal save_placement
                 host = worldmedia_server.BROWSER_HOST
+                try:
+                    placement = _initial_window_bounds(saved, window.native) or initial
+                    if placement:
+                        save_placement = _bind_window_state(
+                            window.native, host.fullscreen_window, state_dir, placement,
+                        )
+                except Exception as error:
+                    print(f"[native] Window placement unavailable: {error}", flush=True)
                 host.attach_on_ui()
                 _enable_edit_context_menu(window, host.fullscreen_window)
 
             window.events.before_show += _on_window_created
 
             def _on_window_closing():
+                if save_placement:
+                    save_placement()
                 # Dispose child WebView2 and loopback without blocking the UI thread.
                 # The mpv host handles WinForms FormClosing directly.
                 try:

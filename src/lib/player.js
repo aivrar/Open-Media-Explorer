@@ -750,6 +750,7 @@ function bindVideoDock() {
   dockFullscreen = bindDockFullscreen({
     dock, doc, button: fullscreenButton, appButton: $('app-fullscreen-btn'), video: elements.video, onChange: () => {
       syncCommercialButton();
+      syncVideoFlipSurface();
       if (isMpvPlaybackActive()) void syncMpvSurface({ immediate: true });
     },
   });
@@ -915,6 +916,7 @@ export function releaseTunerVideoSpace() {
 
 function bindVideoPicture() {
   subscribe('mode-change', () => {
+    syncVideoFlipSurface();
     lastTunerStatus = '';
     if (getState().mode === 'tuner' && currentItem && !expectsPicture(currentItem)) {
       releaseTunerVideoSpace();
@@ -985,8 +987,7 @@ function showVideo(show, { onHidden, immediate = false } = {}) {
     if (playSession.pausedBeforeLoad) return;
     cancelVideoFade?.();
     video.hidden = false;
-    syncHtmlVideoFlip(localVideoFlipped);
-    syncSkipAndFlipControls();
+    syncVideoFlipSurface();
     setPictureItem(currentItem);
     app?.classList.add('has-video');
     reserveTunerVideoSpace();
@@ -1032,6 +1033,7 @@ function showVideo(show, { onHidden, immediate = false } = {}) {
   };
   dock.addEventListener('transitionend', onEnd);
   dock.classList.add('is-leaving');
+  syncSkipAndFlipControls();
 }
 
 function getActiveEl() {
@@ -1214,7 +1216,9 @@ function canPauseVideoBuffer() {
 }
 
 function hasLocalVideo() {
-  return isMpvPlaybackActive() || Boolean(currentItem && elements?.video && !elements.video.hidden);
+  // The HTML element also serves as the native stage's layout placeholder.
+  // During a fade it may still be visible after an audio item takes over.
+  return Boolean(currentItem && (mpvLoadIsLive() || (elements?.video && !elements.video.hidden && !cancelVideoFade)));
 }
 
 function hasBrowserVideo() {
@@ -1308,14 +1312,18 @@ function syncHtmlVideoFlip(flipped) {
   syncMirroredTracks();
 }
 
+function syncVideoFlipSurface() {
+  syncHtmlVideoFlip(localVideoFlipped && hasLocalVideo() && !mpvLoadIsLive());
+  syncSkipAndFlipControls();
+}
+
 function applyLocalVideoFlip(next) {
   const prev = localVideoFlipped;
   const seq = ++localFlipSeq;
   localVideoFlipped = Boolean(next);
-  syncHtmlVideoFlip(localVideoFlipped && !mpvLoadIsLive());
+  syncVideoFlipSurface();
   if (!isMpvPlaybackActive()) return;
   mpvFlipInflight++;
-  syncSkipAndFlipControls();
   void setMpvFlipH(next).then(res => {
     if (seq === localFlipSeq && typeof res?.flip_h === 'boolean') localVideoFlipped = res.flip_h;
   }, () => {
@@ -1336,7 +1344,7 @@ function setTransportVisible(button, visible) {
 
 function syncSkipAndFlipControls() {
   const { settings } = getState();
-  const { seek, skipBack, skipForward, flip } = elements;
+  const { seek, skipBack, skipForward, flip, fullscreenFlip } = elements;
   const browser = isBrowserLeadingBar();
   const seekable = !seek.disabled && !seek.classList.contains('is-live')
     && !seek.classList.contains('is-no-length')
@@ -1348,14 +1356,21 @@ function syncSkipAndFlipControls() {
     clearingBrowserFlip = true;
     void setBrowserVideoFlip(false).catch(() => {}).finally(() => { clearingBrowserFlip = false; });
   }
-  if (!flip) return;
+  if (!flip && !fullscreenFlip) return;
   const showFlip = settings?.showVideoFlipButton !== false && (browser ? hasBrowserVideo() : hasLocalVideo());
   const active = showFlip && isVideoFlipActive();
-  setTransportVisible(flip, showFlip);
-  if (flip.getAttribute('aria-pressed') === String(active)) return;
-  flip.setAttribute('aria-pressed', String(active));
-  flip.title = active ? 'Flip video horizontally: On' : 'Flip video horizontally';
-  flip.setAttribute('aria-label', flip.title);
+  syncFlipButton(flip, showFlip, active);
+  syncFlipButton(fullscreenFlip, showFlip && !browser && !mpvLoadIsLive()
+    && document.fullscreenElement === $('video-dock'), active);
+}
+
+function syncFlipButton(button, visible, active) {
+  if (!button) return;
+  setTransportVisible(button, visible);
+  if (button.getAttribute('aria-pressed') === String(active)) return;
+  button.setAttribute('aria-pressed', String(active));
+  button.title = active ? 'Flip video horizontally: On' : 'Flip video horizontally';
+  button.setAttribute('aria-label', button.title);
 }
 
 export function toggleVideoFlip() {
@@ -1368,7 +1383,6 @@ export function toggleVideoFlip() {
   }
   if (!hasLocalVideo()) return false;
   applyLocalVideoFlip(!localVideoFlipped);
-  syncSkipAndFlipControls();
   return localVideoFlipped;
 }
 
@@ -2424,7 +2438,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     ['loadedmetadata', owned(() => {
       if (el === elements.video) {
         syncVideoTrack(el);
-        if (localVideoFlipped && !el.hidden) syncHtmlVideoFlip(true);
+        syncVideoFlipSurface();
       }
       onDurationChange();
     })],
@@ -3742,7 +3756,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   }
   currentItem = item;
   if (keepVideo) {
-    syncHtmlVideoFlip(localVideoFlipped);
+    syncVideoFlipSurface();
     setPictureItem(item);
   }
   if (openVideo) {
@@ -4509,12 +4523,13 @@ let unsubscribeShuffle = null;
 
 function bindControls() {
   for (const button of [elements.play, elements.mute, elements.previousPart, elements.nextPart, elements.flip,
-    elements.skipBack, elements.skipForward]) {
+    elements.fullscreenFlip, elements.skipBack, elements.skipForward]) {
     button?.addEventListener('keydown', suppressTransportRepeat);
   }
   elements.skipBack?.addEventListener('click', () => { skipPlaybackBy(-10); });
   elements.skipForward?.addEventListener('click', () => { skipPlaybackBy(10); });
   elements.flip?.addEventListener('click', () => { toggleVideoFlip(); });
+  elements.fullscreenFlip?.addEventListener('click', () => { toggleVideoFlip(); });
   unbindShuffleClick?.();
   unbindShuffleClick = null;
   if (elements.shuffle) {

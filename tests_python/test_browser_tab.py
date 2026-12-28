@@ -390,12 +390,11 @@ class BrowserFullscreenTests(unittest.TestCase):
         self.rect = rectangle
         self.screen = SimpleNamespace(Bounds=rectangle(-1920, 0, 1920, 1080),
                                       WorkingArea=rectangle(-1920, 0, 1920, 1040))
-        self.screen.WorkingArea.IntersectsWith = lambda bounds: True
         screens = SimpleNamespace(FromControl=lambda form: self.screen, FromRectangle=lambda bounds: self.screen)
         forms = SimpleNamespace(FormWindowState=SimpleNamespace(Normal="Normal"), Screen=screens,
                                 FormBorderStyle=SimpleNamespace(**{"None": "None"}))
         clr = {"System": SimpleNamespace(Action=lambda fn: fn), "System.Windows.Forms": forms,
-               "System.Drawing": SimpleNamespace(Rectangle=rectangle),
+               "System.Drawing": SimpleNamespace(Rectangle=rectangle, Size=lambda w, h: (w, h)),
                "Microsoft.Web.WebView2.Core": mock.MagicMock()}
         self.enterContext(mock.patch.dict("sys.modules", clr))
         self.normal = rectangle(-1400, 100, 1000, 700)
@@ -403,7 +402,7 @@ class BrowserFullscreenTests(unittest.TestCase):
         self.form = SimpleNamespace(
             IsDisposed=False, Disposing=False, IsHandleCreated=True, InvokeRequired=False,
             BeginInvoke=self.posted.append, SuspendLayout=mock.Mock(), ResumeLayout=mock.Mock(),
-            WindowState="Normal", FormBorderStyle="Sizable", Bounds=self.normal, RestoreBounds=self.normal,
+            WindowState="Normal", FormBorderStyle="Sizable", Bounds=self.normal, RestoreBounds=self.normal, DeviceDpi=96,
             ClientSize=SimpleNamespace(Width=1000, Height=700), Controls=mock.Mock())
         self.core = mock.MagicMock(ContainsFullScreenElement=False, BrowserProcessId=123)
         self.core.ContainsFullScreenElementChanged = Hook()
@@ -478,6 +477,31 @@ class BrowserFullscreenTests(unittest.TestCase):
         self.posted.pop()()
         self.assertEqual(self.view.Bounds, self.rect(50, 70, 600, 400))
 
+    def test_fullscreen_exit_reclamps_minimum_and_bounds_on_same_monitor(self):
+        self.screen.DeviceName = "unchanged"
+        self.form.MinimumSize = (980, 660)
+        self.form.Bounds = self.rect(-1800, 80, 1280, 860)
+        self.mode("whole-screen")
+        self.change(True)
+        self.posted.pop()()
+        self.screen.WorkingArea = self.rect(-1920, 40, 850, 480)
+        self.change(False)
+        self.posted.pop()()
+        self.assertEqual(self.form.MinimumSize, (850, 480))
+        self.assertEqual(self.form.Bounds, self.screen.WorkingArea)
+
+    def test_fullscreen_exit_uses_new_form_dpi_before_maximizing(self):
+        self.form.WindowState = "Maximized"
+        self.mode("whole-screen")
+        self.change(True)
+        self.posted.pop()()
+        self.form.DeviceDpi = 144
+        self.change(False)
+        self.posted.pop()()
+        self.assertEqual(self.form.MinimumSize, (1470, 990))
+        self.assertEqual(self.form.Bounds, self.rect(-1470, 50, 1470, 990))
+        self.assertEqual(self.form.WindowState, "Maximized")
+
     def test_queued_escape_maximized_restore_latest_dock_and_disconnected_screen(self):
         self.mode("whole-screen")
         self.change(True)
@@ -500,7 +524,6 @@ class BrowserFullscreenTests(unittest.TestCase):
         self.host.set_bounds(0, 0, 0, 0, 0, 0, True)
         self.assertTrue(self.host.state()["fullscreen_active"])
         self.screen.WorkingArea = self.rect(0, 40, 900, 800)
-        self.screen.WorkingArea.IntersectsWith = lambda bounds: False
         self.change(False)
         self.posted.pop()()
         self.assertEqual(self.form.Bounds, self.rect(0, 90, 900, 700))

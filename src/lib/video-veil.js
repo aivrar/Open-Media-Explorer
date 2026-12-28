@@ -156,6 +156,7 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
         canvas.style.objectFit = picture.objectFit;
         canvas.style.objectViewBox = picture.objectViewBox;
         canvas.style.filter = picture.filter;
+        canvas.style.transform = picture.transform;
       }
       return true;
     } catch (_) {

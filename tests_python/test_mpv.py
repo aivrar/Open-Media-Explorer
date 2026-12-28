@@ -2018,6 +2018,132 @@ class PlayerTests(unittest.TestCase):
                 self.assertIs(player._flip_h, previous)
                 self.assertIs(player.state()["flip_h"], previous)
 
+    def test_flip_retries_decoder_or_filter_rejection_in_software(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        for reject_decoder in (False, True):
+            with self.subTest(reject_decoder=reject_decoder), mock.patch.object(player, "send_command") as send:
+                rejected = MpvPlayerError("Rejected.", code="IPC_ERROR")
+                prepare = [mock.call(["set_property", "hwdec", "auto-copy"])]
+                filter_call = mock.call(["set_property", "vf", "hflip"])
+                if not reject_decoder:
+                    prepare.append(filter_call)
+                prepare.extend([mock.call(["set_property", "hwdec", "no"]), filter_call])
+                first_attempt = [rejected] if reject_decoder else [None, rejected]
+                restore = mock.call(["set_property", "hwdec", "auto-safe"])
+                send.side_effect = first_attempt + [None, rejected, None]
+                with self.assertRaises(MpvPlayerError):
+                    player.set_flip_h(True)
+                self.assertFalse(player.state()["flip_h"])
+                self.assertEqual(player._hwdec, "auto-safe")
+                self.assertEqual(send.call_args_list, [*prepare, restore])
+                send.reset_mock()
+                send.side_effect = first_attempt + [None, None, None, None]
+                player.set_flip_h(True)
+                self.assertTrue(player.state()["flip_h"])
+                self.assertEqual(player._hwdec, "no")
+                player.set_flip_h(False)
+                self.assertEqual(send.call_args_list, [*prepare, mock.call(["set_property", "vf", ""]), restore])
+
+    def test_timed_out_flip_and_clear_are_confirmed_by_readback(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
+        readback = [mock.call(["get_property", name]) for name in ("vf", "hwdec")]
+        with mock.patch.object(player, "send_command", side_effect=[
+            None, timeout, {"data": [{"name": "hflip", "enabled": True}]}, {"data": ["auto-copy"]},
+            timeout, {"data": []}, {"data": "auto-copy"}, None,
+        ]) as send:
+            player.set_flip_h(True)
+            self.assertIs(player.state()["flip_h"], True)
+            self.assertEqual(player._hwdec, "auto-copy")
+            player.set_flip_h(False)
+            self.assertIs(player.state()["flip_h"], False)
+            self.assertEqual(player._hwdec, "auto-safe")
+            self.assertEqual(send.call_args_list, [
+                mock.call(["set_property", "hwdec", "auto-copy"]),
+                mock.call(["set_property", "vf", "hflip"]), *readback,
+                mock.call(["set_property", "vf", ""]), *readback,
+                mock.call(["set_property", "hwdec", "auto-safe"]),
+            ])
+
+    def test_unconfirmed_filter_write_restores_decoder_without_blind_retry(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
+        with mock.patch.object(player, "send_command", side_effect=[
+            None, timeout, {"data": []}, {"data": "auto-copy"}, None,
+        ]) as send:
+            with self.assertRaises(MpvPlayerError) as error:
+                player.set_flip_h(True)
+            self.assertEqual(error.exception.code, "IPC_TIMEOUT")
+            self.assertEqual((player._flip_h, player._hwdec), (False, "auto-safe"))
+            send.assert_called_with(["set_property", "hwdec", "auto-safe"])
+
+    def test_unreadable_decoder_ack_recovers_without_switching_to_software(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        player.ensure_started()
+        commands = []
+
+        def reply(data, timeout):
+            request = json.loads(data)
+            command = request["command"]
+            commands.append(command)
+            message = {"request_id": request["request_id"]}
+            # A reply with no status cannot prove the decoder was rejected.
+            if command != ["set_property", "hwdec", "auto-copy"]:
+                message["error"] = "success"
+                if command[0] == "get_property":
+                    message["data"] = {"hwdec": "auto-copy", "vf": []}[command[1]]
+            player._handle_line(json.dumps(message).encode("ascii"))
+
+        with mock.patch.object(self.ipcs[0], "write", side_effect=reply):
+            player.set_flip_h(True)
+        self.assertEqual((player._flip_h, player._hwdec), (True, "auto-copy"))
+        self.assertEqual(commands, [
+            ["set_property", "hwdec", "auto-copy"], ["get_property", "vf"],
+            ["get_property", "hwdec"], ["set_property", "vf", "hflip"],
+        ])
+
+    def test_unknown_filter_state_forces_cleanup_before_either_toggle(self):
+        for requested in (False, True):
+            player = self.player()
+            self.addCleanup(player.shutdown)
+            timeout = MpvPlayerError("Late reply.", code="IPC_TIMEOUT")
+            failed_read = [timeout] if requested else [{"data": "hflip"}, {}]
+            with self.subTest(requested=requested), mock.patch.object(player, "send_command") as send:
+                send.side_effect = [None, timeout, *failed_read]
+                with self.assertRaises(MpvPlayerError) as error:
+                    player.set_flip_h(True)
+                self.assertEqual(error.exception.code, "IPC_TIMEOUT")
+                self.assertIsNone(player.state()["flip_h"])
+                self.assertIsNone(player._hwdec)
+                send.reset_mock(side_effect=True)
+                player.set_flip_h(requested)
+                self.assertEqual(send.call_args_list[:2], [
+                    mock.call(["set_property", "vf", ""]),
+                    mock.call(["set_property", "hwdec", "auto-safe"]),
+                ])
+                self.assertEqual((player._flip_h, player._hwdec),
+                                 (requested, "auto-copy" if requested else "auto-safe"))
+
+    def test_flip_restore_failure_can_be_retried_without_clearing_the_filter_twice(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        rejected = MpvPlayerError("Decoder busy.", code="IPC_ERROR")
+        with mock.patch.object(player, "send_command", side_effect=[None, None, None, rejected, None]) as send:
+            player.set_flip_h(True)
+            with self.assertRaises(MpvPlayerError):
+                player.set_flip_h(False)
+            self.assertFalse(player.state()["flip_h"])
+            player.set_flip_h(False)
+            self.assertEqual(send.call_args_list[-3:], [
+                mock.call(["set_property", "vf", ""]),
+                mock.call(["set_property", "hwdec", "auto-safe"]),
+                mock.call(["set_property", "hwdec", "auto-safe"]),
+            ])
+
     def test_flip_filter_is_opt_in_and_cleared_on_stop_or_replacement(self):
         media = self.base / "movie.mkv"
         media.touch()
@@ -2026,9 +2152,11 @@ class PlayerTests(unittest.TestCase):
         player.load(media)
 
         def filters():
-            return [cmd[2] for message in self.ipcs[0].commands
-                    if (cmd := message["command"])[:2] == ["set_property", "vf"]]
+            return [cmd[1:] for message in self.ipcs[0].commands
+                    if (cmd := message["command"])[0] == "set_property" and cmd[1] in ("vf", "hwdec")]
 
+        enable = [["hwdec", "auto-copy"], ["vf", "hflip"]]
+        cycle = [*enable, ["vf", ""], ["hwdec", "auto-safe"]]
         player.load(media, flip_h=False)
         player.stop()
         self.assertEqual(filters(), [])
@@ -2042,19 +2170,19 @@ class PlayerTests(unittest.TestCase):
             self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
         self.assertEqual(len(self.ipcs[0].commands), before)
         player.load(media, flip_h=True)
-        self.assertEqual(filters(), ["hflip"])
+        self.assertEqual(filters(), enable)
         player.load(media)
-        self.assertEqual(filters(), ["hflip", ""])
+        self.assertEqual(filters(), cycle)
         player.set_flip_h(True)
         player.set_flip_h(False)
-        self.assertEqual(filters(), ["hflip", ""] * 2)
+        self.assertEqual(filters(), cycle * 2)
         player.set_flip_h(True)
         player.load(media, flip_h=False)
-        self.assertEqual(filters(), ["hflip", ""] * 3)
+        self.assertEqual(filters(), cycle * 3)
         player.load(media, flip_h=True)
         player.stop()
         player.load(media)
-        self.assertEqual(filters(), ["hflip", ""] * 4)
+        self.assertEqual(filters(), cycle * 4)
 
     def test_picture_load_live_fit_changes_and_stop(self):
         media = self.base / "movie.mkv"

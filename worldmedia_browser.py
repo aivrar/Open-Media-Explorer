@@ -18,6 +18,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import worldmedia_window_state as window_state
 from worldmedia_browser_store import (
     clean_text,
     is_blocked_ad_request,
@@ -37,6 +38,11 @@ class WebViewFullscreenWindow:
     def __init__(self):
         self._owners = set()
         self._restore = None
+        self.on_restored = None
+
+    def is_fullscreen(self) -> bool:
+        # Keep the guard set during synchronous Move/Resize events on exit.
+        return self._restore is not None
 
     def set_on_ui(self, form, owner, active):
         if active:
@@ -48,7 +54,12 @@ class WebViewFullscreenWindow:
         else:
             self._owners.discard(owner)
             if not self._owners and self._restore is not None:
+                # Keep the guard through synchronous resize events and, if
+                # restoration fails, through any subsequent close or retry.
                 self._exit_on_ui(form)
+                self._restore = None
+                if form is not None and self.on_restored is not None:
+                    self.on_restored()
 
     def _enter_on_ui(self, form):
         from System.Windows.Forms import FormBorderStyle, FormWindowState, Screen
@@ -56,7 +67,7 @@ class WebViewFullscreenWindow:
         screen = Screen.FromControl(form)
         state = form.WindowState
         bounds = form.Bounds if state == FormWindowState.Normal else form.RestoreBounds
-        self._restore = state, form.FormBorderStyle, bounds, getattr(screen, "DeviceName", None)
+        self._restore = state, form.FormBorderStyle, bounds
         form.SuspendLayout()
         try:
             form.WindowState = FormWindowState.Normal
@@ -66,29 +77,24 @@ class WebViewFullscreenWindow:
             form.ResumeLayout()
 
     def _exit_on_ui(self, form):
-        state, style, bounds, device = self._restore
-        self._restore = None
+        state, style, bounds = self._restore
         if form is None:
             return
-        from System.Drawing import Rectangle
+        from System.Drawing import Rectangle, Size
         from System.Windows.Forms import FormWindowState, Screen
 
-        screen = Screen.FromRectangle(bounds)
-        area = screen.WorkingArea
-        intersects = area.IntersectsWith(bounds)
-        if not intersects or (device and device != screen.DeviceName):
-            width, height = min(bounds.Width, area.Width), min(bounds.Height, area.Height)
-            if intersects:
-                x = min(max(bounds.X, area.X), area.X + area.Width - width)
-                y = min(max(bounds.Y, area.Y), area.Y + area.Height - height)
-            else:
-                x, y = area.X + (area.Width - width) // 2, area.Y + (area.Height - height) // 2
-            bounds = Rectangle(x, y, width, height)
+        # A taskbar, resolution or DPI change can shrink the same monitor.
+        area = window_state.rectangle_tuple(Screen.FromRectangle(bounds).WorkingArea)
+        placement = window_state.resolve_window_bounds(
+            window_state.state_from_bounds(bounds, maximized=False), [], area,
+            scale=window_state.dpi_scale(form),
+        )
         form.SuspendLayout()
         try:
             form.WindowState = FormWindowState.Normal
             form.FormBorderStyle = style
-            form.Bounds = bounds
+            form.MinimumSize = Size(*placement.min_size)
+            form.Bounds = Rectangle(placement.x, placement.y, placement.width, placement.height)
             form.WindowState = state
         finally:
             form.ResumeLayout()

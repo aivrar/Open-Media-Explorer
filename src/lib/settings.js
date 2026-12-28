@@ -64,7 +64,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.107';
+const VERSION = '0.2.108';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -561,7 +561,7 @@ function buildModal() {
           <div class="row">
             <div>
               <label for="settings-skip-buttons">10-second skip buttons in player bar</label>
-              <span class="description" id="settings-skip-buttons-hint">Show -10s and +10s jump buttons beside Play and Stop for seekable audio, video, and Browser media.</span>
+              <span class="description" id="settings-skip-buttons-hint">Show -10s and +10s together after Stop for seekable audio, video, and Browser media.</span>
             </div>
             <input id="settings-skip-buttons" type="checkbox" class="switch" data-field="showSkipButtons" aria-describedby="settings-skip-buttons-hint" />
           </div>

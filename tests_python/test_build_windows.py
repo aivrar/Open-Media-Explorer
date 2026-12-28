@@ -12,13 +12,13 @@ import build_single_exe
 
 
 class PortableBuildTests(unittest.TestCase):
-    def test_portable_launcher_has_both_shader_modules_alongside_it(self) -> None:
+    def test_portable_launcher_includes_shader_and_window_state_modules(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             runtime = root / "python.zip"
             with zipfile.ZipFile(runtime, "w") as bundle:
                 bundle.writestr("pythonw.exe", b"launcher")
-            module_names = ("worldmedia_shaders.py", "worldmedia_shaders_packs.py")
+            module_names = ("worldmedia_shaders.py", "worldmedia_shaders_packs.py", "worldmedia_window_state.py")
             for name in module_names:
                 (root / name).write_bytes((build_windows.ROOT / name).read_bytes())
             frontend, scripts, assets = [root / name for name in ("frontend", "scripts", "assets")]

@@ -306,6 +306,7 @@ export function createPlayerUi(ctx) {
       waveform: $('player-waveform'),
       waveformHoverCard,
       flip:     $('player-flip'),
+      fullscreenFlip: $('video-flip-btn'),
       time:     $('player-time'),
       dur,
       vol:      $('player-volume'),

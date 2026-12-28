@@ -6,7 +6,7 @@ import { createPlayerDom, FakeElement } from './helpers/fake-dom.js';
 import { lockComputerMediaNow, markComputerMediaUnlocked } from '../src/lib/computer-lock.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
 import { refreshMpvStatus, resetMpvClientForTests } from '../src/lib/mpv-client.js';
-import { getState, normalizeSettings, saveSettings } from '../src/lib/state.js';
+import { getState, normalizeSettings, saveSettings, setMode } from '../src/lib/state.js';
 import {
   browserAction, cancelPendingBrowserSeek, fetchBrowserState, getBrowserState, getBrowserTimeline,
   seekBrowserMedia, setBrowserVideoFlip, subscribeBrowserState,
@@ -31,13 +31,17 @@ test('Playback controls default to visible and only explicit false hides them', 
   }
 });
 
-test('skip buttons flank transport and flip follows the meter in seekable and live grids', async () => {
+test('skip buttons stay together after Stop and flip follows the meter in seekable and live grids', async () => {
   const html = await read('src/index.html');
   const css = await read('src/styles/base.css');
-  assert.match(html, /id="player-skip-back"[^>]*aria-label="Back 10 seconds"[^>]* hidden>\s*<svg width="20" height="20"[^]*?>10<\/text>\s*<\/svg>\s*<\/button>\s*<button id="player-play"/);
-  assert.match(html, /id="player-stop"[^]*?<\/button>\s*<button id="player-skip-forward"[^>]*aria-label="Forward 10 seconds"[^>]* hidden>\s*<svg width="20" height="20"[^]*?>10<\/text>\s*<\/svg>\s*<\/button>\s*<button id="player-next-broken"/);
+  const controls = html.split('<div class="player-controls">')[1].split('</div>')[0];
+  assert.deepEqual([...controls.matchAll(/<button id="player-([^"]+)"/g)].slice(0, 7).map(m => m[1]),
+    ['play', 'stop', 'skip-back', 'skip-forward', 'next-broken', 'previous-part', 'next-part']);
+  assert.match(controls, /id="player-skip-back"[^>]*aria-label="Back 10 seconds"[^>]* hidden>\s*<svg width="20" height="20"[^]*?>10<\/text>\s*<\/svg>\s*<\/button>\s*<button id="player-skip-forward"[^>]*aria-label="Forward 10 seconds"[^>]* hidden>\s*<svg width="20" height="20"[^]*?>10<\/text>\s*<\/svg>\s*<\/button>\s*<button id="player-next-broken"/);
   assert.match(html, /id="player-meter"[^]*?<\/div>\s*<button id="player-flip"[^>]*aria-pressed="false"[^>]* hidden>\s*<svg width="18" height="18"[^]*?<\/button>\s*<span id="player-time"/);
-  assert.match(css, /#video-el\.is-flipped-x\s*\{\s*scale: -1 1;/);
+  assert.match(css, /#video-el\.is-flipped-x\s*\{\s*transform: scaleX\(-1\);\s*transform-origin: center;/);
+  assert.match(html, /id="video-flip-btn" class="video-flip-btn" type="button" hidden aria-pressed="false"/);
+  assert.match(css, /#video-dock:fullscreen \.video-flip-btn \{ right: 44px; opacity: 1; \}/);
   assert.match(css, /\.player-skip-btn\s*\{\s*width: 34px; height: 38px; flex: none;/);
   assert.match(css, /\.player-flip-btn\[aria-pressed="true"\]\s*\{\s*color: var\(--accent\)/);
   assert.match(css, /\.player-progress:has\(> #player-flip:not\(\[hidden\]\)\)\s*\{\s*grid-template-columns: auto auto auto minmax\(96px, 1fr\) auto;/);
@@ -95,12 +99,12 @@ test('wide waveform removes empty progress tracks in full, compact, measuring an
   const hidden = ':has(#player-flip[hidden])';
   const empty = ':is(:has(#player-meter[hidden]), [data-fit="meter"]';
   const compact = '[data-fit="time"], [data-fit="record"], [data-fit="eq"]';
-  const collapse = ' grid-template-areas: "meta controls actions volume"; & .player-progress { display: none; }';
+  const collapse = ' grid-template-areas: "controls meta actions volume"; & .player-progress { display: none; }';
   assert.ok(css.includes(bar + ':not(.is-capture-only):not([data-measuring]):not([data-fit="stack"])'
-    + hidden + empty + ', ' + compact + ') { grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto;' + collapse));
+    + hidden + empty + ', ' + compact + ') { grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto;' + collapse));
   assert.ok(css.includes(bar + '[data-measuring]:is(' + compact + ')' + hidden + ', '
     + bar + '[data-measuring]:not(.is-capture-only):not([data-fit="stack"])' + hidden + empty
-    + ') { grid-template-columns: var(--player-meta-min) repeat(3, max-content);' + collapse));
+    + ') { grid-template-columns: max-content var(--player-meta-min) repeat(2, max-content);' + collapse));
   assert.ok(css.includes(bar + '[data-fit="stack"]' + hidden + ' { grid-template-columns: minmax(0, 1fr) auto;'
     + ' grid-template-areas: "primary primary" "actions volume"; & .player-progress { display: none; }'));
 });
@@ -539,6 +543,8 @@ test('Browser recognizes a live video backed only by srcObject', async () => {
 });
 
 test('unseekable MPV rejects keyboard, direct, delta and scrub seeks without moving the timeline', async t => {
+  // A preceding player test can leave its DOM bridge installed in shared runs.
+  resetMpvPlaybackForTests();
   t.after(resetMpvPlaybackForTests);
   const commands = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
@@ -586,6 +592,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
   const back = button('player-skip-back');
   const forward = button('player-skip-forward');
   const flip = button('player-flip');
+  const fullscreenFlip = button('video-flip-btn');
   const click = el => el.dispatchEvent(new Event('click'));
   const video = elements['video-el'];
   const dock = document.register(new FakeElement('video-dock'));
@@ -600,6 +607,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
   const firstLoad = Promise.withResolvers();
   const statusReady = Promise.withResolvers();
   let rejectFlip = false;
+  let flipGate;
   let seekable = true;
   let delayedSeeks;
   let adjustedPosition;
@@ -620,6 +628,9 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
       await statusReady.promise;
       return ok({ state: 'ready', embedded_supported: true });
     }
+    if (path === '/api/v1/computer/play') {
+      return ok({ kind: 'video', duration: 60, url: '/api/v1/computer/media/' + JSON.parse(options.body).id });
+    }
     if (path === '/api/v1/mpv/player/load') {
       loads.push(JSON.parse(options.body));
       await firstLoad.promise;
@@ -630,12 +641,18 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
       const body = JSON.parse(options.body);
       controls.push(body);
       if (body.action === 'flip_h') {
+        if (flipGate) await flipGate.promise;
         if (rejectFlip) throw new Error('MPV rejected filter');
         return ok({ flip_h: body.flipped });
       }
       return ok({});
     }
     if (path.endsWith('/media/register')) return ok({ media_id: 'test_media_1234567890', relay_url: '/api/v1/media/test_media_1234567890' });
+    if (path === '/api/v1/media/test_media_1234567890') {
+      return new Response('#EXTM3U\n#EXT-X-TARGETDURATION:6\n', {
+        headers: { 'Content-Type': 'application/vnd.apple.mpegurl' },
+      });
+    }
     if (path === '/api/v1/browser/action') {
       const body = JSON.parse(options.body);
       actions.push(body);
@@ -655,7 +672,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     return ok({});
   });
   const player = await import('../src/lib/player.js');
-  player.initPlayer();
+  player.initPlayer({ loadHls: async () => null });
   t.after(async () => {
     cancelPendingBrowserSeek();
     await browserAction({ action: 'bounds' }, async () => ({
@@ -768,6 +785,63 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
   const play = type => player.playItem({
     id: 'test:' + type, source: 'internet-archive', title: type, type, stream_kind: type,
     stream_url: 'https://media.example/test.' + (type === 'video' ? 'mp4' : 'mp3'),
+  });
+  const playTv = async () => {
+    video.canPlayType = () => 'maybe';
+    await player.playItem({ id: 'iptv-org:test', source: 'iptv-org', title: 'Live TV', type: 'tv',
+      _extra: { streamCandidates: [] },
+      delivery: 'live', stream_kind: 'hls', stream_url: 'https://media.example/live.m3u8' });
+    assert.equal(video.paused, false);
+    Object.assign(video, { duration: Infinity, videoWidth: 1280, videoHeight: 720, readyState: 2 });
+    video.emit('loadedmetadata');
+    video.emit('loadeddata');
+    checkSkip(false);
+    assert.equal(flip.hidden, false);
+    assert.equal(video.hidden, false);
+    assert.ok(elements['player-seek'].classList.contains('is-live'));
+  };
+  const checkHtmlFlip = active => {
+    assert.equal(video.classList.contains('is-flipped-x'), active);
+    assert.equal(video.controls, !active);
+    assert.equal(flip.getAttribute('aria-pressed'), String(active));
+  };
+  await t.test('live IPTV mirrors independently of Browser, seekability, mode and dock fullscreen', async () => {
+    const mode = getState().mode;
+    setMode('library');
+    await playTv();
+    checkHtmlFlip(false);
+    click(flip);
+    checkHtmlFlip(true);
+    assert.equal(fullscreenFlip.hidden, true);
+    setMode('tuner');
+    video.classList.add('video-fit-fill');
+    video.emit('resize');
+    checkHtmlFlip(true);
+    document.fullscreenElement = dock;
+    documentEvents.dispatchEvent(new Event('fullscreenchange'));
+    assert.equal(fullscreenFlip.hidden, false);
+    assert.equal(fullscreenFlip.getAttribute('aria-pressed'), 'true');
+    saveSettings({ showVideoFlipButton: false });
+    assert.equal(fullscreenFlip.hidden, true);
+    saveSettings({ showVideoFlipButton: true });
+    assert.equal(fullscreenFlip.hidden, false);
+    click(fullscreenFlip);
+    checkHtmlFlip(false);
+    click(fullscreenFlip);
+    video.emit('loadedmetadata');
+    checkHtmlFlip(true);
+    assert.ok(video.classList.contains('video-fit-fill'));
+    document.fullscreenElement = null;
+    documentEvents.dispatchEvent(new Event('fullscreenchange'));
+    assert.equal(fullscreenFlip.hidden, true);
+    setMode('now-playing');
+    checkHtmlFlip(true);
+    assert.equal(controls.length, 0);
+    video.classList.remove('video-fit-fill');
+    player.stop();
+    checkHtmlFlip(false);
+    setMode(mode);
+    Object.assign(video, { duration: NaN, videoWidth: 0, videoHeight: 0, readyState: 0 });
   });
   await play('video');
   checkSkip(false);
@@ -967,6 +1041,49 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     await settle();
     assert.equal(getMpvSnapshot().flip_h, false);
     assert.equal(flip.getAttribute('aria-pressed'), 'false');
+  });
+  await t.test('MPV and IPTV transfer flip intent without leaking native replies or placeholder styles', async () => {
+    rejectFlip = false;
+    flipGate = Promise.withResolvers();
+    click(flip);
+    await settle();
+    assert.equal(video.classList.contains('is-flipped-x'), false);
+    await playTv();
+    checkHtmlFlip(true);
+    assert.equal(elements.app.classList.contains('is-mpv'), false);
+    click(flip);
+    flipGate.resolve();
+    flipGate = null;
+    await settle();
+    checkHtmlFlip(false);
+    click(flip);
+    await player.playItem(movie('e'));
+    assert.equal(loads.at(-1).flip_h, true);
+    assert.equal(flip.getAttribute('aria-pressed'), 'true');
+    assert.equal(video.classList.contains('is-flipped-x'), false);
+    assert.equal(video.controls, true);
+    await playTv();
+    checkHtmlFlip(true);
+    click(flip);
+    checkHtmlFlip(false);
+  });
+  await t.test('HTML5 PC video flips on the reused IPTV element with MPV disabled', async () => {
+    const before = loads.length;
+    saveSettings({ useMpvForLocalVideo: false });
+    try {
+      await player.playItem(movie('f'));
+      assert.match(video.src, /computer\/media\/f{24}/);
+      assert.equal(loads.length, before);
+      click(flip);
+      video.emit('loadedmetadata');
+      checkHtmlFlip(true);
+      await playTv();
+      checkHtmlFlip(true);
+      click(flip);
+      checkHtmlFlip(false);
+    } finally {
+      saveSettings({ useMpvForLocalVideo: true });
+    }
   });
   seekable = false;
   await player.playItem(movie('d'));

@@ -871,8 +871,8 @@ html, body {
   --player-meta-min: 160px;
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(var(--player-meta-min), 1.4fr) auto auto minmax(max-content, 1fr) auto;
-  grid-template-areas: "meta controls actions progress volume";
+  grid-template-columns: auto minmax(var(--player-meta-min), 1.4fr) auto minmax(max-content, 1fr) auto;
+  grid-template-areas: "controls meta actions progress volume";
   grid-template-rows: minmax(56px, auto);
   align-items: center;
   gap: 0 8px;
@@ -1799,7 +1799,11 @@ html, body {
 .video-dock video.video-fit-zoom-125 { object-view-box: inset(10%); }
 .video-dock video.video-fit-zoom-133 { object-view-box: inset(12.40602%); }
 
-#video-el.is-flipped-x { scale: -1 1; }
+/* Mirror the picture alone. The dock, captions and controls stay upright. */
+#video-el.is-flipped-x {
+  transform: scaleX(-1);
+  transform-origin: center;
+}
 
 .video-flip-cues {
   position: absolute;
@@ -1884,6 +1888,7 @@ html, body {
 .video-size-btn[aria-pressed="true"] .icon-smaller { display: block; }
 .video-dock video[hidden] ~ .video-size-btn { display: none; }
 /* Full screen and Commercial sit beside the size button, over the veil. */
+.video-flip-btn,
 .video-dock-pos-btn,
 .video-fullscreen-btn,
 .video-commercial-btn {
@@ -1925,6 +1930,10 @@ html, body {
 #video-dock:fullscreen .video-size-btn { display: none; }
 #video-dock:fullscreen .video-fullscreen-btn { right: 8px; opacity: 1; }
 #video-dock:fullscreen .video-commercial-btn { right: 44px; }
+.video-flip-btn[hidden], #video-dock:not(:fullscreen) .video-flip-btn { display: none; }
+#video-dock:fullscreen .video-flip-btn { right: 44px; opacity: 1; }
+#video-dock:fullscreen .video-commercial-btn:not([hidden]) ~ .video-flip-btn { right: 80px; }
+.video-flip-btn[aria-pressed="true"] { color: var(--accent-contrast); background: var(--accent); }
 /* Reveal on hover, focus, touch, or while Commercial dim is active. */
 .video-dock:hover :is(.video-fullscreen-btn, .video-commercial-btn),
 :is(.video-fullscreen-btn, .video-commercial-btn):focus-visible,
@@ -2312,7 +2321,7 @@ button.duration-toggle:focus-visible {
 .player-seek.is-no-length, .player-time.is-no-length { visibility: hidden; }
 .player-progress:has(#player-seek.is-no-length) > #player-waveform { visibility: hidden; }
 .player-bar:not(.is-capture-only):has(:where(#player-seek.is-live)) {
-  grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto auto;
+  grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto auto;
 }
 .player-time { flex: none; }
 .player-progress:has(#player-seek.is-live) { grid-template-columns: auto auto; }
@@ -3491,8 +3500,8 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 
 /* With no live progress controls, remove that grid track and its gap. */
 .player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(:where(#player-flip[hidden])) {
-  grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto;
-  grid-template-areas: "meta controls actions volume";
+  grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto;
+  grid-template-areas: "controls meta actions volume";
 }
 .player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) .player-progress:has(> #player-flip[hidden]) { display: none; }
 
@@ -3500,10 +3509,10 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
    buttons. Only the title track needs an explicit measuring width. */
 #player-bar[data-measuring] {
   width: max-content;
-  grid-template-columns: var(--player-meta-min) repeat(4, max-content);
+  grid-template-columns: max-content var(--player-meta-min) repeat(3, max-content);
 }
 #player-bar[data-measuring]:has(#player-seek.is-live):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(#player-flip[hidden]) {
-  grid-template-columns: var(--player-meta-min) repeat(3, max-content);
+  grid-template-columns: max-content var(--player-meta-min) repeat(2, max-content);
 }
 #app.has-player:has(.player-bar[data-fit="stack"]),
 #app.has-player:has(.player-bar[data-fit="stack"]) + #modal-host { --player-h: 120px; }

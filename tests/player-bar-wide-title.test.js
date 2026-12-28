@@ -119,12 +119,12 @@ test('Computer track buttons compact before other footer controls', async (t) =>
 
 test('one-row measurement uses the visible buttons, gaps and title floor', async () => {
   const css = await read('src/styles/base.css');
-  assert.match(css, /#player-bar\[data-measuring\] \{\s*width: max-content;\s*grid-template-columns: var\(--player-meta-min\) repeat\(4, max-content\)/);
-  assert.match(css, /grid-template-columns: minmax\(var\(--player-meta-min\), 1\.4fr\) auto auto minmax\(max-content, 1fr\) auto/);
+  assert.match(css, /#player-bar\[data-measuring\] \{\s*width: max-content;\s*grid-template-columns: max-content var\(--player-meta-min\) repeat\(3, max-content\)/);
+  assert.match(css, /grid-template-columns: auto minmax\(var\(--player-meta-min\), 1\.4fr\) auto minmax\(max-content, 1fr\) auto/);
   assert.match(css, /\.player-bar \{\s*--player-meta-min: 160px;/);
   assert.match(css, /\.player-bar:has\(\.player-fav-cat:not\(\[hidden\]\)\):not\(:has\(\.player-resume-actions:not\(\[hidden\]\)\)\) \{\s*--player-meta-min: 200px;/);
-  assert.match(css, /grid-template-columns: minmax\(var\(--player-meta-min\), 1fr\) auto auto auto;/);
-  assert.match(css, /grid-template-columns: var\(--player-meta-min\) repeat\(3, max-content\);/);
+  assert.match(css, /grid-template-columns: auto minmax\(var\(--player-meta-min\), 1fr\) auto auto;/);
+  assert.match(css, /grid-template-columns: max-content var\(--player-meta-min\) repeat\(2, max-content\);/);
   assert.match(css, /\.player-picture \{\s*width: 68px;/);
   assert.match(css, /\.player-volume > \.volume-stepper \{ width: 30px;/);
   assert.match(css, /\.player-picture-slot\[inert\] \{ display: none;/);
@@ -166,7 +166,7 @@ test('the same footer groups fill the one-row and stacked layouts', async () => 
   }
   assert.deepEqual(stack, [bar]);
   assert.deepEqual(bar.children.map(n => n.className), ['player-primary', 'player-actions', 'player-progress', 'player-volume']);
-  assert.deepEqual(bar.children[0].children.map(n => n.className), ['player-meta', 'player-controls']);
+  assert.deepEqual(bar.children[0].children.map(n => n.className), ['player-controls', 'player-meta']);
 });
 
 test('Clear cache keeps its full label in Settings', async () => {

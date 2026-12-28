@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.108 - 2026-12-27
+
+Fixed horizontal video flip (`⇄`) in both PC (native MPV) and TV (HTML5/IPTV) modes, added persistent window size/position/maximized memory with DPI-aware small-laptop clamping, and grouped the `-10s` and `+10s` skip buttons side-by-side (Issue #11).
+
+### Horizontal Video Flip (MPV & IPTV), Persistent Window Placement & Adjacent Skip Buttons (Issue #11)
+- **Horizontal video flip in PC (MPV) & TV (IPTV/HTML5) mode (`worldmedia_mpv_player.py`, `src/lib/player.js`, `src/lib/player-ui.js`, `src/lib/video-veil.js`, `src/styles/base.css`, `src/index.html`, `tests/v0299-flip-and-skip.test.js`, `tests_python/test_mpv.py`):** Fixed `vf=hflip` being ignored on Windows zero-copy hardware-decoded MPV surfaces (`--hwdec=auto-safe`) by switching MPV to `auto-copy` (falling back to software `no` on filter rejection), reconciling `vf`/`hwdec` after ambiguous IPC timeouts with forced cleanup/restart if unreadable, and restoring `auto-safe` when unflipped or stopped. Added a fullscreen flip button inside `#video-dock:fullscreen`, unified `syncVideoFlipSurface()` across mode/fullscreen/metadata/transition changes, fixed `hasLocalVideo()` during fade-out, and mirrored `video-veil.js` transition frames.
+- **Persistent window size, position & maximized state (`worldmedia_window_state.py`, `worldmedia_native.py`, `worldmedia_browser.py`, `tests_python/test_window_state.py`, `tests_python/test_browser_tab.py`, `tests_python/test_build_single_exe.py`, `tests_python/test_build_windows.py`):** Added atomic local-only window placement persistence (`<state_dir>/window-state.json`) capturing valid normal/maximized bounds immediately on bind and across move/resize/fullscreen-exit events (flushing the last valid placement on close even if minimized or fullscreen, and retaining the fullscreen guard on failed restoration), scaling default and minimum bounds by actual DPI (`GetDpiForWindow`) without double-scaling `pywebview`, and clamping startup and fullscreen-exit bounds against the current monitor's `WorkingArea` for smaller laptops and display changes.
+- **Adjacent `-10s` and `+10s` skip buttons (`src/index.html`, `src/styles/base.css`, `src/styles/wide-waveform.css`, `tests/contracts.test.js`, `tests/player-bar-start.test.js`, `tests/player-bar-wide-title.test.js`, `tests/v0299-flip-and-skip.test.js`):** Placed `-10s` and `+10s` directly side-by-side (`[Play] [Stop] [-10s] [+10s]`) ahead of the flexible title column so Play and Stop stay horizontally anchored across live and seekable playback.
+
 ## 0.2.107 - 2026-12-27
 
 Enabled Film Showcase on subfolder-only video folders (recursive per-folder Showcase) and added per-folder file view memory with ancestor inheritance (Discussion #9).

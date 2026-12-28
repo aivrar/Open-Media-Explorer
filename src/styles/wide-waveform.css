@@ -233,7 +233,7 @@
 
 /* ---- Deduplicate bottom player bar seekbar while wide waveform is active ---- */
 #app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):not([data-measuring]):not([data-fit="stack"]) {
-  grid-template-columns: minmax(160px, 1fr) auto auto auto auto;
+  grid-template-columns: auto minmax(160px, 1fr) auto auto auto;
 }
 #app[data-wide-waveform="true"] .player-progress {
   grid-template-columns: auto;
@@ -252,14 +252,14 @@
 }
 /* Remove the outer track as well as the empty progress controls. */
 #app[data-wide-waveform="true"] #player-bar:not(.is-capture-only):not([data-measuring]):not([data-fit="stack"]):has(#player-flip[hidden]):is(:has(#player-meter[hidden]), [data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
-  grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto;
-  grid-template-areas: "meta controls actions volume";
+  grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto;
+  grid-template-areas: "controls meta actions volume";
   & .player-progress { display: none; }
 }
 #app[data-wide-waveform="true"] #player-bar[data-measuring]:is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(#player-flip[hidden]),
 #app[data-wide-waveform="true"] #player-bar[data-measuring]:not(.is-capture-only):not([data-fit="stack"]):has(#player-flip[hidden]):is(:has(#player-meter[hidden]), [data-fit="meter"]) {
-  grid-template-columns: var(--player-meta-min) repeat(3, max-content);
-  grid-template-areas: "meta controls actions volume";
+  grid-template-columns: max-content var(--player-meta-min) repeat(2, max-content);
+  grid-template-areas: "controls meta actions volume";
   & .player-progress { display: none; }
 }
 #app[data-wide-waveform="true"] #player-bar[data-fit="stack"]:has(#player-flip[hidden]) {

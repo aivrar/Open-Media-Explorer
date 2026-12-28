@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.108 (2026-12-27)
+
+**Horizontal Video Flip Fix (MPV & IPTV), Remembered Window Size/Position & Adjacent `-10s` / `+10s` Skip Buttons (Issue #11):**
+Fixed horizontal video flip (`⇄`) doing nothing on Windows zero-copy hardware-decoded embedded MPV streams (`--hwdec=auto-safe`) by switching MPV automatically to copy-back (`auto-copy`), retrying with software decoding (`no`) if a filter is rejected, reconciling actual `vf`/`hwdec` properties after ambiguous IPC timeouts (forcing cleanup/restart if unreadable), and restoring `auto-safe` when unflipped or stopped. Hardened HTML5/IPTV video flip with a dedicated fullscreen flip button inside `#video-dock:fullscreen`, unified `syncVideoFlipSurface()` across transitions/fullscreen/metadata, fade-out fixes, and mirrored `video-veil.js` switching snapshots. Added atomic local-only window placement persistence (`<state_dir>/window-state.json`) remembering normal size, position, and maximized state across launches with DPI-aware (`GetDpiForWindow`) scaling, working-area clamping for smaller laptops and shrunk displays on startup and fullscreen exit, immediate placement capture across minimize/fullscreen/close, and safe guard retention on failed fullscreen restore. Grouped the optional `-10s` and `+10s` skip buttons directly side-by-side right after Play and Stop (`[Play] [Stop] [-10s] [+10s]`).
+[Release notes](../RELEASE_NOTES_0.2.108.md)
+
 ## v0.2.107 (2026-12-27)
 
 **Subfolder-Only Film Showcase Support & Per-Folder File View Memory (Discussion #9):**

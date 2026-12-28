@@ -1663,7 +1663,7 @@ class WiringTests(unittest.TestCase):
         from worldmedia_native import _bind_webview_fullscreen
 
         def rectangle(x, y, width, height):
-            return SimpleNamespace(X=x, Y=y, Width=width, Height=height, IntersectsWith=lambda _: True)
+            return SimpleNamespace(X=x, Y=y, Width=width, Height=height)
 
         screen = SimpleNamespace(Bounds=rectangle(-1920, 0, 1920, 1080),
                                  WorkingArea=rectangle(-1920, 40, 1920, 1040))
@@ -1671,7 +1671,7 @@ class WiringTests(unittest.TestCase):
         forms = SimpleNamespace(FormWindowState=SimpleNamespace(Normal="Normal"), Screen=screens,
                                 FormBorderStyle=SimpleNamespace(**{"None": "None"}))
         clr = {"System": SimpleNamespace(Action=lambda fn: fn), "System.Windows.Forms": forms,
-               "System.Drawing": SimpleNamespace(Rectangle=rectangle)}
+               "System.Drawing": SimpleNamespace(Rectangle=rectangle, Size=lambda w, h: (w, h))}
         normal = rectangle(-1500, 40, 1100, 700)
         for state in ("Normal", "Maximized"):
             with self.subTest(state=state):
@@ -1679,7 +1679,7 @@ class WiringTests(unittest.TestCase):
                 core = SimpleNamespace(ContainsFullScreenElementChanged=EventHook())
                 form = SimpleNamespace(IsDisposed=False, Disposing=False, IsHandleCreated=True,
                                        BeginInvoke=posted.append, SuspendLayout=mock.Mock(), ResumeLayout=mock.Mock(),
-                                       FormBorderStyle="Sizable", WindowState=state, RestoreBounds=normal,
+                                       FormBorderStyle="Sizable", WindowState=state, RestoreBounds=normal, DeviceDpi=96,
                                        Bounds=normal if state == "Normal" else screen.WorkingArea)
                 self.enterContext(mock.patch.dict("sys.modules", clr))
                 _bind_webview_fullscreen(form, core)
@@ -1713,11 +1713,12 @@ class WiringTests(unittest.TestCase):
                 changed(core, None)
                 posted.pop()()
                 core.ContainsFullScreenElement = False
-                with mock.patch.object(screen.WorkingArea, 'IntersectsWith', return_value=False):
+                with mock.patch.object(screen, "WorkingArea", rectangle(0, 40, 1920, 1040)):
                     changed(core, None)
                     posted.pop()()
                 self.assertEqual((form.Bounds.X, form.Bounds.Y, form.Bounds.Width, form.Bounds.Height),
-                                 (-1510, 210, 1100, 700))
+                                 (410, 210, 1100, 700))
+                self.assertEqual(form.MinimumSize, (980, 660))
                 self.assertEqual(form.WindowState, state)
 
     def test_server_registers_mpv_and_imports_it_for_packaging(self) -> None:
