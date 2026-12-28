@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.3.0 (2026-12-28)
+
+**Foobar2000-Style `Edit Layout` / `Lock Layout` Mode, Dedicated Media Tabs, Film Showcase Genres Fix & Major Core Modularization (Discussion #9):**
+Introduced an optional, lazy-loaded **Edit Layout / Lock Layout** mode (right-click the tab bar, **Settings → Appearance → `Edit Layout…`**, or `Ctrl+Shift+L`) keeping 100% of Open Media Explorer's default UI and visual identity intact out of the box while letting users choose from 5 starter presets (**Default Explorer**, **Media Center**, **Movies & Music**, **Radio & TV**, **Minimal Player**), add/remove/reorder 5 dedicated top-level tabs (**`Movies`**, **`Music`**, **`Audiobooks`**, **`Radio`**, **`TV`**) with independent per-surface navigation/search/filter/scroll snapshots, hide optional toolbar and view-layout clutter when locked, and keep `Locate playing`, Tuner local bands/favorites, hidden-Library/hidden-Browser visits, profile backups, and Media Pack exclusions working seamlessly. Fixed the **Film Showcase** Genres tab far-right alignment bug (`grid-template-columns: minmax(0, 1fr)`, `min-width: 0`, `white-space: nowrap`, horizontal wheel scrolling, and automatic scroll reset). Modularized `src/lib/player.js`, `src/lib/settings.js`, `src/modes/now-playing.js`, `src/modes/library/render.js`, `src/modes/computer.js`, `src/modes/computer-browse.js`, `src/styles/base.css`, `src/styles/computer.css`, and `worldmedia_catalog.py` (3,143 → 443 lines), and optimized cold startup with lazy `defusedxml` imports, faster `unblock_bundled_assemblies()` scanning, and idle-deferred local-library hydration.
+[Release notes](../RELEASE_NOTES_0.3.0.md)
+
 ## v0.2.108 (2026-12-27)
 
 **Horizontal Video Flip Fix (MPV & IPTV), Remembered Window Size/Position & Adjacent `-10s` / `+10s` Skip Buttons (Issue #11):**

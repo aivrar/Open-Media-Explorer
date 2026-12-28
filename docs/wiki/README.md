@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.108. Learn to install the app, browse ten public sources,
+It covers version 0.3.0. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,24 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.108
+## New in 0.2.16 to 0.3.0
+
+- **Foobar2000-Style `Edit Layout` / `Lock Layout`, Dedicated Media Tabs, Film Showcase Genres Fix & Core Modularization (v0.3.0):**
+  Added an optional **Edit Layout / Lock Layout** workflow (open via right-clicking
+  the top tab bar, **Settings → Appearance → `Edit Layout…`**, or `Ctrl+Shift+L`,
+  and lock cleanly via **`Lock layout`** or `Esc`). Existing profiles stay 100%
+  identical out of the box, while users who want a tailored setup can pick from
+  5 presets (**Default Explorer**, **Media Center**, **Movies & Music**, **Radio &
+  TV**, **Minimal Player**), add/remove/reorder dedicated top-level **`Movies`**,
+  **`Music`**, **`Audiobooks`**, **`Radio`**, and **`TV`** tabs (each keeping
+  independent navigation, search, filter, and scroll state), and hide optional
+  view-layout/toolbar clutter when locked. Fixed the **Film Showcase** Genres tab
+  far-right alignment bug (adding horizontal mouse-wheel scrolling and automatic
+  scroll reset to `All`), broke down the largest frontend JS/CSS and Python
+  catalog monoliths (`player.js`, `settings.js`, `now-playing.js`, `computer.js`,
+  `computer-browse.js`, `library/render.js`, `base.css`, `computer.css`,
+  `worldmedia_catalog.py`), and optimized cold startup with lazy XML loading and
+  idle-deferred non-active local-library hydration.
 
 - **Horizontal Video Flip (MPV & IPTV), Remembered Window Placement & Adjacent `-10s` / `+10s` Skip Buttons (v0.2.108):**
   Fixed horizontal video flip (`⇄`) on local **PC** videos playing in embedded

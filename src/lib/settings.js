@@ -27,7 +27,7 @@ export {
   openProcessorAbout,
 } from './settings/processor.js';
 
-const VERSION = '0.2.108';
+const VERSION = '0.3.0';
 
 // Both the About panel and direct callers use the same release fallback.
 export function bindUpdateCheck(options) {
