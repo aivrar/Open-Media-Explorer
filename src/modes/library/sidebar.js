@@ -11,7 +11,7 @@
  */
 
 import { SOURCES, SOURCE_IDS, getSourceLabel } from '../../lib/sources.js';
-import { getState } from '../../lib/state.js';
+import { emit, getState } from '../../lib/state.js';
 import { el } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
@@ -154,6 +154,7 @@ export function syncSidebarSources(enabledSources, list = ui.sidebar?.querySelec
 
 export function selectSource(sourceId) {
   if (view.lockedSource && sourceId !== view.lockedSource) return;
+  if (sourceId === 'favorites') emit('computer-library-needed');
   view.locatedStation = null;
   const sourceOff = getState().settings.enabledSources[sourceId] === false;
   if (view.activeSource !== sourceId) resetFavoriteReorder();

@@ -235,8 +235,12 @@ function setMode(mode, options) {
   }
   if (pending && typeof pending.finally === 'function') pending.finally(releaseHandoff);
   else releaseHandoff();
-  // Library search and Favorites share Computer's snapshot even with its tab hidden.
-  if (mode !== 'computer' && host.dataset.surface !== 'computer-surface') void computerLibrary.ensureComputerLibrary();
+  // Local surfaces open their own session. On later departures they may
+  // have cancelled an in-flight snapshot, so resume it immediately.
+  if (mode !== 'computer' && host.dataset.surface !== 'computer-surface') {
+    if (modeGeneration === 1) deferComputerLibrary();
+    else void computerLibrary.ensureComputerLibrary();
+  }
 }
 
 // A playlist file dropped anywhere on the window goes to Library > My
@@ -308,12 +312,33 @@ const PREFETCH_TABS = [
   ['about', renderAbout.prefetch],
 ];
 
-function whenIdle(fn) {
+function whenIdle(fn, { timeout = 5000, fallback = 1500 } = {}) {
   if (typeof globalThis.requestIdleCallback === 'function') {
-    globalThis.requestIdleCallback(fn, { timeout: 5000 });
-  } else {
-    setTimeout(fn, 1500);
+    const id = globalThis.requestIdleCallback(fn, { timeout });
+    return () => globalThis.cancelIdleCallback?.(id);
   }
+  const timer = setTimeout(fn, fallback);
+  return () => clearTimeout(timer);
+}
+
+// Let the first non-local view paint. A search or a visit to Favorites
+// needs the snapshot now, and a tab change takes over loading it altogether.
+export function deferComputerLibrary() {
+  let pending = true;
+  const cancel = () => {
+    pending = false;
+    cancelIdle();
+    offDemand();
+    offMode();
+  };
+  const load = () => {
+    if (!pending) return;
+    cancel();
+    void computerLibrary.ensureComputerLibrary();
+  };
+  const offDemand = subscribe('computer-library-needed', load);
+  const offMode = subscribe('mode-change', cancel);
+  const cancelIdle = whenIdle(load, { timeout: 1500, fallback: 250 });
 }
 
 function prefetchTabs() {

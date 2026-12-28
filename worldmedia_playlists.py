@@ -14,9 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from defusedxml.common import DefusedXmlException, DTDForbidden
-from defusedxml.ElementTree import DefusedXMLParser
-
 from worldmedia_catalog import BoundedFetcher
 from worldmedia_media import SafeConnector
 from worldmedia_runtime import _atomic_write_json
@@ -348,6 +345,13 @@ class _XspfReader:
         return None
 
 
+def DefusedXMLParser(*args, **kwargs):
+    """Keep the playlist parser constructor patchable without importing XML at startup."""
+    from defusedxml.ElementTree import DefusedXMLParser as parser
+
+    return parser(*args, **kwargs)
+
+
 def read_xspf(text: str) -> tuple[str, str]:
     """Parse XSPF with DTDs and entities forbidden. Returns (playlist title, M3U text).
 
@@ -357,6 +361,8 @@ def read_xspf(text: str) -> tuple[str, str]:
     """
     if len(text.encode('utf-8')) > MAX_PLAYLIST_BYTES:
         raise ValueError('Playlist file exceeds the 8 MiB import limit; split it into smaller files.')
+    from defusedxml.common import DefusedXmlException, DTDForbidden
+
     reader = _XspfReader()
     parser = DefusedXMLParser(target=reader, forbid_dtd=True, forbid_entities=True, forbid_external=True)
     text = text.lstrip('\ufeff')

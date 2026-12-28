@@ -6,6 +6,7 @@
  */
 
 import { debounce } from '../../lib/search.js';
+import { emit } from '../../lib/state.js';
 import { el } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
@@ -208,6 +209,7 @@ export function buildShell() {
   };
   const handleSearchInput = (e) => {
     const nextValue = e.target.value;
+    if (nextValue.trim() && view.activeSource !== 'playlists') emit('computer-library-needed');
     if (isPersonalSource()) {
       const filters = personalFilters();
       if (filters.query === nextValue && e.type === 'search') return;

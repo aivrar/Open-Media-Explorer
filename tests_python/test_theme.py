@@ -25,6 +25,16 @@ from worldmedia_theme import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _base_css() -> str:
+    """Read the same local stylesheets that the base entry point imports."""
+    entry = ROOT / "src" / "styles" / "base.css"
+    return re.sub(
+        r"""@import\s+['"](\./base/[^'"]+\.css)['"];""",
+        lambda match: (entry.parent / match[1]).read_text(encoding="utf-8"),
+        entry.read_text(encoding="utf-8"),
+    )
+
+
 class _Handle:
     def ToInt64(self) -> int:
         return 1234
@@ -213,7 +223,7 @@ class ThemeTests(unittest.TestCase):
         self.assertEqual(NativeThemeBridge("neon")._theme, "system")
 
     def test_native_caption_palettes_match_css_chrome_and_text(self) -> None:
-        css = (ROOT / "src" / "styles" / "base.css").read_text(encoding="utf-8")
+        css = _base_css()
         self.assertEqual(SUPPORTED_THEMES, (
             "system", "dark", "light", "midnight", "forest", "ember", "amethyst",
             "synthwave", "sunset", "nordic", "studio",
@@ -238,7 +248,7 @@ class ThemeTests(unittest.TestCase):
                 self.assertIn(f"--border: {palette['border']};", block)
 
     def test_palette_text_and_accent_pairs_meet_normal_text_contrast(self) -> None:
-        css = (ROOT / "src" / "styles" / "base.css").read_text(encoding="utf-8")
+        css = _base_css()
         root_block = css.split(":root {", 1)[1].split("}", 1)[0]
         for theme in NATIVE_THEME_PALETTES:
             if theme == "dark":

@@ -454,18 +454,30 @@ def unblock_bundled_assemblies(root: Path | None = None) -> int:
 
     if os.name != "nt":
         return 0
-    base = Path(root) if root is not None else Path(__file__).resolve().parent / "Lib" / "site-packages"
+    base = os.fspath(root if root is not None else Path(__file__).resolve().parent / "Lib" / "site-packages")
     cleared = 0
-    for package in _BUNDLED_ASSEMBLY_PACKAGES:
-        folder = base / package
-        if not folder.is_dir():
+    # A later extraction can mark just one nested DLL. Walk each directory
+    # once using its cached entry types, without following links out of the bundle.
+    pending = [base]
+    while pending:
+        folder = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if folder == base and entry.name.lower() not in _BUNDLED_ASSEMBLY_PACKAGES:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if not entry.is_junction():
+                                pending.append(entry.path)
+                        elif entry.name.lower().endswith(".dll") and entry.is_file(follow_symlinks=False):
+                            # One operation per DLL, including when the stream is absent.
+                            os.remove(f"{entry.path}:Zone.Identifier")
+                            cleared += 1
+                    except OSError:
+                        continue
+        except OSError:
             continue
-        for dll in folder.rglob("*.dll"):
-            try:
-                os.remove(f"{dll}:Zone.Identifier")
-                cleared += 1
-            except OSError:
-                pass
     return cleared
 
 

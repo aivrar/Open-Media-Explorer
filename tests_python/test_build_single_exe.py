@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import unittest
 
 import build_single_exe
@@ -41,16 +42,27 @@ class SingleExeBuildTests(unittest.TestCase):
             build_single_exe.ROOT / "dist" / "WorldMediaWindows.exe",
         )
 
-    def test_single_exe_entry_point_imports_shader_and_window_state_modules(self) -> None:
+    def test_single_exe_entry_point_imports_catalog_shader_and_window_state_modules(self) -> None:
         root = build_single_exe.ROOT
         self.assertIn(repr(str(root / "worldmedia_native.py")), build_single_exe.render_spec())
         imports = {}
-        for name in ("worldmedia_native", "worldmedia_server"):
+        for name in ("worldmedia_native", "worldmedia_server", "worldmedia_catalog"):
             tree = ast.parse((root / f"{name}.py").read_bytes())
             imports[name] = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+            imports[name].update(node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom))
         self.assertIn("worldmedia_server", imports["worldmedia_native"])
         self.assertIn("worldmedia_window_state", imports["worldmedia_native"])
         self.assertTrue({"worldmedia_shaders", "worldmedia_shaders_packs"} <= imports["worldmedia_server"])
+        self.assertIn("worldmedia_catalog", imports["worldmedia_server"])
+        catalog = importlib.import_module("worldmedia_catalog")
+        for name, symbol in (
+            ("worldmedia_catalog_cache", "CatalogCache"),
+            ("worldmedia_catalog_parsers", "parse_podcast_feed"),
+            ("worldmedia_catalog_assets", "AssetRegistry"),
+        ):
+            with self.subTest(module=name):
+                self.assertIn(name, imports["worldmedia_catalog"])
+                self.assertIs(getattr(catalog, symbol), getattr(importlib.import_module(name), symbol))
 
 
 if __name__ == "__main__":

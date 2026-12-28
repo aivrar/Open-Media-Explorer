@@ -4,7 +4,10 @@ import base64
 import gzip
 import hashlib
 import json
+import os
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -168,6 +171,26 @@ def response(status: int, body: bytes, content_type: str, **headers) -> FakeResp
 
 
 class CatalogUrlAndFeedTests(unittest.TestCase):
+    def test_server_loads_defusedxml_only_when_parsing_xml(self) -> None:
+        # Other tests may already have parsed feeds in this interpreter.
+        probe = """
+import sys
+import worldmedia_catalog
+import worldmedia_server
+
+assert 'defusedxml' not in sys.modules
+feed = worldmedia_catalog.parse_podcast_feed(
+    b'<rss><channel><title>Test</title></channel></rss>', 'https://feed.example/rss'
+)
+assert feed['title'] == 'Test'
+assert 'defusedxml.ElementTree' in sys.modules
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-c", probe], check=True, cwd=Path(__file__).resolve().parents[1],
+                env={**os.environ, "WORLDMEDIA_PORTABLE_ROOT": directory, "WORLDMEDIA_STATE_ROOT": directory},
+            )
+
     def test_url_canonicalization_and_rejections(self) -> None:
         self.assertEqual(
             canonical_http_url(" HTTPS://Example.COM:443/feed.xml?q=one#fragment "),

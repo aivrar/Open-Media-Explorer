@@ -12,13 +12,17 @@ import build_single_exe
 
 
 class PortableBuildTests(unittest.TestCase):
-    def test_portable_launcher_includes_shader_and_window_state_modules(self) -> None:
+    def test_portable_folder_and_zip_include_catalog_shader_and_window_state_modules(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             runtime = root / "python.zip"
             with zipfile.ZipFile(runtime, "w") as bundle:
                 bundle.writestr("pythonw.exe", b"launcher")
-            module_names = ("worldmedia_shaders.py", "worldmedia_shaders_packs.py", "worldmedia_window_state.py")
+            module_names = (
+                "worldmedia_shaders.py", "worldmedia_shaders_packs.py", "worldmedia_window_state.py",
+                "worldmedia_catalog.py", "worldmedia_catalog_cache.py",
+                "worldmedia_catalog_parsers.py", "worldmedia_catalog_assets.py",
+            )
             for name in module_names:
                 (root / name).write_bytes((build_windows.ROOT / name).read_bytes())
             frontend, scripts, assets = [root / name for name in ("frontend", "scripts", "assets")]
@@ -32,8 +36,13 @@ class PortableBuildTests(unittest.TestCase):
                                      return_value=runtime), mock.patch.object(build_windows, "install_runtime_dependencies"):
                 build_windows.populate_portable_folder(stage)
             self.assertTrue((stage / "WorldMediaWindows.exe").is_file())
-            for name in module_names:
-                self.assertEqual((stage / name).read_bytes(), (root / name).read_bytes())
+            archive = root / "portable.zip"
+            build_windows.write_release_archive(stage, archive)
+            with zipfile.ZipFile(archive) as bundle:
+                for name in module_names:
+                    expected = (root / name).read_bytes()
+                    self.assertEqual((stage / name).read_bytes(), expected)
+                    self.assertEqual(bundle.read(f"{build_windows.OUTPUT_DIR.name}/{name}"), expected)
 
     def test_build_caches_stay_in_workspace(self) -> None:
         for module in (build_windows, build_single_exe):
