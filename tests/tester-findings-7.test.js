@@ -290,7 +290,7 @@ test('the player wires the start watch for Listed, Auto and saved backups', asyn
   // Played a second, paused, stopped, or another start: the watch ends.
   assert.match(player, /playSession\.played = true;\s*startWatch\.end\(\);/);
   assert.match(player, /function pauseFromUser\(\) \{\s*(?:playbackActions\+\+;\s*)?startWatch\.end\(\);/);
-  assert.match(player, /export function stop\(\) \{\s*cancelReconnect\(\);[^}]*startWatch\.end\(\);/);
+  assert.match(player, /export function stop\(\) \{\s*playbackSelectionGeneration\+\+;\s*cancelReconnect\(\);[^}]*startWatch\.end\(\);/);
   assert.match(player, /const myToken = \+\+playToken;\s*startWatch\.end\(\);/);
   assert.match(player, /await startPlayback\(item, \{ skipStreams: tried \}\);/);
   // Connection failover (as in v0.1.11): every start goes through it, in

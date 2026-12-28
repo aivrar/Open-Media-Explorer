@@ -125,7 +125,7 @@ test('a drop goes through the Library import and lands on My Playlists', async (
   assert.match(handlers, /onPicture: dropStationPicture,/);
   assert.match(handlers, /getPictureTarget: pictureDropTarget,/);
   assert.match(handlers, /onMedia: openDroppedPlaylist,/);
-  assert.match(main, /getState\(\)\.mode === 'tuner' \? tunerBand\(\) : ''/);
+  assert.match(main, /const type = droppedPlaylistType\(\);\s*showMyPlaylists\(\);/);
   assert.match(main, /showMyPlaylists\(\);\s*if \(getState\(\)\.mode !== 'library'\) setMode\('library'\);\s*await importLocalPlaylist\(file, type\);/);
   const controls = await read('src/modes/library/personal-controls.js');
   // The button and the drop share one import path (same confirm, same messages).

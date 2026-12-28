@@ -7,7 +7,7 @@ import { readComputerSource, readComputerSourceSync } from './helpers/read-modul
 import { emit, getState } from '../src/lib/state.js';
 import { resetComputerSessionPlaylistsForTests } from '../src/lib/computer-session-playlists.js';
 import { renderComputer, renderComputerSurface, resetComputerSessionViewForTests } from '../src/modes/computer.js';
-import { renderLibrary } from '../src/modes/library/index.js';
+import { renderLibrary, showFavorites, showMyPlaylists } from '../src/modes/library/index.js';
 import { view } from '../src/modes/library/state.js';
 import { selectSource } from '../src/modes/library/sidebar.js';
 import { filteredItemsForCurrentView } from '../src/modes/library/render.js';
@@ -102,36 +102,55 @@ function computer(t) {
   return { ...dom, mount, leave, change, labelled, state };
 }
 
-test('A-Z scroll resets on Genre and both chip and sidebar selections reveal the pressed genre', t => {
-  const { mount, button, one } = computer(t);
+test('genre chips and sidebar selections reveal horizontally without scrolling the page', t => {
+  const { mount, button, one, host } = computer(t);
   mount(movies);
   const choices = one('.computer-showcase-choices');
   choices.scrollLeft = 320;
   fire(button('Genre'));
   assert.equal(choices.scrollLeft, 0);
   assert.equal(choices.children[0].textContent, 'All (1)');
-  const revealed = [];
+  host.scrollTop = 275;
+  choices.getBoundingClientRect = () => ({ left: 100, right: 300 });
   const doc = choices.ownerDocument;
   const create = doc.createElement;
   doc.createElement = tag => {
     const element = create(tag);
-    element.scrollIntoView = options => revealed.push([element, options]);
+    element.scrollIntoView = () => { host.scrollTop = 0; };
+    element.getBoundingClientRect = () => {
+      const left = 100 + ({ Drama: 260, Comedy: 80 }[element.dataset.genre] || 0) - choices.scrollLeft;
+      return { left, right: left + 90 };
+    };
     return element;
   };
-  const check = name => {
+  const check = (name, scrollLeft) => {
     const active = choices.children.find(el => el.getAttribute('aria-pressed') === 'true');
     assert.equal(active.dataset.genre, name);
-    assert.equal(revealed.at(-1)[0], active);
-    assert.deepEqual(revealed.at(-1)[1], { block: 'nearest', inline: 'nearest' });
+    assert.equal(choices.scrollLeft, scrollLeft);
+    assert.equal(host.scrollTop, 275);
   };
   fire(choices.children.find(el => el.dataset.genre === 'Drama'));
-  check('Drama');
+  check('Drama', 150);
   fire(one('.computer-showcase-genres').children.find(el => el.dataset.genre === 'Comedy'));
-  check('Comedy');
+  check('Comedy', 80);
   fire(choices.children[0]);
-  check('');
+  check('', 0);
   choices.scrollLeft = 220;
   fire(button('A\u2013Z'));
+  assert.equal(choices.scrollLeft, 0);
+});
+
+test('removing the active genre in Edit info returns the strip to All at the start', t => {
+  const { mount, button, one } = computer(t);
+  mount(movies);
+  fire(button('Genre'));
+  const choices = one('.computer-showcase-choices');
+  fire(choices.children.find(el => el.dataset.genre === 'Drama'));
+  choices.scrollLeft = 190;
+  fire(button('Edit info'));
+  fire(one('.computer-showcase-edit-genres').children.find(el => el.textContent === 'Drama'));
+  fire(button('Save'));
+  assert.equal(choices.children[0].getAttribute('aria-pressed'), 'true');
   assert.equal(choices.scrollLeft, 0);
 });
 
@@ -162,6 +181,20 @@ test('overflowing genres consume vertical wheel motion only while they can still
   assert.equal(wheel(50), false);
   leave('music');
   assert.equal(getEventListeners(choices, 'wheel').length, 0);
+});
+
+test('the dedicated Music picker returns to Albums after an Also in jump to Artists', t => {
+  const { mount, change, labelled, all } = computer(t);
+  mount(music);
+  assert.equal(labelled('Music view').value, 'albums');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  change('Search music', 'Ensemble');
+  t.mock.timers.tick(1000);
+  fire(all('.computer-search-jump').find(pill => pill.dataset.view === 'artists'));
+  assert.equal(labelled('Music view').value, 'artists');
+  change('Music view', 'albums');
+  assert.equal(labelled('Music view').value, 'albums');
+  assert.equal(labelled('Search music').value, 'Ensemble');
 });
 
 test('Movies and Music restore distinct search trails, views and list scroll on the same host', t => {
@@ -222,6 +255,9 @@ test('Movies and Music restore distinct search trails, views and list scroll on 
 test('personal collections return to the locked view and can be omitted on dedicated tabs', t => {
   const { mount, leave, change, labelled, one, button, state } = computer(t);
   mount(movies);
+  assert.ok(button('+ Playlist'));
+  assert.equal(one('.computer-selection-add-playlist').hidden, false);
+  assert.equal(one('.computer-personal-strip').contains(one('.computer-playlist-status')), false);
   change('Search videos', 'Feature');
   fire(button('Favorites 0'));
   change('Search favorites', 'Personal');
@@ -238,6 +274,12 @@ test('personal collections return to the locked view and can be omitted on dedic
   mount({ ...movies, showPersonalStrip: false });
   assert.equal(one('.computer-personal-strip'), null);
   assert.ok(one('.computer-showcase'));
+  assert.equal(button('+ Playlist'), undefined);
+  assert.equal(one('.computer-selection-add-playlist').hidden, true);
+  assert.equal(one('.computer-playlist-status').isConnected, true);
+  change('Video view', 'movies');
+  fire(one('.computer-album-card'));
+  assert.equal(one('.computer-album-actions').textContent.includes('Add to playlist'), false);
   leave('audiobooks');
   mount({ surfaceMode: 'audiobooks', lockedKind: 'audiobooks', showPersonalStrip: false });
   assert.equal(one('.computer-personal-strip'), null);
@@ -330,6 +372,7 @@ test('Radio and TV lock the Library filter while sharing the pool, favorites and
   view.enabledSourcesSnapshot = new Set(fetchSourcesAllEnabled());
   const enqueue = t.mock.method(catalogScheduler, 'enqueue', async ({ sourceId, key }) =>
     key.startsWith('snapshot:') ? { supported: false } : pending.get(sourceId).promise);
+  const promote = t.mock.method(catalogScheduler, 'promote', () => 0);
   const requests = kind => enqueue.mock.calls.map(call => call.arguments[0])
     .filter(job => job.key.startsWith(kind + ':')).map(job => job.sourceId).sort();
   t.after(() => {
@@ -362,8 +405,16 @@ test('Radio and TV lock the Library filter while sharing the pool, favorites and
   }
   visit('library');
   const { loadAbort, searchGen } = view;
+  Object.assign(view.filters, { country: 'MX', language: 'es', yearMin: 1980, yearMax: 2000, sort: 'name', types: ['video'] });
+  view.renderLimit = 25;
+  ui.resultsHost.parentNode.scrollTop = 74;
   assert.deepEqual(requests('browse'), ['iptv-org', 'radio-browser']);
   visit('radio', 'type:radio');
+  assert.equal(ui.searchInput.placeholder, 'Search radio stations...');
+  assert.equal(ui.countryInput.value, '');
+  assert.equal(view.filters.sort, 'default');
+  assert.deepEqual(view.filters.types, []);
+  assert.equal(promote.mock.calls.at(-1).arguments[0], 'radio-browser');
   assert.equal(view.loadAbort, loadAbort);
   assert.deepEqual(requests('browse'), ['iptv-org', 'radio-browser']);
   pending.get(station.source).resolve({ items: [station], exhausted: true });
@@ -378,21 +429,80 @@ test('Radio and TV lock the Library filter while sharing the pool, favorites and
   assert.deepEqual(filteredItemsForCurrentView().map(item => item.id), [station.id]);
   assert.equal(ui.sidebar.children.length, 0);
   assert.ok(!infiniteObserver.disconnected);
+  view.detailItemId = station.id;
+  view.locatedStation = station;
+  ui.resultsHost.parentNode.scrollTop = 95;
   visit('tv', 'type:tv');
+  assert.equal(promote.mock.calls.at(-1).arguments[0], 'iptv-org');
+  assert.equal(ui.searchInput.placeholder, 'Search TV channels...');
+  assert.equal(view.detailItemId, null);
+  assert.equal(view.locatedStation, null);
+  assert.equal(ui.resultsHost.parentNode.scrollTop, 0);
   assert.ok(infiniteObserver.disconnected);
   assert.equal(view.activeSource, 'type:tv');
   assert.equal(view.filters.type, 'tv');
   assert.deepEqual(filteredItemsForCurrentView().map(item => item.id), [channel.id]);
+  ui.countryInput.value = 'GB';
+  fire(ui.countryInput, 'input');
+  assert.match(ui.resultsHost.textContent, /TV channels/);
+  assert.doesNotMatch(ui.resultsHost.textContent, /on the left/);
+  ui.resultsHost.parentNode.scrollTop = 46;
   visit('library');
   assert.equal(view.activeSource, 'type:video');
   assert.equal(view.filters.type, 'video');
+  assert.deepEqual(view.filters, {
+    type: 'video', types: ['video'], country: 'MX', language: 'es', yearMin: 1980, yearMax: 2000, sort: 'name',
+  });
+  assert.equal(view.renderLimit, 25);
+  assert.equal(ui.resultsHost.parentNode.scrollTop, 74);
+  assert.equal(ui.searchInput.placeholder, 'Search radio, TV, archives...');
+  visit('radio', 'type:radio');
+  assert.equal(view.detailItemId, station.id);
+  assert.equal(view.locatedStation, station);
+  assert.equal(ui.resultsHost.parentNode.scrollTop, 95);
+  assert.ok(ui.detailPanel);
+  ui.languageInput.value = 'en';
+  fire(ui.languageInput, 'input');
+  assert.match(ui.resultsHost.textContent, /radio stations/);
+  assert.doesNotMatch(ui.resultsHost.textContent, /on the left/);
+  visit('tv', 'type:tv');
+  assert.equal(ui.countryInput.value, 'GB');
+  assert.equal(ui.resultsHost.parentNode.scrollTop, 46);
   assert.equal(view.loadAbort, loadAbort);
   assert.equal(view.searchGen, searchGen);
   assert.equal(loadAbort.signal.aborted, false);
   assert.deepEqual(requests('browse'), ['iptv-org', 'radio-browser']);
   assert.deepEqual(requests('snapshot'), ['iptv-org', 'radio-browser']);
   assert.equal(fetch.mock.callCount(), 0);
+  // Leave TV during debounce. Restoring TV should submit its query once,
+  // and switching between equal queries should preserve the generation.
+  ui.searchInput.value = 'sports';
+  fire(ui.searchInput, 'input');
+  visit('radio', 'type:radio');
+  assert.equal(ui.searchInput.value, '');
+  assert.deepEqual(requests('search'), []);
+  visit('tv', 'type:tv');
+  assert.equal(ui.searchInput.value, 'sports');
+  assert.equal(view.lastQuery, 'sports');
+  await new Promise(setImmediate);
+  assert.deepEqual(requests('search'), ['iptv-org', 'radio-browser']);
+  const sports = view.loadAbort;
+  showMyPlaylists();
+  assert.equal(view.activeSource, 'type:tv');
+  visit('library');
+  assert.equal(view.activeSource, 'playlists');
+  visit('tv', 'type:tv');
+  assert.equal(view.loadAbort, sports);
+  visit('radio', 'type:radio');
+  assert.equal(view.lastQuery, '');
+  assert.equal(sports.signal.aborted, true);
+  assert.equal(ui.languageInput.value, 'en');
+  showFavorites();
+  visit('library');
+  assert.equal(view.activeSource, 'favorites');
+  const last = view.loadAbort;
   emit('mode-change', 'computer');
+  assert.equal(last.signal.aborted, true);
   assert.equal(loadAbort.signal.aborted, true);
   assert.equal(view.catalogActive, false);
 });

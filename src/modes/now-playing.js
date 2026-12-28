@@ -151,15 +151,7 @@ function defaultDeps() {
     setWikipediaOverride,
     removeWikipediaOverride,
     onWikipediaOverridesChange,
-    // The same as pressing the tab's button in the top bar. If the tab was
-    // hidden in Settings (for example Visualizer), re-enable it so the jump works.
-    openMode: (mode) => {
-      const settings = getState().settings;
-      if (settings?.tabsShown?.[mode] === false) {
-        saveSettings({ tabsShown: { ...(settings.tabsShown || {}), [mode]: true } });
-      }
-      globalThis.document?.querySelector?.(`.mode-btn[data-mode="${mode}"]`)?.click?.();
-    },
+    openMode: mode => globalThis.document?.querySelector?.(`.mode-btn[data-mode="${mode}"]`)?.click?.(),
     // The Visualizer behind the tab (modes/visualizer-backdrop.js), on the
     // app's own state; replaced in tests.
     attachBackdrop: (root, options) => attachVisualizerBackdrop(root, options),

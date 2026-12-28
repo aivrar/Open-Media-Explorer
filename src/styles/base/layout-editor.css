@@ -125,14 +125,18 @@
 :root.is-compact-topbar .topbar { padding: 3px 10px; min-height: 46px; --topbar-gap: 4px; }
 :root.is-compact-topbar .modes { padding: 2px; }
 :root.is-compact-topbar .mode-btn { padding-inline: 9px; min-width: 0; }
+@media (min-width: 1081px) and (max-width: 1240px) {
+  :root.is-compact-topbar .mode-btn { padding-inline: 4px; }
+}
 
 /* Leave scan progress, Cancel and the media security lock available. */
 :root[data-layout-locked="true"][data-chrome-topbar-sleep="off"] #sleep-timer,
 :root[data-layout-locked="true"][data-chrome-topbar-song-log="off"] #song-log-btn,
 :root[data-layout-locked="true"][data-chrome-topbar-fullscreen="off"] #app-fullscreen-btn,
-:root[data-layout-locked="true"][data-chrome-computer-personal-strip="off"] .computer-personal-strip,
+:root[data-layout-locked="true"][data-chrome-computer-personal-strip="off"]
+  :is(.computer-personal-strip, .computer-selection-add-playlist, [data-showcase-action="playlist"], [data-movie-action="playlist"]),
 :root[data-layout-locked="true"][data-chrome-computer-view-switchers="off"]
-  :is(.computer-view-picker, .computer-file-view-switch, .computer-folder-layout-switch),
+  :is(.computer-file-view-switch, .computer-folder-layout-switch),
 :root[data-layout-locked="true"][data-chrome-computer-expand-lock="off"] .computer-expand-lock,
 :root[data-layout-locked="true"][data-chrome-computer-rescan="off"] .computer-scan:has(.computer-rescan:not([hidden])) {
   display: none;

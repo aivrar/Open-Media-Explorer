@@ -18,7 +18,7 @@ import { view } from './state.js';
 import {
   effectiveStatusSources, renderResults, renderStatus, resetFavoriteReorder, updateSentinelStatus,
 } from './render.js';
-import { focusViewSources, runSearch, syncSnapshotVisibility } from './chain.js';
+import { focusViewSources, hasPendingCatalogQuery, runSearch, syncSnapshotVisibility } from './chain.js';
 import { closeDetail } from './detail.js';
 import { isPersonalSource } from './personal.js';
 import { ensurePlaylistsLoaded, syncPersonalControls } from './personal-controls.js';
@@ -180,7 +180,7 @@ export function selectSource(sourceId) {
   const poolIsEmpty = view.items.length === 0;
   const chainIdle = !view.catalogActive || view.sourceProgress.size === 0;
   const headingNonFav = !sourceOff && !isPersonalSource(sourceId);
-  const pendingQuery = (view.query || '').trim() !== (view.lastQuery || '').trim();
+  const pendingQuery = hasPendingCatalogQuery();
   if (headingNonFav && ((poolIsEmpty && chainIdle) || pendingQuery)) {
     runSearch();
     return;

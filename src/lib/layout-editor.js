@@ -6,7 +6,7 @@ const CHROME_LABELS = {
   showTopbarSleep: 'Sleep timer',
   showTopbarSongLog: 'Song log',
   showTopbarFullscreen: 'Full screen',
-  showComputerViewSwitchers: 'Computer view switchers',
+  showComputerViewSwitchers: 'File view & folder layout switchers',
   showComputerPersonalStrip: 'Favorites and playlists',
   showComputerExpandLock: 'Folder expand lock',
   showComputerRescan: 'Rescan button',
@@ -95,20 +95,21 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
 
   function dismiss(restore = false) {
     if (!popup) return;
-    const { panel, trigger, listeners } = popup;
+    const { panel, trigger, invoker, listeners } = popup;
     popup = null;
     listeners.abort();
     panel.remove();
     if (trigger) trigger.setAttribute('aria-expanded', 'false');
     if (restore) {
-      if (trigger) trigger.focus();
-      else focusTab();
+      if (invoker?.isConnected && !invoker.hidden && !invoker.disabled && invoker.checkVisibility?.() !== false) {
+        invoker.focus({ preventScroll: true });
+      } else focusTab();
     }
   }
 
-  function showPanel(panel, trigger, point) {
+  function showPanel(panel, trigger, point, invoker = trigger) {
     const listeners = new AbortController();
-    popup = { panel, trigger, listeners };
+    popup = { panel, trigger, invoker, listeners };
     trigger?.setAttribute('aria-expanded', 'true');
     app.append(panel);
     function place() {
@@ -122,8 +123,17 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
     }
     place();
     const outside = event => {
-      if (!panel.contains(event.target) && !trigger?.contains(event.target)) dismiss();
+      if (!panel.contains(event.target) && !trigger?.contains(event.target)) {
+        dismiss(!trigger && event.type === 'pointerdown');
+      }
     };
+    panel.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat
+          || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss(true);
+    }, { signal: listeners.signal });
     const options = { capture: true, signal: listeners.signal };
     doc.addEventListener('pointerdown', outside, options);
     doc.addEventListener('focusin', outside, options);
@@ -177,6 +187,7 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
   }
 
   function openContextMenu(event) {
+    const invoker = event.target?.closest?.('.mode-btn') || doc.activeElement;
     dismiss();
     const panel = element('div', 'layout-popover layout-context-menu');
     panel.setAttribute('role', 'menu');
@@ -184,9 +195,8 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
     const items = [];
     function menuItem(label, action) {
       const item = button(label, () => {
-        dismiss();
         action();
-        focusTab();
+        dismiss(true);
       }, 'layout-choice');
       item.setAttribute('role', 'menuitem');
       item.tabIndex = -1;
@@ -212,12 +222,17 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
     const rect = event.target?.getBoundingClientRect?.();
     const point = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY }
       : { x: rect?.left, y: rect?.bottom };
-    showPanel(panel, null, point);
+    showPanel(panel, null, point, invoker);
+  }
+
+  function clearDropTarget() {
+    dropTarget?.classList.remove('is-layout-drop', 'is-drop-after');
+    dropTarget = null;
   }
 
   function endDrag() {
-    dropTarget?.classList.remove('is-layout-drop', 'is-drop-after');
-    dropTarget = dragId = null;
+    clearDropTarget();
+    dragId = null;
   }
 
   function bindTabEditing(signal) {
@@ -241,7 +256,7 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
     nav.addEventListener('dragover', event => {
       if (!dragId) return;
       const target = tab(event);
-      dropTarget?.classList.remove('is-layout-drop', 'is-drop-after');
+      clearDropTarget();
       if (!target || target.dataset.mode === dragId) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
@@ -249,6 +264,9 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
       target.classList.add('is-layout-drop');
       const order = tabs();
       target.classList.toggle('is-drop-after', order.indexOf(dragId) < order.indexOf(target.dataset.mode));
+    }, { signal });
+    nav.addEventListener('dragleave', event => {
+      if (!nav.contains(event.relatedTarget)) clearDropTarget();
     }, { signal });
     nav.addEventListener('drop', event => {
       if (!dragId) return;
@@ -315,8 +333,8 @@ export function createLayoutEditor({ doc = document, getState, saveSettings, set
         controls = null;
       }
       onEditingChange();
+      focusTab();
     }
-    focusTab();
   }
 
   function handleEscape() {

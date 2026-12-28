@@ -89,20 +89,19 @@ export function renderResults() {
   }
   updateFilterCount(filtered);
   syncBrokenNextVisibility();
-  const collection = JSON.stringify([view.activeSource, view.playlistId]);
+  const collection = view.activeSource === 'playlists' ? 'playlist:' + view.playlistId : view.activeSource;
   const sameHost = ui.resultsHost === lastRenderHost;
   const sameCollection = sameHost && collection === lastCollection;
   lastRenderHost = ui.resultsHost;
   lastCollection = collection;
-  const signature = JSON.stringify([
-    collection, view.computerHits.length ? (view.query || '').trim() : '', view.lastQuery, view.filters.type,
+  // Only filters that affect this collection can reset its virtual window.
+  const filters = isPersonalSource() ? personalFilters() : [
+    view.computerHits.length ? (view.query || '').trim() : '', view.lastQuery, view.filters.type,
     normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web'),
     view.filters.sort === 'name' ? 'name' : 'default',
-    view.filters.country,
-    isPersonalSource() ? personalFilters() : null,
-    view.filters.language, view.filters.yearMin, view.filters.yearMax,
-    getState().settings.showExplicitContent === true,
-  ]);
+    view.filters.country, view.filters.language, view.filters.yearMin, view.filters.yearMax,
+  ];
+  const signature = JSON.stringify([collection, filters, getState().settings.showExplicitContent === true]);
   const signatureChanged = signature !== view.renderSignature;
   const ordered = reorder.prepareFavoriteOrder(filtered, sameCollection, signatureChanged);
   const { resetWindow, anchorIndex, restoreScroll } = prepareFilterRestore(filtered, {
@@ -160,7 +159,9 @@ export function renderResults() {
         : slowSources.length > 0
         ? 'World Media tries again by itself every few minutes. Retry now, below, tries at once.'
         : notices.length > 0 ? notices.join(' ') : isPersonalSource()
-        ? personalEmptyMessage() : view.query
+        ? personalEmptyMessage() : view.lockedSource
+        ? `Try another search for ${view.lockedSource === 'type:radio' ? 'radio stations' : 'TV channels'}, or adjust the filters above.`
+        : view.query
         ? `Try a different search term, or pick a different source.`
         : `Type a search above, or browse a single source on the left.`;
       const canClear = !sourceOff && slowSources.length === 0 && notices.length === 0 && hasClearableFilters();

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import socket
+import stat
 import sys
 import threading
 import time
@@ -468,8 +469,15 @@ def unblock_bundled_assemblies(root: Path | None = None) -> int:
                         continue
                     try:
                         if entry.is_dir(follow_symlinks=False):
-                            if not entry.is_junction():
-                                pending.append(entry.path)
+                            if getattr(entry, "is_junction", lambda: False)():
+                                continue
+                            # Python 3.11 lacks is_junction. Never descend into a
+                            # directory reparse point on that runtime either.
+                            if not hasattr(entry, "is_junction") and (
+                                entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                            ):
+                                continue
+                            pending.append(entry.path)
                         elif entry.name.lower().endswith(".dll") and entry.is_file(follow_symlinks=False):
                             # One operation per DLL, including when the stream is absent.
                             os.remove(f"{entry.path}:Zone.Identifier")

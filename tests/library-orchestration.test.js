@@ -61,8 +61,8 @@ test('Library production fan-out is connected to scheduler priorities, generatio
   assert.match(index, /renderLibrary\(host, \{[^}]*surfaceMode\s*=\s*'library'[^}]*lockedSource\s*=\s*null/);
   assert.match(index, /mode\s*!==\s*surfaceMode\s*\)\s*tearDown\(catalogModes\.has\(mode\)\)/);
   assert.match(index, /pauseCatalogWork\(\)/);
-  assert.match(index, /const pendingQuery\s*=\s*\(view\.query/);
-  assert.match(index, /!continuing\s*&&\s*view\.items\.length\s*===\s*0\)\s*\|\|\s*pendingQuery/);
+  assert.match(index, /const pendingQuery\s*=\s*!isPersonalSource\(\) && hasPendingCatalogQuery\(\)/);
+  assert.match(index, /!continuing\s*&&\s*!view\.lastQuery\s*&&\s*view\.items\.length\s*===\s*0\)\s*\|\|\s*pendingQuery/);
   assert.match(shell, /view\.searchDebounced\s*=\s*debounced/);
   assert.match(search, /catalog adapter requires browsePage\(\)/);
   assert.doesNotMatch(search, /searchAllRequestId/);

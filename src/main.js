@@ -37,7 +37,7 @@ import { clearPersistenceFailure, initPersistenceNotice, reportPersistenceFailur
 import { initFavoriteUndoToast } from './lib/favorite-undo.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
-import { activeTopTabs, DEDICATED_TAB_DEFS, isValidLayoutTab } from './lib/layout-config.js';
+import { activeTopTabs, DEDICATED_TAB_DEFS, hasLocalMediaTab, isValidLayoutTab } from './lib/layout-config.js';
 import { applyLayoutDocumentState, syncLayoutTopbar } from './lib/layout-topbar.js';
 import { droppedPlaylistItems } from './lib/computer-dropped-files.js';
 import { createComputerSessionPlaylist } from './lib/computer-session-playlists.js';
@@ -98,7 +98,6 @@ function lazyMode(modeId, loadModule, exportName) {
 
 const renderTuner = lazyMode('tuner', () => import('./modes/tuner.js'), 'renderTuner');
 const renderComputer = lazyMode('computer', () => import('./modes/computer.js'), 'renderComputer');
-const renderComputerSurface = lazyMode('computer', () => import('./modes/computer.js'), 'renderComputerSurface');
 const renderAbout = lazyMode('about', () => import('./modes/about.js'), 'renderAbout');
 const renderNowPlaying = lazyMode('now-playing', () => import('./modes/now-playing.js'), 'renderNowPlaying');
 const renderBrowser = lazyMode('browser', () => import('./modes/browser.js'), 'renderBrowser');
@@ -135,7 +134,9 @@ function resolveModeRenderer(mode) {
   if (def.target === 'computer-surface') {
     return (host, options) => {
       renderedPersonalStrip = showPersonalStrip();
-      return renderComputerSurface(host, {
+      // The Computer facade forwards surface options to renderComputerSurface.
+      // Use one lazy renderer so every local tab shares its synchronous fast path.
+      return renderComputer(host, {
         ...options, surfaceMode: mode, lockedKind: def.kind, defaultView: def.defaultView,
         showPersonalStrip: renderedPersonalStrip,
       });
@@ -183,7 +184,7 @@ function syncMediaPriority(active) {
   setArtworkPlaybackPriority(enabled);
 }
 
-async function locatePlaying(item) {
+export async function locatePlaying(item) {
   if (item.source === 'computer') {
     const target = computerDestination(getState().settings, item);
     if (getState().mode === target && document.querySelector('#view-host .computer-root')) emit('computer-locate-playing');
@@ -199,19 +200,20 @@ async function locatePlaying(item) {
   if (isBrowserLeadingBar()) return;
   const location = stationLocation(item);
   if (!location) return;
-  const target = stationDestination(getState().settings, item);
+  const target = stationDestination(getState().settings, location.item);
   if (getState().mode !== target) setMode(target);
   const lockedSource = DEDICATED_TAB_DEFS[target]?.source;
   locateStation(lockedSource ? { item: location.item, source: lockedSource } : location);
 }
 
-function setMode(mode, options) {
+export function setMode(mode, options) {
   const settings = getState().settings;
   const tabs = activeTopTabs(settings);
   if (!isValidLayoutTab(mode)) mode = tabs[0];
   // Drops, favorites and locate commands may visit a hidden surface without
   // changing the saved tabs. A hidden button itself cannot navigate there.
-  const temporary = mode === 'library' || (mode === 'computer' && (options?.droppedPlaylist || options?.locate || options?.entry));
+  const temporary = mode === 'library' || (mode === 'browser' && options?.openBrowser)
+    || (mode === 'computer' && (options?.droppedPlaylist || options?.locate || options?.entry));
   if (!tabs.includes(mode) && !temporary) return;
   visitingHiddenSurface = !tabs.includes(mode);
   modeGeneration += 1;
@@ -222,6 +224,9 @@ function setMode(mode, options) {
   host.innerHTML = '';
   host.dataset.mode = mode;
   host.dataset.surface = DEDICATED_TAB_DEFS[mode]?.target || mode;
+  const local = mode === 'computer' || host.dataset.surface === 'computer-surface';
+  // Favorites can request the snapshot synchronously while Library mounts.
+  if (!local && modeGeneration === 1) deferComputerLibrary();
   let pending;
   try {
     const modeOptions = mode === 'library'
@@ -229,7 +234,8 @@ function setMode(mode, options) {
       : mode === 'browser'
         ? { ...(options || {}), openFavorites: (groupId = '') => { showFavorites(groupId); setMode('library'); } }
         : options;
-    pending = resolveModeRenderer(mode)(host, mode === 'now-playing' ? { ...modeOptions, locatePlaying } : modeOptions);
+    pending = resolveModeRenderer(mode)(host, mode === 'now-playing'
+      ? { ...modeOptions, locatePlaying, openLibrary: () => setMode('library') } : modeOptions);
   } catch (err) {
     renderModeError(host, err);
   }
@@ -237,23 +243,30 @@ function setMode(mode, options) {
   else releaseHandoff();
   // Local surfaces open their own session. On later departures they may
   // have cancelled an in-flight snapshot, so resume it immediately.
-  if (mode !== 'computer' && host.dataset.surface !== 'computer-surface') {
-    if (modeGeneration === 1) deferComputerLibrary();
-    else void computerLibrary.ensureComputerLibrary();
-  }
+  if (!local && modeGeneration > 1) void computerLibrary.ensureComputerLibrary();
+  return pending;
 }
 
-// A playlist file dropped anywhere on the window goes to Library > My
-// Playlists, where the import result is shown. Dropped on the Tuner, new
-// channels default to the band the dial is on.
-function openDroppedPlaylist(files, skipped) {
+// Match media against the index even before the startup preload's idle turn.
+export async function openDroppedPlaylist(files, skipped) {
+  try {
+    await computerLibrary.ensureComputerLibrary();
+  } catch (error) {
+    console.warn('Could not refresh the local index for dropped files:', error);
+  }
   const items = droppedPlaylistItems(files, computerLibrary.getComputerLibrary());
   const droppedPlaylist = createComputerSessionPlaylist({ items });
-  setMode('computer', { droppedPlaylist, skipped });
+  return setMode('computer', { droppedPlaylist, skipped });
+}
+
+export function droppedPlaylistType() {
+  const { mode } = getState();
+  if (mode === 'radio' || mode === 'tv') return mode;
+  return mode === 'tuner' ? tunerBand() : '';
 }
 
 async function importDroppedPlaylist(file) {
-  const type = getState().mode === 'tuner' ? tunerBand() : '';
+  const type = droppedPlaylistType();
   showMyPlaylists();
   if (getState().mode !== 'library') setMode('library');
   await importLocalPlaylist(file, type);
@@ -341,10 +354,11 @@ export function deferComputerLibrary() {
   const cancelIdle = whenIdle(load, { timeout: 1500, fallback: 250 });
 }
 
-function prefetchTabs() {
-  const queue = PREFETCH_TABS.filter(([mode]) => (
-    mode === 'settings' || !document.querySelector(`.mode-btn[data-mode="${mode}"]`)?.hidden
-  ));
+export function prefetchTabs() {
+  const { settings } = getState();
+  const visible = activeTopTabs(settings);
+  const queue = PREFETCH_TABS.filter(([mode]) => mode === 'settings'
+    || (mode === 'computer' ? hasLocalMediaTab(settings) : visible.includes(mode)));
   const next = () => {
     const entry = queue.shift();
     if (!entry) return;
@@ -380,15 +394,16 @@ function bindLayoutControls(nav) {
   });
   subscribe('edit-layout', () => openLayoutEditor(editor => editor.setEditing(true)));
   subscribe('profile-cleared', () => layoutEditor?.setEditing(false));
-  document.addEventListener('keydown', onLayoutKeydown, true);
+  document.addEventListener('keydown', onLayoutKeydown);
 }
 
 export function onLayoutKeydown(event) {
-  if (event.defaultPrevented || event.isComposing || event.repeat) return;
+  if (event.defaultPrevented || event.isComposing || event.repeat || document.fullscreenElement) return;
   const toggle = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'l';
-  const escape = event.key === 'Escape' && (layoutEditor?.editing || layoutEditor?.panelOpen);
+  const escape = event.key === 'Escape' && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
+    && (layoutEditor?.editing || layoutEditor?.panelOpen);
   if (!toggle && !escape) return;
-  if (toggle && (event.target.isContentEditable || event.target.closest?.('input, textarea'))) return;
+  if (event.target.isContentEditable || event.target.closest?.('input, textarea, select, .computer-showcase-editor, [role="dialog"]')) return;
   // Browser keeps its dialog inside a hidden parent between visits.
   if (document.querySelector('.modal-backdrop, dialog[open], [aria-modal="true"]:not([hidden], [hidden] *, dialog:not([open]))')) return;
   if (!layoutEditor?.panelOpen && document.querySelector(
@@ -399,7 +414,6 @@ export function onLayoutKeydown(event) {
     if (document.querySelector(':popover-open') || document.querySelector('select:open')) return;
   } catch (_) { /* Older WebViews may lack these selectors. */ }
   event.preventDefault();
-  event.stopImmediatePropagation();
   if (escape) layoutEditor.handleEscape();
   else return openLayoutEditor(editor => editor.setEditing(!editor.editing));
 }
@@ -515,7 +529,7 @@ async function boot() {
   syncTechnicalDetails(state.settings);
   const browserBtn = document.querySelector('.mode-btn[data-mode="browser"]');
   // Works before the Browser tab's code has loaded: the address waits in the options.
-  setOpenBrowserHandler((url) => setMode('browser', { url }));
+  setOpenBrowserHandler((url) => setMode('browser', { url, openBrowser: true }));
   subscribeBrowserState((browserState) => {
     browserBtn?.classList.toggle('has-browser-audio', browserState.playing_audio === true && browserState.muted !== true);
     const nextBrowserWake = browserState.playing_audio === true;

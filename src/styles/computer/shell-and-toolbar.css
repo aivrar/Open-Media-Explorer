@@ -67,7 +67,7 @@
   max-width: 100%;
 }
 .computer-personal-strip .computer-playlist-pills:empty { display: none; }
-.computer-personal-strip .computer-playlist-status { min-width: 0; overflow-wrap: anywhere; }
+.computer-notes .computer-playlist-status { min-width: 0; overflow-wrap: anywhere; }
 .computer-personal-strip .computer-playlist-name { min-width: 0; }
 .computer-personal-strip .computer-lock-mark { flex: none; }
 

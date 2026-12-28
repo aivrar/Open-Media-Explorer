@@ -19,21 +19,21 @@
  * applied at render time over the single accumulating pool.
  */
 
-import { subscribe, getState } from '../../lib/state.js';
+import { emit, subscribe, getState } from '../../lib/state.js';
 import { registerBrokenNextProvider } from '../../lib/player.js';
 import { subscribeComputerLibrary, getComputerLibrary } from '../../lib/computer-library.js';
 import { COMPUTER_LOCK_EVENT, isComputerMediaLocked } from '../../lib/computer-lock.js';
 import { isComputerItem } from '../../lib/item-model.js';
-import { view, renderedIds, thumbHydration } from './state.js';
+import { view, renderedIds, thumbHydration, RENDER_LIMIT_INITIAL } from './state.js';
 import { buildShell, disconnectShellObservers } from './shell.js';
 import {
   runSearch, reconcileEnabledSources, pauseCatalogWork, resumeCatalogWork, syncSnapshotVisibility,
-  reconcileContentPreference,
+  reconcileContentPreference, focusViewSources, hasPendingCatalogQuery,
 } from './chain.js';
 import {
   renderResults, renderStatus, updateSidebarCounts, updateSentinelStatus, syncCardStars, syncDidNotPlayMarks,
   syncStreamLabels, filteredItemsForCurrentView, bindLibraryVideoClearance, clearFavoriteSelection, resetFavoriteReorder,
-  markPlayingCard, refreshFailoverBadge, clearLibraryFilters, mountedCard, revealFilteredItem,
+  markPlayingCard, refreshFailoverBadge, clearLibraryFilters, mountedCard, revealFilteredItem, effectiveStatusSources,
 } from './render.js';
 import { cancelThumbnailHydration, resetThumbnailHydrationScope } from './thumbnails.js';
 import {
@@ -41,7 +41,7 @@ import {
   refreshDetailTrouble, refreshDetailQuality, refreshDetailPlaylistName,
 } from './detail.js';
 import { movedComputerDetail, nextPlayableLibraryItem, playLibraryItem, updateComputerHits } from './computer.js';
-import { libraryPool } from './personal.js';
+import { isPersonalSource, libraryPool } from './personal.js';
 import { getPlaylistItems } from '../../lib/playlists.js';
 import {
   clearPersonalControls, ensurePlaylistsLoaded, syncFavoritesActions, syncFavoritesSort, syncPersonalControls,
@@ -60,16 +60,42 @@ import { bindCollectionEqMenus } from './eq-pins.js';
 
 const subs = [];
 const catalogModes = new Set(['library', 'radio', 'tv']);
-let libraryPlace = null;
+// Keep the applied query (lastQuery), catalog pool and scheduler on the shared
+// view. Each shell owns its search box, filters and position within the grid.
+const places = new Map();
+
+function capturePlace() {
+  const { activeSource, filters, detailItemId, locatedStation, query, renderLimit, renderStart, renderSignature } = view;
+  return {
+    activeSource, filters: { ...filters, types: [...filters.types] }, detailItemId, locatedStation, query,
+    renderLimit, renderStart, renderSignature, scrollTop: ui.resultsHost?.parentNode?.scrollTop || 0,
+  };
+}
+
+function restorePlace(surfaceMode, lockedSource) {
+  if (!places.has('library')) places.set('library', capturePlace());
+  const { scrollTop, ...place } = places.get(surfaceMode) || {
+    filters: { type: '', types: [], country: '', language: '', yearMin: null, yearMax: null, sort: 'default' },
+    query: '', locatedStation: null, detailItemId: null,
+    renderLimit: RENDER_LIMIT_INITIAL, renderStart: 0, renderSignature: '', scrollTop: 0,
+  };
+  Object.assign(view, place, { surfaceMode, lockedSource });
+  if (lockedSource) {
+    view.activeSource = lockedSource;
+    view.filters.type = lockedSource.slice('type:'.length);
+  } else chooseLibraryStartTab();
+  return scrollTop;
+}
 
 // The settings the grid, the sidebar and the detail panel are drawn from.
-// tabsShown decides whether the panel offers "Show in Computer".
+// A dedicated destination can change without any built-in tab changing.
 const LIBRARY_SETTING_KEYS = new Set([
   'enabledSources', 'showExplicitContent', 'favoritesSort', 'libraryCardSize',
-  'hideFavoriteMoveButtons', 'showTechnicalDetails', 'tabsShown', 'computerMediaLock',
+  'hideFavoriteMoveButtons', 'showTechnicalDetails', 'tabsShown', 'uiLayout', 'computerMediaLock',
 ]);
 
 function tearDown(keepCatalog = false) {
+  places.set(view.surfaceMode, capturePlace());
   resetFavoriteReorder();
   if (keepCatalog) {
     // Cancel the old input's debounce, but let the next shell inherit the
@@ -102,14 +128,6 @@ function tearDown(keepCatalog = false) {
   // Library can rebuild the same panel.
   closeDetail({ preserveSelection: true });
   if (keepCatalog || view.lockedSource) ui.root?.remove();
-  if (libraryPlace) {
-    const { type, ...place } = libraryPlace;
-    Object.assign(view, place);
-    view.filters.type = type;
-    libraryPlace = null;
-  }
-  view.lockedSource = null;
-  view.surfaceMode = 'library';
 }
 
 export function nextBrokenItem(item = getState().currentItem) {
@@ -166,50 +184,40 @@ export function locateStation({ item, source, playlistId }) {
 
 let startTabChosen = false;
 
-/** The first time Library opens in a session, show the user's Favorites when
- *  they have any, so saved stations are one click away. The full catalog still
- *  loads in the background, so switching to All Sources stays instant. Later
- *  visits keep whatever tab the user last picked. */
-/** Make My Playlists the Library tab, whether or not the Library is open.
- *  Used when a playlist file is dropped on the window from another mode. */
-export function showMyPlaylists() {
+// Drops and Browser shortcuts target Library even while Radio or TV is mounted.
+function showPersonalSource(source) {
   startTabChosen = true;
-  if (libraryPlace) {
-    Object.assign(libraryPlace, { activeSource: 'playlists', type: '', detailItemId: null });
+  if (subs.length && !view.lockedSource) {
+    selectSource(source);
     return;
   }
-  if (ui.sidebar?.isConnected) {
-    selectSource('playlists');
-    return;
-  }
-  view.activeSource = 'playlists';
-  view.filters.type = '';
+  const place = places.get('library') || capturePlace();
+  places.set('library', {
+    ...place, activeSource: source, filters: { ...place.filters, type: '' },
+    detailItemId: null, locatedStation: null, renderStart: 0, scrollTop: 0,
+  });
+}
+
+export function showMyPlaylists() {
+  showPersonalSource('playlists');
 }
 
 /** Make Favorites the Library tab (optionally filtered to one Favorites list). */
 export function showFavorites(groupId = '') {
-  startTabChosen = true;
   view.personalFilters.favorites.category = String(groupId || '');
   view.personalFilters.favorites.type = [];
   view.personalFilters.favorites.query = '';
-  if (libraryPlace) {
-    Object.assign(libraryPlace, { activeSource: 'favorites', type: '', detailItemId: null });
-    return;
-  }
-  if (ui.sidebar?.isConnected) {
-    selectSource('favorites');
-    return;
-  }
-  view.activeSource = 'favorites';
-  view.filters.type = '';
+  showPersonalSource('favorites');
 }
 
+/** Choose Favorites only on the first visit to Library in this session. */
 export function chooseLibraryStartTab(favoriteCount = getState().favorites.length) {
   if (startTabChosen) return;
   startTabChosen = true;
   if (view.activeSource === 'all' && favoriteCount > 0) {
     view.activeSource = 'favorites';
     view.filters.type = '';
+    emit('computer-library-needed');
   }
 }
 
@@ -221,25 +229,15 @@ export function renderLibrary(host, { showInComputer, surfaceMode = 'library', l
   if (subs.length) tearDown(view.surfaceMode !== surfaceMode || Boolean(lockedSource));
   const continuing = view.catalogActive;
   resetThumbnailHydrationScope();
-  view.surfaceMode = surfaceMode;
-  view.lockedSource = lockedSource;
-  if (lockedSource) {
-    // Only park navigation. Items, indices, favorites and query progress
-    // stay on the shared Library view.
-    libraryPlace = {
-      activeSource: view.activeSource, type: view.filters.type,
-      detailItemId: view.detailItemId, locatedStation: view.locatedStation,
-    };
-    view.activeSource = lockedSource;
-    view.filters.type = lockedSource.slice('type:'.length);
-    view.detailItemId = null;
-    view.locatedStation = null;
-  } else chooseLibraryStartTab();
+  const scrollTop = restorePlace(surfaceMode, lockedSource);
   host.appendChild(buildShell());
   subs.push(bindCollectionEqMenus(ui.root));
   subs.push(bindLibraryVideoClearance(ui.resultsHost.parentNode));
   const clearOnEscape = (event) => {
-    if (event.key === 'Escape') clearFavoriteSelection();
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    // Capture runs before the layout panel can consume its own Escape.
+    if (event.target?.closest?.('.layout-popover, #layout-editor-bar')) return;
+    clearFavoriteSelection();
   };
   document.addEventListener('keydown', clearOnEscape, true);
   subs.push(() => document.removeEventListener('keydown', clearOnEscape, true));
@@ -293,28 +291,30 @@ export function renderLibrary(host, { showInComputer, surfaceMode = 'library', l
   const previousPreference = view.contentPreference;
   view.contentPreference = mountedPreference;
 
-  // Start fresh when the pool is empty or when teardown canceled a pending
-  // debounced query. The view object
-  // lives at module scope so it survives setMode() - switching to
-  // Tuner/Discovery/About and back should preserve the loaded pool; reconnecting
-  // a pending query keeps the search box and displayed cards consistent.
-  const pendingQuery = (view.query || '').trim() !== (view.lastQuery || '').trim();
   if (preferenceChanged) {
     reconcileContentPreference(previousPreference, mountedPreference);
-  } else if ((!continuing && view.items.length === 0) || pendingQuery) {
+  }
+  // A preference refresh may already have restarted interrupted providers.
+  // Saved collections filter locally and can leave that generation running.
+  const pendingQuery = !isPersonalSource() && hasPendingCatalogQuery();
+  if ((!continuing && !view.lastQuery && view.items.length === 0) || pendingQuery) {
     runSearch();
+    // Background catalog renders deliberately skip the saved collections.
+    if (isPersonalSource()) renderResults();
   } else {
     renderResults();
     renderStatus();
     updateSidebarCounts();
     updateSentinelStatus();
   }
+  if (continuing && lockedSource) focusViewSources(effectiveStatusSources());
 
   const state = getState();
   const restoredDetail = movedComputerDetail(view.detailItemId, snapshot) || getRestorableDetailItem(
     state.currentItem, view.itemIndex, [...state.favorites, ...getPlaylistItems()],
   );
   if (restoredDetail) openDetail(restoredDetail);
+  ui.resultsHost.parentNode.scrollTop = scrollTop;
 
   subs.push(subscribe('stream-failover-status', refreshFailoverBadge));
   subs.push(subscribe('current-item', (item) => {

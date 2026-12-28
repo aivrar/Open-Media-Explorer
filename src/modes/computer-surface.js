@@ -249,7 +249,7 @@ export function renderComputerSurface(host, deps = {}) {
     showFavorites: () => chooseKind('favorites'), toggleClass,
   });
   const {
-    personal, favoritesChip, toast, syncPlaylistPills, showDroppedPlaylist, addToLatestPlaylist,
+    personal, favoritesChip, playlistStatus, toast, syncPlaylistPills, showDroppedPlaylist, addToLatestPlaylist,
     addSelectionToPlaylist, bindDrop, computerDropAccepted, importPlaylist, droppedPayload,
     receiveDrop, receiveFavoritesDrop,
   } = drop;
@@ -636,7 +636,8 @@ export function renderComputerSurface(host, deps = {}) {
   const selectionBar = element('div', 'computer-selection-bar');
   selectionBar.hidden = true;
   const selectionLabel = element('span', 'computer-selection-label', '0 selected');
-  const addSelection = button('Add to playlist', () => addSelectionToPlaylist());
+  const addSelection = button('Add to playlist', () => addSelectionToPlaylist(), 'btn computer-selection-add-playlist');
+  addSelection.hidden = !showPersonalStrip;
   const clearSelection = button('Clear selection', () => selection.clear());
   clearSelection.setAttribute('aria-label', 'Clear selection');
   clearSelection.title = 'Deselect all highlighted rows (Esc)';
@@ -692,7 +693,7 @@ export function renderComputerSurface(host, deps = {}) {
   failureText.setAttribute('role', 'status');
   const retry = button('Retry', () => library.retry());
   failure.append(failureText, retry);
-  notes.append(ffmpeg, lastError, failure);
+  notes.append(playlistStatus, ffmpeg, lastError, failure);
 
   const content = element('div', 'computer-content');
   const summary = element('div', 'computer-summary computer-quiet');
@@ -1671,7 +1672,7 @@ export function renderComputerSurface(host, deps = {}) {
       onNavigate: invalidatePlayFeedback,
       fileView: resolvedFileView(kind, type, item),
       appState, folderDisplayName,
-      onAddToPlaylist: movie => addToLatestPlaylist(collectionDragPayload(movie)),
+      onAddToPlaylist: showPersonalStrip ? movie => addToLatestPlaylist(collectionDragPayload(movie)) : undefined,
       tileActions: usePanel ? musicPanel.tileActions(type) : undefined,
     };
 

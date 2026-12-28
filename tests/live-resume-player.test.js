@@ -195,7 +195,9 @@ test('ordered failover reports the active address through playing and clears it 
   assert.equal(player.streamFailoverStatus(), null);
   const interrupted = player.playItem(item);
   await settle();
+  const selection = player.getPlaybackSelectionGeneration();
   player.stop();
+  assert.ok(player.getPlaybackSelectionGeneration() > selection);
   failMain(new Error('Late response'));
   await interrupted;
   assert.equal(updates.at(-1), null);
@@ -1197,7 +1199,7 @@ test('player wiring: failures, cancellation and lifecycle hooks go through the r
   assert.match(source, /failPlayback\('DASH playback failed\.', \{ showNext: true \}\)/);
   assert.match(source, /failPlayback\('Playback error'\);/);
   assert.match(source, /Events\.LEVEL_LOADED/);
-  assert.match(source, /export function stop\(\) \{\s+cancelReconnect\(\);/);
+  assert.match(source, /export function stop\(\) \{\s+playbackSelectionGeneration\+\+;\s+cancelReconnect\(\);/);
   assert.match(source, /export async function playItem\(item, options = \{\}\) \{[\s\S]*?cancelReconnect\(\);\s+(?:\/\/[^\n]*\n\s+)?if \(isComputerItem\(item\)\) startOutcome\.cancel\(\);\s+else startOutcome\.begin\(item\?\.id\);\s+startsInFlight \+= 1;\s+(?:const startToken = playToken \+ 1;\s+)?try \{\s+await startPlayback\(item, options\);/);
   assert.match(source, /subscribe\('sleep-fired', \(\) => \{[\s\S]*?\n    stopReconnecting\(\);\s+\}\)/);
   assert.match(source, /addEventListener\('online', \(\) => \{ liveResume\.networkBack\(\); \}\)/);

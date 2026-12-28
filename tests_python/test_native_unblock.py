@@ -3,7 +3,10 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import worldmedia_native
 
@@ -69,6 +72,32 @@ class UnblockBundledAssembliesTests(unittest.TestCase):
     def test_missing_folders_are_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(worldmedia_native.unblock_bundled_assemblies(Path(directory) / "absent"), 0)
+
+    def test_python_311_entries_without_is_junction_still_skip_directory_links(self) -> None:
+        import _winapi
+
+        scandir = os.scandir
+
+        @contextmanager
+        def legacy_entries(folder):
+            with scandir(folder) as entries:
+                yield (SimpleNamespace(name=e.name, path=e.path, is_file=e.is_file, is_dir=e.is_dir, stat=e.stat)
+                       for e in entries)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "packages"
+            owned = root / "pythonnet" / "runtime" / "Python.Runtime.dll"
+            external = Path(directory) / "other" / "external.dll"
+            for path in (owned, external):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"test")
+                if not self._mark(path):
+                    self.skipTest("filesystem does not support alternate data streams")
+            _winapi.CreateJunction(str(external.parent), str(root / "pythonnet" / "link"))
+            with mock.patch.object(os, "scandir", legacy_entries):
+                self.assertEqual(worldmedia_native.unblock_bundled_assemblies(root), 1)
+            self.assertFalse(self._marked(owned))
+            self.assertTrue(self._marked(external))
 
     def test_package_and_nested_junctions_cannot_unblock_an_external_dll(self) -> None:
         import _winapi

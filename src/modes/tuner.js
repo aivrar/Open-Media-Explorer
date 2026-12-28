@@ -34,6 +34,7 @@ import {
 import { subscribe, getState, saveSettings, isFavorite } from '../lib/state.js';
 import { isComputerFavoriteId } from '../lib/profile-storage.js';
 import { isTabShown } from '../lib/top-tabs.js';
+import { hasLocalMediaTab } from '../lib/layout-config.js';
 import { getComputerLibrary, subscribeComputerLibrary } from '../lib/computer-library.js';
 import { COMPUTER_LOCK_EVENT, isComputerMediaLocked } from '../lib/computer-lock.js';
 import { computerQueueState, moveComputerQueue, playComputerEntries, setComputerShuffle } from '../lib/computer-play.js';
@@ -917,7 +918,7 @@ export function mixedFavoriteStops(
 ) {
   const seen = new Set();
   const groups = groupId ? favoriteGroupsSnapshot() : null;
-  const allowComputer = isTabShown('computer', settings);
+  const allowComputer = hasLocalMediaTab(settings);
   const allowBrowser = isTabShown('browser', settings);
   const matches = favoritesInDisplayOrder(favorites, settings).filter((item) => {
     if (!item?.id || seen.has(item.id)) return false;
@@ -2745,7 +2746,9 @@ export function renderTuner(host) {
   if (!ui.root && getState().settings.tunerFavoritesOnly === true) state.sourceFilter = FAVORITES;
   state.cardSize = normalizeTunerCardSize(getState().settings.tunerCardSize);
   let snapshot = getComputerLibrary();
-  let computerShown = getState().settings.tabsShown?.computer !== false;
+  // Swapping Music for Movies changes the dial even if both layouts have local media.
+  const localBands = settings => ownBands.filter(({ id }) => hasLocalMediaTab(settings, id));
+  let computerShown = localBands(getState().settings);
   let browserShown = getState().settings.tabsShown?.browser !== false;
   const readFolders = () => {
     offlineFolders = new Set(snapshot.folders.filter(folder => folder.available === false).map(folder => folder.id));
@@ -2789,7 +2792,7 @@ export function renderTuner(host) {
     const availabilityChanged = snapshot.folders !== next.folders || snapshot.missingFiles !== next.missingFiles;
     const foldersChanged = snapshot.folders !== next.folders;
     snapshot = next;
-    if (!computerShown) return;
+    if (!computerShown.length) return;
     if (foldersChanged) readFolders();
     if (itemsChanged || artChanged) {
       const wasMixed = isMixedBands();
@@ -2879,8 +2882,8 @@ export function renderTuner(host) {
     state.favoritesSort = nextSort;
     state.videoTitles = nextVideoTitles;
     if (videoTitlesChanged) favoriteViews.clear();
-    const nextShown = settings.tabsShown?.computer !== false;
-    const computerTabChanged = nextShown !== computerShown;
+    const nextShown = localBands(settings);
+    const computerTabChanged = !sameSelectedBands(nextShown, computerShown);
     const wasMixed = isMixedBands();
     let bandsMoved = false;
     if (computerTabChanged) {

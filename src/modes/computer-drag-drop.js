@@ -52,7 +52,7 @@ export function createComputerDropController({
   const playlistLabel = element('span', 'computer-playlist-label');
   playlistLabel.textContent = 'Playlists';
   tray.append(playlistLabel, playlistPills, addPlaylist);
-  personal.append(favoritesChip, tray, playlistStatus);
+  personal.append(favoritesChip, tray);
   // Committing a long name on mousedown can move the next pill away before
   // mouseup. Let the click choose its target before focus commits the edit.
   chips.addEventListener('mousedown', (event) => {
@@ -444,7 +444,7 @@ export function createComputerDropController({
   }
 
   return {
-    personal, favoritesChip, toast, syncPlaylistPills, showDroppedPlaylist, addToLatestPlaylist,
+    personal, favoritesChip, playlistStatus, toast, syncPlaylistPills, showDroppedPlaylist, addToLatestPlaylist,
     addSelectionToPlaylist, bindDrop, computerDropAccepted, importPlaylist, droppedPayload,
     receiveDrop, receiveFavoritesDrop, destroy,
   };

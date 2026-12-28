@@ -215,7 +215,7 @@ export function mountRecentPlaysPanel(ctx, render) {
     if (focused && !empty.hidden) (cards.find(card => card.dataset.recentId === focused) || libraryBtn).focus();
   }
 
-  listen(libraryBtn, 'click', () => deps.openMode('library'));
+  listen(libraryBtn, 'click', deps.openLibrary ?? (() => deps.openMode('library')));
   listen(tunerBtn, 'click', () => {
     if (!tunerBtn.hidden) deps.openMode('tuner');
   });

@@ -933,6 +933,8 @@ export function syncPersonalControls() {
   syncFavoritesActions();
   if (ui.searchInput) {
     ui.searchInput.value = personal ? personalFilters().query : view.query;
-    ui.searchInput.placeholder = personal ? 'Search saved titles and groups...' : 'Search radio, TV, archives...';
+    ui.searchInput.placeholder = personal ? 'Search saved titles and groups...'
+      : view.lockedSource === 'type:radio' ? 'Search radio stations...'
+      : view.lockedSource === 'type:tv' ? 'Search TV channels...' : 'Search radio, TV, archives...';
   }
 }

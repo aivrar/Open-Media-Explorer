@@ -96,6 +96,13 @@ export function activeTopTabs(settings) {
   return layout?.customized === true ? validTabs(layout.tabs) : BUILTIN_TAB_IDS.filter(id => isTabShown(id, settings));
 }
 
+export function hasLocalMediaTab(settings, band = null) {
+  return activeTopTabs(settings).some(id => {
+    const tab = DEDICATED_TAB_DEFS[id];
+    return id === 'computer' || (tab?.target === 'computer-surface' && (band == null || tab.kind === band));
+  });
+}
+
 export function availableTabsToAdd(settings) {
   const shown = activeTopTabs(settings);
   return ALL_LAYOUT_TAB_IDS.filter(id => !shown.includes(id));

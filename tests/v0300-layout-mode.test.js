@@ -6,7 +6,7 @@ import { TOP_TABS } from '../src/lib/top-tabs.js';
 import {
   ALL_LAYOUT_TAB_IDS, BUILTIN_TAB_IDS, DEDICATED_TAB_DEFS, DEFAULT_LAYOUT_CHROME, DEFAULT_UI_LAYOUT,
   LAYOUT_PRESETS, activeTopTabs, applyLayoutPreset, availableTabsToAdd, isDedicatedTab, isValidLayoutTab,
-  layoutTabLabel, normalizeUiLayout,
+  hasLocalMediaTab, layoutTabLabel, normalizeUiLayout,
 } from '../src/lib/layout-config.js';
 import { applyLayoutDocumentState, syncLayoutTopbar } from '../src/lib/layout-topbar.js';
 import { createLayoutEditor } from '../src/lib/layout-editor.js';
@@ -15,6 +15,8 @@ import { clearCache, getState, initState, normalizeSettings, saveSettings, setMo
 import { EXTRA_SETTINGS_STORAGE_KEY } from '../src/lib/profile-storage.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import { bindAppearanceTab, renderAppearanceTabHtml } from '../src/lib/settings/tabs/appearance.js';
+import { visibleBands } from '../src/modes/tuner-media.js';
+import { mixedFavoriteStops } from '../src/modes/tuner.js';
 
 const dedicated = ['movies', 'music', 'audiobooks', 'radio', 'tv'];
 const custom = (...tabs) => normalizeUiLayout({ customized: true, tabs });
@@ -88,6 +90,27 @@ test('legacy visibility keeps Library pinned until a layout is customized', () =
   assert.deepEqual(availableTabsToAdd(settings), ALL_LAYOUT_TAB_IDS.filter(id => !['tv', 'computer'].includes(id)));
 });
 
+test('Tuner shows exactly the local bands provided by the layout and retains playable Computer favorites', () => {
+  const items = [
+    { id: 'song', kind: 'audio', title: 'Track', duration: 120 },
+    { id: 'movie', kind: 'video', title: 'Film' },
+    { id: 'book', kind: 'audio', ext: 'm4b', title: 'Book', duration: 3600 },
+  ];
+  const favorite = { id: 'computer:song', title: 'Track', source: 'computer', type: 'audio' };
+  for (const [tabs, bands] of [
+    [['computer'], ['music', 'videos', 'audiobooks']], [['movies'], ['videos']], [['music'], ['music']],
+    [['audiobooks'], ['audiobooks']], [['music', 'movies'], ['music', 'videos']], [['radio', 'tv'], []],
+  ]) {
+    const settings = normalizeSettings({ uiLayout: custom('tuner', ...tabs) });
+    assert.equal(hasLocalMediaTab(settings), bands.length > 0);
+    assert.deepEqual(visibleBands(items, settings), ['radio', 'tv', ...bands]);
+    assert.deepEqual(visibleBands([], settings), ['radio', 'tv']);
+    const stops = mixedFavoriteStops([favorite], { settings, computerItems: items });
+    assert.deepEqual(stops.flatMap(stop => stop.entries), bands.length ? [items[0]] : []);
+  }
+  assert.equal(hasLocalMediaTab({ tabsShown: { computer: false } }), false);
+});
+
 async function profile(t) {
   const env = createMediaDom(t);
   const old = { ...getState() };
@@ -158,6 +181,25 @@ test('a launch preference can opt into a visible built-in while keeping a classi
   assert.equal(getState().settings.tabsShown.browser, false);
   saveSettings({ defaultMode: 'browser' });
   assert.equal(getState().settings.defaultMode, 'library');
+});
+
+test('classic launch preferences survive hiding, saving, restarting and re-enabling the tab', async t => {
+  const { doc } = await profile(t);
+  const { nav } = makeNav(doc);
+  for (const id of ['tuner', 'computer', 'about']) {
+    saveSettings({ uiLayout: applyLayoutPreset('default'), defaultMode: id });
+    saveSettings({ tabsShown: { [id]: false } });
+    assert.equal(getState().settings.defaultMode, id);
+    saveSettings({ defaultMode: id });
+    await initState();
+    const hidden = getState().settings;
+    assert.equal(hidden.defaultMode, id);
+    assert.equal(syncLayoutTopbar(nav, hidden, hidden.defaultMode, { doc }), 'library');
+    saveSettings({ tabsShown: { [id]: true } });
+    await initState();
+    const shown = getState().settings;
+    assert.equal(syncLayoutTopbar(nav, shown, shown.defaultMode, { doc }), id);
+  }
 });
 
 test('corrupt or concurrently replaced extra settings never break a subsequent tab toggle', async t => {
@@ -333,6 +375,8 @@ test('chrome popover persists each control and Escape dismisses the panel before
   click('Toolbar & chrome');
   const panel = app.querySelector('.layout-popover');
   const checks = panel.querySelectorAll('input');
+  assert.equal(checks.find(el => el.dataset.chrome === 'showComputerViewSwitchers').parentNode.textContent,
+    'File view & folder layout switchers');
   assert.deepEqual(checks.map(check => check.dataset.chrome), Object.keys(DEFAULT_LAYOUT_CHROME));
   for (const check of checks) {
     check.checked = !check.checked;
@@ -352,6 +396,47 @@ test('chrome popover persists each control and Escape dismisses the panel before
   assert.equal(editor.handleEscape(), false);
 });
 
+test('context menu restores the invoking tab, falls back if hidden, and locking twice leaves focus alone', async t => {
+  const { app, doc, buttons, editor } = await editorHarness(t);
+  buttons.tuner.focus();
+  editor.openContextMenu({ target: buttons.tuner });
+  assert.equal(buttons.tuner.hasAttribute('aria-expanded'), false);
+  const menu = app.querySelector('.layout-context-menu');
+  assert.equal(fire(menu, 'keydown', { key: 'Escape' }), false);
+  assert.equal(editor.panelOpen, false);
+  assert.equal(doc.activeElement, buttons.tuner);
+  editor.setEditing(false);
+  assert.equal(doc.activeElement, buttons.tuner);
+  editor.openContextMenu({ target: buttons.tuner });
+  buttons.tuner.hidden = true;
+  assert.equal(editor.handleEscape(), true);
+  assert.equal(doc.activeElement, buttons.library);
+});
+
+test('a context preset restores focus only after checking which tabs the preset kept', async t => {
+  const { doc, buttons, editor, click, nav } = await editorHarness(t);
+  editor.openContextMenu({ target: buttons.tuner });
+  click('Radio & TV');
+  assert.equal(doc.activeElement, buttons.tuner);
+  editor.openContextMenu({ target: buttons.tuner });
+  click('Media Center');
+  assert.equal(buttons.tuner.hidden, true);
+  assert.equal(doc.activeElement, nav.children.find(button => button.dataset.mode === getState().mode));
+  assert.equal(doc.activeElement.hidden, false);
+});
+
+test('a layout checkbox consumes Escape inside its popover before the document can lock editing', async t => {
+  const { app, doc, editor, click } = await editorHarness(t);
+  editor.setEditing(true);
+  const trigger = click('Toolbar & chrome');
+  const panel = app.querySelector('.layout-popover');
+  const event = delegated(panel, panel.querySelector('input'), 'keydown', { key: 'Escape' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(editor.panelOpen, false);
+  assert.equal(editor.editing, true);
+  assert.equal(doc.activeElement, trigger);
+});
+
 test('context menu, keyboard and drag use the same tab order and cannot change it after locking', async t => {
   const { nav, buttons, editor, shown, click, saved } = await editorHarness(t);
   editor.openContextMenu({ clientX: 8, clientY: 12 });
@@ -369,6 +454,11 @@ test('context menu, keyboard and drag use the same tab order and cannot change i
   delegated(nav, buttons.tuner, 'dragstart', { dataTransfer });
   delegated(nav, nav.children[0], 'dragover', { dataTransfer });
   assert.ok(nav.children[0].classList.contains('is-layout-drop'));
+  delegated(nav, nav.children[0], 'dragleave', { relatedTarget: buttons.tuner });
+  assert.ok(nav.children[0].classList.contains('is-layout-drop'));
+  delegated(nav, nav.children[0], 'dragleave', { relatedTarget: null });
+  assert.ok(!nav.children[0].classList.contains('is-layout-drop'));
+  delegated(nav, nav.children[0], 'dragover', { dataTransfer });
   delegated(nav, nav.children[0], 'drop', { dataTransfer });
   assert.deepEqual(saved().tabs.slice(0, 3), ['tuner', 'radio', 'tv']);
   assert.equal(getState().mode, 'radio');
@@ -424,12 +514,25 @@ test('editor code loads on demand and the locked chrome rules precede responsive
   assert.doesNotMatch(main, /^import .*from .*layout-editor/m);
   assert.match(main, /event\.ctrlKey && event\.shiftKey.*=== 'l'/);
   assert.match(main, /event\.key === 'Escape'/);
+  assert.match(main, /document\.addEventListener\('keydown', onLayoutKeydown\);/);
+  assert.doesNotMatch(main, /stopImmediatePropagation/);
   const base = readFileSync('src/styles/base.css', 'utf8');
   assert.match(base, /layout-editor\.css';\s*@import '\.\/base\/responsive-and-a11y\.css'/);
   const css = readFileSync('src/styles/base/layout-editor.css', 'utf8');
   for (const match of css.matchAll(/z-index: (\d+)/g)) assert.ok(Number(match[1]) < 50);
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /forced-colors/);
+  assert.match(css, /@media \(min-width: 1081px\) and \(max-width: 1240px\)\s*\{\s*:root\.is-compact-topbar \.mode-btn\s*\{\s*padding-inline: 4px;/);
+});
+
+test('locked media presets hide layout controls but leave the primary view picker reachable', () => {
+  const css = readFileSync('src/styles/base/layout-editor.css', 'utf8');
+  for (const id of ['media-center', 'local-hifi']) {
+    assert.equal(applyLayoutPreset(id).chrome.showComputerViewSwitchers, false);
+  }
+  assert.doesNotMatch(css, /\.computer-view-picker/);
+  assert.match(css, /data-chrome-computer-view-switchers="off"\]\s*:is\(\.computer-file-view-switch, \.computer-folder-layout-switch\)/);
+  assert.match(css, /data-layout-locked="true"\]\[data-chrome-computer-personal-strip="off"\][^{]*\.computer-personal-strip[^{}]*\.computer-selection-add-playlist[^{}]*\{\s*display: none;/);
 });
 
 test('the real layout shortcut ignores typing and overlays, toggles editing and gives popovers first Escape', async t => {
@@ -451,6 +554,23 @@ test('the real layout shortcut ignores typing and overlays, toggles editing and 
   assert.equal(await shortcut({ isContentEditable: true }), false);
   assert.equal(await shortcut(), true);
   assert.equal(app.children[1].id, 'layout-editor-bar');
+  doc.fullscreenElement = app;
+  assert.equal(await escape(), false);
+  assert.equal(await shortcut(), false);
+  doc.fullscreenElement = null;
+  const inline = doc.createElement('section');
+  inline.className = 'computer-showcase-editor';
+  const cancel = doc.createElement('button');
+  inline.append(cancel);
+  for (const target of [cancel, doc.createElement('input'), doc.createElement('textarea'), { isContentEditable: true },
+    { closest: selector => selector.includes('[role="dialog"]') }]) {
+    assert.equal(await shortcut(target, true), false);
+    assert.equal(await shortcut(target), false);
+  }
+  const prevented = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' });
+  prevented.preventDefault();
+  onLayoutKeydown(prevented);
+  assert.equal(doc.documentElement.dataset.layoutEditing, 'true');
   const modal = doc.createElement('div');
   modal.className = 'modal-backdrop';
   doc.body.append(modal);

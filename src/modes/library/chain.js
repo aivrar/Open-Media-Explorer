@@ -10,7 +10,7 @@ import { catalogScheduler, CATALOG_PRIORITY } from '../../lib/catalog-scheduler.
 import { searchOne, browsePageOne } from '../../lib/search.js';
 import {
   view, addItems, enforceResidentCeiling, getCatalogPinnedIds, markCatalogMutation,
-  PAGE_SIZE, RENDER_LIMIT_INITIAL, AUTO_CHAIN_MIN_GAP_MS, CHAIN_RENDER_MIN_GAP_MS,
+  PAGE_SIZE, AUTO_CHAIN_MIN_GAP_MS, CHAIN_RENDER_MIN_GAP_MS,
 } from './state.js';
 import {
   createSourceProgress, declaredWaitMs, isHeldProgress, isSlowRetryProgress, recordSourceFailure,
@@ -199,6 +199,7 @@ function currentGenerationSignal() {
 }
 
 function beginGeneration() {
+  searchJobs.clear();
   view.loadAbort?.abort(new DOMException('Catalog generation replaced', 'AbortError'));
   view.loadAbort = new AbortController();
   view.searchGen += 1;
@@ -325,15 +326,31 @@ async function fetchBrowsePage(sourceId, generation, options = {}) {
 // The generation whose searches are still being waited for; browse must not
 // start before that wait ends (runSearch schedules it afterwards).
 let searchWaitGeneration = 0;
+// The browse wait can end before a queued search runs, and a provider
+// enabled later never joins that wait. Track the current job per provider
+// until it settles, including the microtask before the scheduler sees it.
+const searchJobs = new Map();
+const interruptedSources = new Set();
+
+// lastQuery identifies the results already in the pool, including partial
+// results. A paused search still needs to finish even when its text matches.
+export function hasPendingCatalogQuery() {
+  return interruptedSources.size > 0 || (view.query || '').trim() !== (view.lastQuery || '').trim();
+}
 
 export async function runSearch() {
-  const { generation, signal } = beginGeneration();
+  const query = (view.query || '').trim();
+  // Pause already advanced the generation. Keep any newly enabled sources
+  // that joined it on mount and the results of providers that finished.
+  const resume = query && query === view.lastQuery && interruptedSources.size > 0;
+  const { generation, signal } = resume
+    ? { generation: view.searchGen, signal: currentGenerationSignal() }
+    : beginGeneration();
+  if (!resume) interruptedSources.clear();
   clearChainTimer();
   view.catalogActive = true;
-  const query = (view.query || '').trim();
   view.lastQuery = query;
   updateComputerHits();
-  view.renderLimit = RENDER_LIMIT_INITIAL;
 
   const hasBrowseHistory = view.sourceCounts.size > 0
     || [...view.sourceProgress.values()].some((progress) => (
@@ -372,18 +389,22 @@ export async function runSearch() {
   // Search is a bounded page-0 snapshot. Partial results still render as each
   // scheduled source completes; the finite browse cursors remain independent.
   view.loading = false;
-  view.sourceStatus.clear();
+  if (!resume) view.sourceStatus.clear();
   const startedAt = Date.now();
-  // A source inside a declared hold is not searched at all until it ends;
-  // it keeps saying why instead of showing "loading".
+  // New queries skip held sources. Interrupted jobs return to their place
+  // behind the scheduler's cooldown, without blocking the other providers.
   const enabledIds = fetchSourcesAllEnabled();
-  const sourceIds = enabledIds.filter((sourceId) => !sourceInDeclaredHold(sourceId, startedAt));
+  const sourceIds = enabledIds.filter(id => resume
+    ? interruptedSources.has(id) && !searchJobs.has(id)
+    : !sourceInDeclaredHold(id, startedAt));
   for (const source of SOURCES) {
+    if (resume && !interruptedSources.has(source.id)) continue;
     const status = enabledIds.includes(source.id)
       ? searchStartStatus(source.id, startedAt)
       : { state: 'disabled', count: 0 };
     mergeFiniteStatus(source.id, status);
   }
+  interruptedSources.clear();
   renderChainState();
 
   const searches = searchCatalogSources(sourceIds, query, { generation, signal });
@@ -409,11 +430,23 @@ function searchStartStatus(sourceId, now = Date.now()) {
     : { state: 'loading', count: 0, error: '', notice: '', retryAt: 0 };
 }
 
-function searchCatalogSources(sourceIds, query, { generation, signal, key = `search:${generation}:${query}` }) {
+function searchCatalogSources(sourceIds, query, {
+  generation, signal, key = `search:${generation}:${query}`, priority = CATALOG_PRIORITY.SEARCH,
+}) {
+  for (const id of sourceIds) {
+    // Some provider holds are recorded only on the browse cursor. Keep
+    // those deadlines too when queuing a replacement or re-enabled source.
+    const progress = view.sourceProgress.get(id);
+    if (isHeldProgress(progress)) {
+      catalogScheduler.setCooldown(id, progress.retryAt, { absolute: true, declared: true });
+    }
+    searchJobs.set(id, key);
+    interruptedSources.delete(id);
+  }
   return settleEachSource(sourceIds, (sourceId) => catalogScheduler.enqueue({
     sourceId,
     key,
-    priority: CATALOG_PRIORITY.SEARCH,
+    priority,
     signal,
     task: ({ signal: taskSignal }) => {
       const stale = () => taskSignal.aborted || generation !== view.searchGen;
@@ -443,7 +476,9 @@ function searchCatalogSources(sourceIds, query, { generation, signal, key = `sea
       });
     },
   }), (sourceId) => {
-    if (generation !== view.searchGen || signal.aborted) return;
+    // A disable/re-enable can replace the job within the same generation.
+    if (generation !== view.searchGen || signal.aborted || searchJobs.get(sourceId) !== key) return;
+    searchJobs.delete(sourceId);
     // A search-first session must still enroll live-snapshot adapters in their
     // independent refresh lifecycle. The adapter can donate the just-loaded
     // verified result, avoiding another network request while the manager takes
@@ -670,6 +705,8 @@ export function reconcileEnabledSources() {
       if (isHeldProgress(fresh)) mergeFiniteStatus(sourceId, statusFromProgress(fresh));
       snapshotManager.enableSource(sourceId);
     } else if (!enabled && previous.has(sourceId)) {
+      searchJobs.delete(sourceId);
+      interruptedSources.delete(sourceId);
       snapshotManager.disableSource(sourceId);
       const removed = removeSourceItems(view, sourceId);
       if (removed.length > 0) markCatalogMutation();
@@ -767,37 +804,19 @@ export function reconcileContentPreference(previous, current) {
   }
 
   const query = (view.lastQuery || '').trim();
-  const jobs = query
-    ? finiteSourceIds.map((sourceId) => catalogScheduler.enqueue({
-      sourceId,
+  const settled = query
+    ? searchCatalogSources(finiteSourceIds, query, {
+      generation, signal,
       key: `content-search:${generation}:${query}`,
       priority: CATALOG_PRIORITY.USER,
-      signal,
-      task: ({ signal: taskSignal }) => searchOne(sourceId, query, {
-        limit: PAGE_SIZE,
-        offset: 0,
-        signal: taskSignal,
-        throwOnError: true,
-        onPartial: (id, items) => {
-          if (taskSignal.aborted || generation !== view.searchGen) return;
-          addItems(items, query, { kind: 'search' });
-          mergeFiniteStatus(id, { state: 'ready', count: items.length, error: '' });
-          queueChainRender();
-        },
-        onError: (id, error) => {
-          if (taskSignal.aborted || generation !== view.searchGen) return;
-          recordSearchFailure(id, error, 0);
-          queueChainRender();
-        },
-      }),
-    }))
-    : finiteSourceIds.map((sourceId) => fetchBrowsePage(sourceId, generation, {
+    }).all
+    : Promise.allSettled(finiteSourceIds.map((sourceId) => fetchBrowsePage(sourceId, generation, {
       priority: CATALOG_PRIORITY.USER,
       signal,
       autoChain: false,
-    }));
+    })));
 
-  return Promise.allSettled(jobs).finally(() => {
+  return settled.finally(() => {
     if (generation !== view.searchGen || signal.aborted) return;
     queueChainRender();
     // Same wake-up as the normal chain, including for a skipped held source.
@@ -815,13 +834,15 @@ export function resumeCatalogWork() {
     globalThis.document.addEventListener('visibilitychange', onVisibility);
     unbindSnapshotVisibility = () => globalThis.document.removeEventListener('visibilitychange', onVisibility);
   }
-  restoreBrowseStatuses();
+  if (!view.lastQuery) restoreBrowseStatuses();
   lineWatch.start();
   scheduleNextLoad(0);
 }
 
 export function pauseCatalogWork() {
   if (!view.catalogActive && !unbindVisibility) return;
+  for (const id of searchJobs.keys()) interruptedSources.add(id);
+  searchJobs.clear();
   view.catalogActive = false;
   view.searchGen += 1;
   lineWatch.stop();

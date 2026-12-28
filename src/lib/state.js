@@ -346,13 +346,13 @@ export function normalizeSettings(value) {
     ? Object.fromEntries(BUILTIN_TAB_IDS.map(id => [id, uiLayout.tabs.includes(id)]))
     : normalizeTabsShown(source.tabsShown);
   const active = activeTopTabs({ tabsShown, uiLayout });
-  // Older profiles remember a hidden launch preference. The topbar resolves
-  // it at launch, so re-enabling the tab also restores the preference.
-  const launch = source.uiLayout ? {
-    defaultMode: active.includes(source.defaultMode) ? source.defaultMode : active[0] || 'library',
+  // Classic launch preferences survive hiding a tab. The topbar chooses
+  // a visible fallback at launch. Newer choices require a visible layout tab.
+  const launch = uiLayout.customized ? {
+    defaultMode: active.includes(source.defaultMode) ? source.defaultMode : active[0] || DEFAULT_SETTINGS.defaultMode,
   } : {
     defaultMode: ['library', 'tuner', 'computer', 'about'].includes(source.defaultMode)
-      ? source.defaultMode : DEFAULT_SETTINGS.defaultMode,
+      || (source.uiLayout && active.includes(source.defaultMode)) ? source.defaultMode : DEFAULT_SETTINGS.defaultMode,
   };
   return {
     ...source,
@@ -1627,10 +1627,7 @@ export function saveSettings(partial, authorization = null) {
   if (Object.hasOwn(requested, 'defaultMode') && !requested.uiLayout) {
     requested.uiLayout = normalizeUiLayout(currentSettings.uiLayout);
   }
-  const merged = { ...currentSettings, ...requested };
-  if (!Object.hasOwn(requested, 'uiLayout') && !merged.uiLayout?.customized
-      && !readExtraSettings(savedExtraSettingsRaw).uiLayout) delete merged.uiLayout;
-  state.settings = normalizeSettings(merged);
+  state.settings = normalizeSettings({ ...currentSettings, ...requested });
   try {
     const {
       tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingShowSurprise,

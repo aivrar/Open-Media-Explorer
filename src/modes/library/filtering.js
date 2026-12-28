@@ -445,8 +445,8 @@ export function personalEmptyMessage() {
 // its screen position once the new cards and their controls are in place.
 export function prepareFilterRestore(filtered, { signatureChanged, sameCollection, sameHost }) {
   // The applied catalog query can lag behind the search box during debounce.
-  const showingFiltered = hasBoxFilters() || Boolean((isPersonalSource()
-    ? personalFilters().query : view.lastQuery)?.trim() || (view.computerHits.length && view.query?.trim()));
+  const showingFiltered = isPersonalSource() ? Boolean(personalFilters().query?.trim())
+    : hasBoxFilters() || Boolean(view.lastQuery?.trim() || (view.computerHits.length && view.query?.trim()));
   const wasFiltered = lastRenderWasFiltered;
   lastRenderWasFiltered = showingFiltered;
   filterView.baseItems = showingFiltered ? null : filtered;

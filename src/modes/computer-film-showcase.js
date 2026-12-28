@@ -97,6 +97,7 @@ export function mountFilmShowcase(host, {
   let index = 0;
   let byGenre = false;
   let lastBarMode;
+  let lastGenre = '';
   let activeChip;
   let filter = '';
   let letters;
@@ -225,10 +226,9 @@ export function mountFilmShowcase(host, {
 
   function drawBar() {
     endScrub();
-    if (lastBarMode !== byGenre) {
-      choices.scrollLeft = 0;
-      lastBarMode = byGenre;
-    }
+    if (lastBarMode !== byGenre || (lastGenre && !filter)) choices.scrollLeft = 0;
+    lastBarMode = byGenre;
+    lastGenre = filter;
     activeChip = null;
     az.setAttribute('aria-pressed', String(!byGenre));
     genreMode.setAttribute('aria-pressed', String(byGenre));
@@ -250,7 +250,12 @@ export function mountFilmShowcase(host, {
   }
 
   function revealGenre() {
-    activeChip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    // Only move the strip. scrollIntoView can also move the enclosing page.
+    const chip = activeChip?.getBoundingClientRect?.();
+    const strip = choices.getBoundingClientRect?.();
+    if (!chip || !strip) return;
+    if (chip.left < strip.left) choices.scrollLeft += chip.left - strip.left;
+    else if (chip.right > strip.right) choices.scrollLeft += chip.right - strip.right;
   }
 
   function highlightLetter() {
@@ -275,7 +280,6 @@ export function mountFilmShowcase(host, {
     const key = list[index]?.key;
     filter = name;
     applyFilter(key);
-    if (byGenre && !filter) revealGenre();
     if (restoreFocus) selected?.center.focus?.({ preventScroll: true });
   }
 

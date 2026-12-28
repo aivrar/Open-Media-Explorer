@@ -42,7 +42,7 @@ export function locateLabel(settings, item, favorite = isFavorite) {
   }
   const location = stationLocation(item, favorite);
   if (!location) return '';
-  const target = stationDestination(settings, item);
+  const target = stationDestination(settings, location.item);
   return target === 'library' ? location.label : 'Show in ' + layoutTabLabel(target);
 }
 

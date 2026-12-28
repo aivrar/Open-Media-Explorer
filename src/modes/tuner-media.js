@@ -4,6 +4,7 @@ import {
 } from '../lib/computer-catalog.js';
 import { bookPlaybackOptions, bookResumeIndex } from '../lib/computer-play.js';
 import { isTabShown } from '../lib/top-tabs.js';
+import { hasLocalMediaTab } from '../lib/layout-config.js';
 
 export const ownBands = [
   { id: 'music', label: 'Music' }, { id: 'videos', label: 'Videos' }, { id: 'audiobooks', label: 'Audiobooks' },
@@ -152,9 +153,8 @@ function libraryIndex(items) {
 
 export function visibleBands(items, settings, { hasWeb = false, hasFavorites = false } = {}) {
   const bands = hasFavorites ? [FAVORITES_BAND, 'radio', 'tv'] : ['radio', 'tv'];
-  if (isTabShown('computer', settings)) {
-    const { available } = libraryIndex(items);
-    for (const { id } of ownBands) if (available.has(id)) bands.push(id);
+  for (const { id } of ownBands) {
+    if (hasLocalMediaTab(settings, id) && libraryIndex(items).available.has(id)) bands.push(id);
   }
   if (hasWeb && isTabShown('browser', settings)) bands.push(WEB_BAND);
   return bands;

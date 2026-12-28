@@ -1,10 +1,10 @@
 import { computerFileSubtitle, computerMoveDestinations, rankedComputerEntries } from '../../lib/computer-catalog.js';
-import { getComputerLibrary } from '../../lib/computer-library.js';
+import { computerLibrary, getComputerLibrary } from '../../lib/computer-library.js';
 import { isComputerMediaLocked } from '../../lib/computer-lock.js';
 import { makeComputerItem, playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder } from '../../lib/computer-play.js';
 import { isPlaceholderFavorite } from '../../lib/station-stream-addresses.js';
 import { isComputerItem } from '../../lib/item-model.js';
-import { playItem } from '../../lib/player.js';
+import { getPlaybackActionCount, getPlaybackSelectionGeneration, playItem } from '../../lib/player.js';
 import { filterItems } from './filter.js';
 import { getState } from '../../lib/state.js';
 import { isPersonalSource } from './personal.js';
@@ -149,11 +149,25 @@ export function nextPlayableLibraryItem(items, currentId) {
   }
 }
 
+let pendingFavoritePlay = 0;
+
 export async function playLibraryItem(item) {
   if (isPlaceholderFavorite(item)) return;
   if (!isComputerItem(item)) {
     const stream = item.stream_url || item.streamUrl;
     return playItem(stream && !item.stream_url ? { ...item, stream_url: stream } : item);
+  }
+  // Remember the displayed selection across the cold load. A later play or
+  // stop must win even if the first request is still waiting for the index.
+  const favorites = isPersonalSource() ? filterItems(getState().favorites || []).filter(isComputerItem) : null;
+  if (view.activeSource === 'favorites' && !getComputerLibrary().loaded) {
+    const request = ++pendingFavoritePlay;
+    const selection = getPlaybackSelectionGeneration();
+    const actions = getPlaybackActionCount();
+    await computerLibrary.ensureComputerLibrary();
+    // Browser and pending MPV selections can precede any playback action.
+    if (request !== pendingFavoritePlay || selection !== getPlaybackSelectionGeneration()
+        || actions !== getPlaybackActionCount() || isComputerMediaLocked(getState().settings)) return;
   }
   const { entry, missing, offline } = computerFileState(item);
   if (offline) {
@@ -164,20 +178,11 @@ export async function playLibraryItem(item) {
     reportMissingComputerFile();
     return;
   }
-  if (!isPersonalSource() && entry) {
-    const entries = filterItems(view.computerHits)
+  if (entry) {
+    const entries = (favorites || filterItems(view.computerHits))
       .map((hit) => computerFileState(hit).entry).filter(Boolean);
     const index = entries.indexOf(entry);
-    if (index >= 0) return playComputerEntries(entries, index);
+    return index >= 0 ? playComputerEntries(entries, index) : playComputerEntries([entry], 0);
   }
-  if (isPersonalSource() && entry) {
-    const favorites = filterItems(getState().favorites || [])
-      .filter((fav) => isComputerItem(fav))
-      .map((fav) => computerFileState(fav).entry)
-      .filter(Boolean);
-    const index = favorites.indexOf(entry);
-    if (favorites.length > 1 && index >= 0) return playComputerEntries(favorites, index);
-  }
-  if (entry) return playComputerEntries([entry], 0);
   return playItem(item);
 }

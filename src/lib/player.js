@@ -86,6 +86,9 @@ let computerPlayback = null;
 let pendingComputerStart = null;
 let computerTracks = null;
 let dockFullscreen = null;
+// Invalidate deferred selections even before routing accepts a request.
+// selectionSequence owns in-flight media and must survive duplicate clicks.
+let playbackSelectionGeneration = 0;
 let selectionSequence = 0;
 let routingComputerSelection = 0;
 let reserveSubtitleSlot;
@@ -896,6 +899,7 @@ export function readMpvStageBounds(dock, video = elements?.video, mode) {
 // When a start commits, playToken guards its media work against later switches.
 // Choosing a station that's waiting to reconnect tries it in the same episode.
 export async function playItem(item, options = {}) {
+  playbackSelectionGeneration++;
   const source = stationStreamSource(item);
   if (source !== item) {
     if (!playbackAllowed(item)) return;
@@ -919,6 +923,7 @@ export async function playItem(item, options = {}) {
 }
 
 async function playSelection(item, options, selection) {
+  playbackSelectionGeneration++;
   if (isWebBookmarkItem(item)) {
     if (mpvLoadIsLive()) stop();
     const targetUrl = item.stream_url || item.source_url;
@@ -1270,6 +1275,7 @@ export async function togglePlay() {
 }
 
 export function stop() {
+  playbackSelectionGeneration++;
   cancelReconnect();
   startWatch.end();
   selectionSequence++;
@@ -1450,6 +1456,7 @@ function syncVolumeUi() {
 }
 
 export function getPlaybackActionCount() { return reconnect.getPlaybackActionCount(); }
+export function getPlaybackSelectionGeneration() { return playbackSelectionGeneration; }
 
 export function getCurrentItem() { return currentItem; }
 

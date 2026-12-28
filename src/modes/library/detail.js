@@ -733,6 +733,7 @@ export function getRestorableDetailItem(currentItem, itemIndex, favorites = []) 
   if (!view.detailItemId) return null;
   if (currentItem?.id === view.detailItemId) return currentItem;
   return itemIndex?.get?.(view.detailItemId)
+    || (view.locatedStation?.id === view.detailItemId && view.locatedStation)
     || view.computerHits.find((item) => item.id === view.detailItemId)
     || favorites.find?.((item) => item?.id === view.detailItemId)
     || null;

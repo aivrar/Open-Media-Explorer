@@ -932,9 +932,10 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             message = fmt % args
         except (TypeError, ValueError):
             message = fmt
+        message = _COMPUTER_MEDIA_LOG_PATH.sub(r"\1<redacted>", message)
         sys.stderr.write(
             f"[{time.strftime('%H:%M:%S')}] request={request_id} "
-            f"message={redact_text(_COMPUTER_MEDIA_LOG_PATH.sub(r'\1<redacted>', message))}\n"
+            f"message={redact_text(message)}\n"
         )
 
     def handle(self) -> None:
