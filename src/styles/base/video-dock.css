@@ -938,7 +938,7 @@ button.duration-toggle:focus-visible {
 .player-seek.is-no-length, .player-time.is-no-length { visibility: hidden; }
 .player-progress:has(#player-seek.is-no-length) > #player-waveform { visibility: hidden; }
 .player-bar:not(.is-capture-only):has(:where(#player-seek.is-live)) {
-  grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto auto;
+  grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto auto;
 }
 .player-time { flex: none; }
 .player-progress:has(#player-seek.is-live) { grid-template-columns: auto auto; }

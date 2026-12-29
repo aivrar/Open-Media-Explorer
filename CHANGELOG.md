@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 - 2026-12-28
+
+Restored the classic default bottom player bar layout with the album/station thumbnail and track metadata anchored on the far left (`meta controls actions progress volume`), while keeping `-10s` and `+10s` side-by-side right after Play/Stop and keeping the optional `Center playback controls` toggle in `Edit Layout`.
+
+### Restored Default Player Bar Thumbnail & Metadata Placement
+- **Far-left player metadata (`src/index.html`, `src/styles/base/player-bar.css`, `src/styles/base/responsive-and-a11y.css`, `src/styles/base/video-dock.css`, `src/styles/wide-waveform.css`, `src/styles/base/layout-editor.css`, `tests/contracts.test.js`, `tests/player-bar-start.test.js`, `tests/player-bar-wide-title.test.js`, `tests/v0299-flip-and-skip.test.js`, `tests/v0300-layout-mode.test.js`, `tests/wide-waveform.test.js`):** Restored `.player-meta` ahead of `.player-controls` in DOM and CSS grid order across default, live, measuring, hidden-progress, stacked, and Wide Waveform states, retained `[Play] [Stop] [-10s] [+10s] [Try next] [Prev] [Next] [Shuffle]` button order, preserved centered playback controls when enabled, and reserved 4px focus-ring clearance on stacked `.player-primary` rows.
+
 ## 0.3.2 - 2026-12-28
 
 Full-app v0.3.x stability, visual-polish, and hardening release fixing 42 verified issues across frontend state/lifecycle, Now Playing Art FX & layout responsiveness, accessibility, native Windows/MPV/FFmpeg hosting, updater/backup resilience, and portable build recovery.

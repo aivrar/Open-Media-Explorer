@@ -309,6 +309,18 @@ test('classic player controls stay visible and centering previews before locking
   }
 });
 
+test('Center playback controls keeps metadata first and centers the transport only in the rendered single row', () => {
+  const css = readFileSync('src/styles/base/layout-editor.css', 'utf8').replace(/\s+/g, ' ');
+  const center = ':root[data-chrome-center-player-controls="on"] ';
+  const selector = center + '#player-bar:not(.is-capture-only, [data-measuring], [data-fit="stack"])';
+  const grid = css.split(selector)[1].split('&')[0];
+  assert.match(grid, /grid-template-areas: "meta progress controls actions volume" !important;/);
+  assert.match(grid, /grid-template-columns: minmax\(var\(--player-meta-min\), 1\.4fr\) var\(--center-progress, minmax\(max-content, 1fr\)\) max-content/);
+  assert.match(grid, /calc\(50% - var\(--player-center-tail, 190px\) - 8px\)/);
+  assert.ok(css.includes(center + ':is(#app[data-wide-waveform="true"], #app:has(#player-seek.is-live)) { --center-progress: max-content; }'));
+  assert.doesNotMatch(css, /\.player-(?:meta|controls) \{[^}]*\border:/);
+});
+
 test('editing temporarily reveals all controls and suspends compact spacing', t => {
   const root = createMediaDom(t).doc.documentElement;
   const chrome = Object.fromEntries(Object.keys(DEFAULT_LAYOUT_CHROME).map(key => [key, key === 'compactTopbar']));

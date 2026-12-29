@@ -225,7 +225,11 @@ test('the player bar is one row: no status line under the buttons, and a lower b
   const css = (await readCss('src/styles/base.css')).replace(/\r\n/g, '\n');
   const html = (await read('src/index.html')).replace(/\r\n/g, '\n');
   const bar = css.match(/\n\.player-bar \{([^}]*)\}/)[1];
-  assert.match(bar, /grid-template-areas: "controls meta actions progress volume";/);
+  assert.match(bar, /grid-template-areas: "meta controls actions progress volume";/);
+  assert.match(css, /\.player-meta \{\s*grid-area: meta;/);
+  assert.match(css, /\.player-controls \{\s*grid-area: controls;/);
+  const meta = html.match(/<div class="player-primary">\s*<div class="player-meta">([\s\S]*?)<div class="player-controls">/)[1];
+  assert.match(meta, /id="player-art"[\s\S]*?id="player-title"[\s\S]*?id="player-source"[\s\S]*?id="player-fav"/);
   assert.match(bar, /grid-template-rows: minmax\(56px, auto\);/);
   assert.match(bar, /align-items: center;/);
   assert.match(bar, /gap: 0 8px;/);

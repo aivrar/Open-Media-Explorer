@@ -162,10 +162,6 @@
 :root[data-chrome-center-player-controls="on"] :is(#app[data-wide-waveform="true"], #app:has(#player-seek.is-live)) {
   --center-progress: max-content;
 }
-:root[data-chrome-center-player-controls="on"] #player-bar[data-fit="stack"] .player-primary {
-  overflow-x: auto;
-  & .player-meta { order: -1; min-width: var(--player-meta-min); }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .mode-btn.is-layout-editing, #layout-editor-bar *, .layout-popover * { transition: none; }

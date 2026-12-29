@@ -71,6 +71,38 @@
 
       <footer id="player-bar" class="player-bar is-idle" inert>
         <div class="player-primary">
+          <div class="player-meta">
+            <div class="player-art-box">
+              <span id="player-art-initials" class="player-art-initials is-emblem" aria-hidden="true"></span>
+              <img id="player-art" alt="" />
+            </div>
+            <div class="player-text">
+              <div id="player-title" class="player-title"></div>
+              <div id="player-resume-actions" class="player-resume-actions" role="group" aria-label="Resume playback" hidden>
+                <button id="player-resume-part" class="btn btn-primary" type="button">Resume</button>
+                <button id="player-start-over" class="btn" type="button">Start over</button>
+              </div>
+              <div class="player-source-row">
+                <div id="player-source" class="player-source"></div>
+                <button id="player-song-star" class="player-song-star" type="button" title="Star this song" aria-label="Star this song" aria-pressed="false" hidden>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <button id="player-fav" class="player-fav" type="button" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+            </button>
+            <button id="player-fav-cat" class="player-fav player-fav-cat" type="button" title="Choose Favorites category" aria-label="Choose Favorites category" aria-haspopup="menu" aria-expanded="false" hidden>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/>
+                <circle cx="8" cy="8" r="1.6"/>
+              </svg>
+            </button>
+          </div>
           <div class="player-controls">
             <button id="player-play" class="player-btn" aria-label="Play" aria-pressed="false" title="Play">
               <svg id="icon-play" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
@@ -104,38 +136,6 @@
             </span>
             <button id="player-shuffle" class="player-btn player-shuffle" type="button" aria-label="Shuffle" aria-pressed="false" title="Shuffle: Off" hidden>
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h3c4 0 8 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 5-5m2-3c2-3 3-4 5-4h3m-3-3 3 3-3 3"/></svg>
-            </button>
-          </div>
-          <div class="player-meta">
-            <div class="player-art-box">
-              <span id="player-art-initials" class="player-art-initials is-emblem" aria-hidden="true"></span>
-              <img id="player-art" alt="" />
-            </div>
-            <div class="player-text">
-              <div id="player-title" class="player-title"></div>
-              <div id="player-resume-actions" class="player-resume-actions" role="group" aria-label="Resume playback" hidden>
-                <button id="player-resume-part" class="btn btn-primary" type="button">Resume</button>
-                <button id="player-start-over" class="btn" type="button">Start over</button>
-              </div>
-              <div class="player-source-row">
-                <div id="player-source" class="player-source"></div>
-                <button id="player-song-star" class="player-song-star" type="button" title="Star this song" aria-label="Star this song" aria-pressed="false" hidden>
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <button id="player-fav" class="player-fav" type="button" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-              </svg>
-            </button>
-            <button id="player-fav-cat" class="player-fav player-fav-cat" type="button" title="Choose Favorites category" aria-label="Choose Favorites category" aria-haspopup="menu" aria-expanded="false" hidden>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/>
-                <circle cx="8" cy="8" r="1.6"/>
-              </svg>
             </button>
           </div>
         </div>

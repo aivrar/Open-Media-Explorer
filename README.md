@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.3.2 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.2/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.2/WorldMediaWindows-0.3.2-portable.zip)
-&middot; [What's new in v0.3.2](docs/RELEASE_NOTES_0.3.2.md)
+[**Download v0.3.3 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.3/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.3.3/WorldMediaWindows-0.3.3-portable.zip)
+&middot; [What's new in v0.3.3](docs/RELEASE_NOTES_0.3.3.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.3.2:** **Full-App v0.3.x Shakeout — Visual Polish, Runtime Hardening & Native/Updater Safety**
-> (Overhauled Now Playing Art FX `Dynamic` bleed for clean rounded masking, artwork-derived glow, and sharp text legibility; fixed `Edit Layout` on Tuner, Wide Waveform player-bar fit, Book Reader layering/focus/contrast, preset-aware Guided Tour, and Library `/` search; hardened Profile Reset, settings rollback, cold-start playlist drops, Movies editor drafts, Tuner band reconciliation, Favorites A–Z playback, and discrete wheel volume; and hardened portable build data recovery, recording disk-full preservation, active FFmpeg consumer leases, bounded MPV shutdown, updater worker/rollback safety, multi-monitor fullscreen sizing, opaque backup preservation, and catalog HTTPS deadlines).
-> See the [v0.3.2 Release Notes](docs/RELEASE_NOTES_0.3.2.md)
+> **New in v0.3.3:** **Restored Classic Far-Left Player Bar Thumbnail + Full v0.3.x Shakeout Polish**
+> (Restored the album/station thumbnail and track metadata back to the far left of the default player bar across standard, live, stacked, and Wide Waveform views while keeping `-10s`/`+10s` skip buttons adjacent and keeping optional `Center playback controls` in `Edit Layout`, building directly on v0.3.2's 42-fix full-app shakeout).
+> See the [v0.3.3 Release Notes](docs/RELEASE_NOTES_0.3.3.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

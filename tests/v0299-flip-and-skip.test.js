@@ -37,8 +37,8 @@ test('skip buttons stay together after Stop and flip follows the meter in seekab
   const html = await read('src/index.html');
   const css = await readCss('src/styles/base.css');
   const controls = html.split('<div class="player-controls">')[1].split('</div>')[0];
-  assert.deepEqual([...controls.matchAll(/<button id="player-([^"]+)"/g)].slice(0, 7).map(m => m[1]),
-    ['play', 'stop', 'skip-back', 'skip-forward', 'next-broken', 'previous-part', 'next-part']);
+  assert.deepEqual([...controls.matchAll(/<button id="player-([^"]+)"/g)].map(m => m[1]),
+    ['play', 'stop', 'skip-back', 'skip-forward', 'next-broken', 'previous-part', 'next-part', 'shuffle']);
   assert.match(controls, /id="player-skip-back"[^>]*aria-label="Back 10 seconds"[^>]* hidden>\s*<svg width="20" height="20"[^]*?>10<\/text>\s*<\/svg>\s*<\/button>\s*<button id="player-skip-forward"[^>]*aria-label="Forward 10 seconds"[^>]* hidden>\s*<svg width="20" height="20"[^]*?>10<\/text>\s*<\/svg>\s*<\/button>\s*<button id="player-next-broken"/);
   assert.match(html, /id="player-meter"[^]*?<\/div>\s*<button id="player-flip"[^>]*aria-pressed="false"[^>]* hidden>\s*<svg width="18" height="18"[^]*?<\/button>\s*<span id="player-time"/);
   assert.match(css, /#video-el\.is-flipped-x\s*\{\s*transform: scaleX\(-1\);\s*transform-origin: center;/);
@@ -101,12 +101,12 @@ test('wide waveform removes empty progress tracks in full, compact, measuring an
   const hidden = ':has(#player-flip[hidden])';
   const empty = ':is(:has(#player-meter[hidden]), [data-fit="meter"]';
   const compact = '[data-fit="time"], [data-fit="record"], [data-fit="eq"]';
-  const collapse = ' grid-template-areas: "controls meta actions volume"; & .player-progress { display: none; }';
+  const collapse = ' grid-template-areas: "meta controls actions volume"; & .player-progress { display: none; }';
   assert.ok(css.includes(bar + ':not(.is-capture-only):not([data-measuring]):not([data-fit="stack"])'
-    + hidden + empty + ', ' + compact + ') { grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto;' + collapse));
+    + hidden + empty + ', ' + compact + ') { grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto;' + collapse));
   assert.ok(css.includes(bar + '[data-measuring]:is(' + compact + ')' + hidden + ', '
     + bar + '[data-measuring]:not(.is-capture-only):not([data-fit="stack"])' + hidden + empty
-    + ') { grid-template-columns: max-content var(--player-meta-min) repeat(2, max-content);' + collapse));
+    + ') { grid-template-columns: var(--player-meta-min) repeat(3, max-content);' + collapse));
   assert.ok(css.includes(bar + '[data-fit="stack"]' + hidden + ' { grid-template-columns: minmax(0, 1fr) auto;'
     + ' grid-template-areas: "primary primary" "actions volume"; & .player-progress { display: none; }'));
 });

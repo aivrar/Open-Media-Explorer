@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.3.3 (2026-12-28)
+
+**Restored Classic Far-Left Player Bar Thumbnail:**
+Restored `[Thumbnail + Title + Artist + Favorites]` (`meta`) back to the far left of the default bottom player bar (`meta controls actions progress volume`) across standard, live, measuring, hidden-progress, stacked, and Now Playing **Wide Waveform** views, while preserving the adjacent `-10s`/`+10s` skip button order right after Play/Stop, keeping **Edit Layout → Toolbar & chrome → `Center playback controls`** working identically, and reserving 4px focus-ring clearance in stacked narrow-window mode.
+[Release notes](../RELEASE_NOTES_0.3.3.md)
+
 ## v0.3.2 (2026-12-28)
 
 **Full-App v0.3.x Shakeout — Visual Polish, Runtime Hardening & Native/Updater Safety:**

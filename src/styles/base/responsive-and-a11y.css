@@ -126,8 +126,8 @@
 
 /* With no live progress controls, remove that grid track and its gap. */
 .player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(:where(#player-flip[hidden])) {
-  grid-template-columns: auto minmax(var(--player-meta-min), 1fr) auto auto;
-  grid-template-areas: "controls meta actions volume";
+  grid-template-columns: minmax(var(--player-meta-min), 1fr) auto auto auto;
+  grid-template-areas: "meta controls actions volume";
 }
 .player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) .player-progress:has(> #player-flip[hidden]) { display: none; }
 
@@ -135,10 +135,10 @@
    buttons. Only the title track needs an explicit measuring width. */
 #player-bar[data-measuring] {
   width: max-content;
-  grid-template-columns: max-content var(--player-meta-min) repeat(3, max-content);
+  grid-template-columns: var(--player-meta-min) repeat(4, max-content);
 }
 #player-bar[data-measuring]:has(#player-seek.is-live):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]):has(#player-flip[hidden]) {
-  grid-template-columns: max-content var(--player-meta-min) repeat(2, max-content);
+  grid-template-columns: var(--player-meta-min) repeat(3, max-content);
 }
 #app.has-player:has(.player-bar[data-fit="stack"]),
 #app.has-player:has(.player-bar[data-fit="stack"]) + #modal-host { --player-h: 120px; }
@@ -153,20 +153,25 @@
   grid-template-areas: "primary primary" "actions volume";
   & .player-progress { display: none; }
 }
-.player-bar[data-fit="stack"] .player-primary { display: flex; }
 .player-bar[data-fit="stack"] .player-actions { overflow-x: auto; }
 .player-bar[data-fit="stack"] .volume-stepper { width: auto; flex-direction: row-reverse; height: 24px; }
 .player-bar[data-fit="stack"] .volume-step { width: 18px; height: auto; }
 .player-bar[data-fit="stack"] .volume-led { height: auto; }
 
-.player-primary {
+.player-bar[data-fit="stack"] .player-primary {
+  display: flex;
   grid-area: primary;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow-x: auto;
+  /* Make room for the 2px focus outline and its 2px offset without moving the row. */
+  padding: 4px;
+  margin: -4px;
+  scroll-padding-inline: 4px;
+  & > .player-meta { flex: 1; min-width: var(--player-meta-min); }
+  & > .player-controls { flex: none; }
 }
-.player-primary > .player-meta { flex: 1; }
-.player-primary > .player-controls { flex: none; }
 
 #app.has-capture-only + #modal-host,
 #app.has-capture-only { --player-h: 72px; }

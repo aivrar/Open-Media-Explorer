@@ -25,8 +25,8 @@
   --player-meta-min: 160px;
   display: grid;
   min-width: 0;
-  grid-template-columns: auto minmax(var(--player-meta-min), 1.4fr) auto minmax(max-content, 1fr) auto;
-  grid-template-areas: "controls meta actions progress volume";
+  grid-template-columns: minmax(var(--player-meta-min), 1.4fr) auto auto minmax(max-content, 1fr) auto;
+  grid-template-areas: "meta controls actions progress volume";
   grid-template-rows: minmax(56px, auto);
   align-items: center;
   gap: 0 8px;

@@ -822,7 +822,7 @@ test('wide waveform CSS and HTML link preserve hygiene, full-width stability, vi
   assert.doesNotMatch(css, /backdrop-filter/);
   assert.match(css, /#app\[data-wide-waveform="true"\][^{]*\.player-progress > :is\(#player-time, #player-waveform, #player-seek, #player-dur, \.waveform-hover-card\)/);
   // Wide waveform preserves player-bar-fit [data-measuring] and [data-fit="stack"] grid rules.
-  assert.match(css, /#app\[data-wide-waveform="true"\] \.player-bar:not\(\.is-capture-only\):not\(\[data-measuring\]\):not\(\[data-fit="stack"\]\)/);
+  assert.match(css, /#app\[data-wide-waveform="true"\] \.player-bar:not\(\.is-capture-only\):not\(\[data-measuring\]\):not\(\[data-fit="stack"\]\) \{\s*grid-template-columns: minmax\(var\(--player-meta-min\), 1fr\) auto auto auto auto;\s*\}/);
   assert.match(css, /#app\[data-wide-waveform="true"\] #player-bar\[data-measuring\]:is\(\[data-fit="time"\], \[data-fit="record"\], \[data-fit="eq"\]\)/);
   // Wide waveform NEVER shrinks horizontally under #app.has-video.
   assert.doesNotMatch(css, /#app\.has-video\s+\.np-wide-waveform/);

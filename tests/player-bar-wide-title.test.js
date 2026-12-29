@@ -62,17 +62,22 @@ test('centering measures the core separately from optional buttons and refits on
   const bar = new FakeElement('player-bar', 'footer');
   bar.ownerDocument = { documentElement: root };
   let skip = true;
+  const left = 14 + 160 + 8; // Bar padding, metadata and the gap before Play.
   const boxes = {
-    '#player-play': { left: 14 }, '#player-stop': { right: 98 },
-    '#player-skip-forward:not([hidden])': { right: 182 },
-    '.player-controls': { right: 222 }, '.player-volume': { width: 110 },
+    '#player-play': { left }, '#player-stop': { right: left + 84 },
+    '#player-skip-forward:not([hidden])': { right: left + 168 },
+    '.player-controls': { right: left + 208 }, '.player-volume': { width: 110 },
   };
   bar.querySelector = selector => {
     if (!boxes[selector] || (!skip && selector.includes('skip'))) return null;
     return { getBoundingClientRect: () => boxes[selector] };
   };
-  bar.getBoundingClientRect = () => ({ width: 1440 });
-  bar.style.setProperty = (key, value) => { bar.style[key] = value; };
+  let width = 1440;
+  bar.getBoundingClientRect = () => ({ width: bar.dataset.measuring === undefined ? width : 720 });
+  bar.style.setProperty = (key, value) => {
+    assert.equal(bar.dataset.measuring, '');
+    bar.style[key] = value;
+  };
   let onMutation;
   class Resize { observe() {} disconnect() {} }
   class Mutation extends Resize {
@@ -86,9 +91,16 @@ test('centering measures the core separately from optional buttons and refits on
   root.dataset.chromeCenterPlayerControls = 'on';
   onMutation([{ type: 'attributes', target: root, attributeName: 'data-chrome-center-player-controls', oldValue: 'off' }]);
   assert.equal(bar.style['--player-center-tail'], '234px');
+  width = 480;
   skip = false;
-  boxes['.player-controls'].right = 138;
-  onMutation([{ type: 'attributes', target: bar, attributeName: 'hidden', oldValue: '' }]);
+  boxes['.player-controls'].right = left + 124;
+  const changed = [{ type: 'attributes', target: bar, attributeName: 'hidden', oldValue: '' }];
+  onMutation(changed);
+  assert.equal(bar.dataset.fit, 'stack');
+  assert.equal(bar.style['--player-center-tail'], '234px', 'stack skips the single-row centering calculation');
+  width = 1440;
+  onMutation(changed);
+  assert.equal(bar.dataset.fit, 'full');
   assert.equal(bar.style['--player-center-tail'], '192px');
 });
 
@@ -181,12 +193,12 @@ test('Computer track buttons compact before other footer controls', async (t) =>
 
 test('one-row measurement uses the visible buttons, gaps and title floor', async () => {
   const css = await readCss('src/styles/base.css');
-  assert.match(css, /#player-bar\[data-measuring\] \{\s*width: max-content;\s*grid-template-columns: max-content var\(--player-meta-min\) repeat\(3, max-content\)/);
-  assert.match(css, /grid-template-columns: auto minmax\(var\(--player-meta-min\), 1\.4fr\) auto minmax\(max-content, 1fr\) auto/);
+  assert.match(css, /#player-bar\[data-measuring\] \{\s*width: max-content;\s*grid-template-columns: var\(--player-meta-min\) repeat\(4, max-content\)/);
+  assert.match(css, /grid-template-columns: minmax\(var\(--player-meta-min\), 1\.4fr\) auto auto minmax\(max-content, 1fr\) auto/);
   assert.match(css, /\.player-bar \{\s*--player-meta-min: 160px;/);
   assert.match(css, /\.player-bar:has\(\.player-fav-cat:not\(\[hidden\]\)\):not\(:has\(\.player-resume-actions:not\(\[hidden\]\)\)\) \{\s*--player-meta-min: 200px;/);
-  assert.match(css, /grid-template-columns: auto minmax\(var\(--player-meta-min\), 1fr\) auto auto;/);
-  assert.match(css, /grid-template-columns: max-content var\(--player-meta-min\) repeat\(2, max-content\);/);
+  assert.match(css, /grid-template-columns: minmax\(var\(--player-meta-min\), 1fr\) auto auto auto;\s*grid-template-areas: "meta controls actions volume";/);
+  assert.match(css, /#player-bar\[data-measuring\]:has\(#player-seek\.is-live\)[^{]*\{\s*grid-template-columns: var\(--player-meta-min\) repeat\(3, max-content\);/);
   assert.match(css, /\.player-picture \{\s*width: 68px;/);
   assert.match(css, /\.player-volume > \.volume-stepper \{ width: 30px;/);
   assert.match(css, /\.player-picture-slot\[inert\] \{ display: none;/);
@@ -228,7 +240,16 @@ test('the same footer groups fill the one-row and stacked layouts', async () => 
   }
   assert.deepEqual(stack, [bar]);
   assert.deepEqual(bar.children.map(n => n.className), ['player-primary', 'player-actions', 'player-progress', 'player-volume']);
-  assert.deepEqual(bar.children[0].children.map(n => n.className), ['player-controls', 'player-meta']);
+  assert.deepEqual(bar.children[0].children.map(n => n.className), ['player-meta', 'player-controls']);
+
+  const css = await readCss('src/styles/base.css');
+  const stacked = css.split('.player-bar[data-fit="stack"] .player-primary {')[1].split('\n}')[0];
+  assert.match(stacked, /display: flex;/);
+  assert.match(stacked, /overflow-x: auto;/);
+  assert.match(stacked, /\s+padding: 4px;\s*margin: -4px;/, 'leave room for artwork and transport focus rings without shifting the row');
+  assert.match(stacked, /& > \.player-meta \{ flex: 1; min-width: var\(--player-meta-min\); \}/);
+  assert.match(stacked, /& > \.player-controls \{ flex: none; \}/);
+  assert.doesNotMatch(stacked, /order:|row-reverse/);
 });
 
 test('Clear cache keeps its full label in Settings', async () => {

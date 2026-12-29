@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.3.2. Learn to install the app, browse ten public sources,
+It covers version 0.3.3. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,15 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.3.2
+## New in 0.2.16 to 0.3.3
+
+- **Restored Classic Far-Left Player Bar Thumbnail (v0.3.3):**
+  Restored `[Thumbnail + Title + Artist + Favorites]` back to the far left of
+  the default bottom player bar across standard, live, stacked, and Now Playing
+  **Wide Waveform** layouts (with 4px focus-ring clearance in stacked mode),
+  while keeping `-10s`/`+10s` side-by-side right after Play/Stop and keeping
+  **Edit Layout → Toolbar & chrome → `Center playback controls`** available for
+  users who prefer centered transport controls.
 
 - **Full-App v0.3.x Shakeout — Visual Polish, Runtime Hardening & Native/Updater Safety (v0.3.2):**
   Overhauled **Now Playing Art FX (`Dynamic` bleed)** with rounded-corner
