@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
@@ -120,6 +121,24 @@ class ToolStatus:
         }
 
 
+# Computer workers also discover executables directly. Share the removal
+# gate with them, including probes and jobs that run several child processes.
+_consumer_lock = threading.RLock()
+_consumers = 0
+
+
+@contextmanager
+def ffmpeg_lease():
+    global _consumers
+    with _consumer_lock:
+        _consumers += 1
+    try:
+        yield
+    finally:
+        with _consumer_lock:
+            _consumers -= 1
+
+
 def _windows_process_flags() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
@@ -171,6 +190,7 @@ def _parse_capability_table(output: str) -> set[str]:
     return found
 
 
+@ffmpeg_lease()
 def probe_toolchain(candidate: ToolCandidate, runner: Callable = subprocess.run) -> ProbeResult:
     if not candidate.ffmpeg_path.is_file() or not candidate.ffprobe_path.is_file():
         return ProbeResult(False, None, _empty_capabilities(), reason="Both ffmpeg.exe and ffprobe.exe are required.")
@@ -384,7 +404,7 @@ def query_release_asset(
         try:
             upstream = selected.open(
                 GITHUB_RELEASE_API,
-                headers={"User-Agent": "WorldMediaWindows/0.3.1"},
+                headers={"User-Agent": "WorldMediaWindows/0.3.2"},
                 cancel=cancellation,
             )
             try:
@@ -698,7 +718,7 @@ def download_asset(
         try:
             upstream = selected.open(
                 asset.download_url,
-                headers={"User-Agent": "WorldMediaWindows/0.3.1"},
+                headers={"User-Agent": "WorldMediaWindows/0.3.2"},
                 cancel=cancellation,
             )
             if on_upstream:
@@ -897,6 +917,8 @@ def remove_managed(paths: RuntimePaths, destination: str, *, active_binary: Path
 
 
 class FfmpegService:
+    lease = staticmethod(ffmpeg_lease)
+
     def __init__(
         self,
         paths: RuntimePaths | None = None,
@@ -1057,11 +1079,17 @@ class FfmpegService:
             with self._lock:
                 if self._thread and self._thread.is_alive():
                     raise FfmpegError("Cannot remove FFmpeg during installation.", code="INSTALL_ACTIVE")
-            current = self.status() if destination == "LocalAppData" else None
-            active = Path(current.ffmpeg_path) if current and current.source == destination and current.ffmpeg_path else None
-            remove_managed(self.paths, destination, active_binary=active)
-            with self._lock:
-                self._status = ToolStatus(state="checking")
+            with _consumer_lock:
+                if _consumers:
+                    raise FfmpegError(
+                        "FFmpeg is in use. Wait for recordings, conversions and other media tasks to finish.",
+                        code="FFMPEG_IN_USE", retryable=True,
+                    )
+                current = self.status() if destination == "LocalAppData" else None
+                active = Path(current.ffmpeg_path) if current and current.source == destination and current.ffmpeg_path else None
+                remove_managed(self.paths, destination, active_binary=active)
+                with self._lock:
+                    self._status = ToolStatus(state="checking")
             return self.status(refresh=True)
 
     def wait(self, timeout: float | None = None) -> ToolStatus:

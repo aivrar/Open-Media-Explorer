@@ -1,6 +1,7 @@
 """Render opaque cover art and check the actual edge pixels in headless Edge."""
 import io
 import os
+import re
 import shutil
 import unittest
 from pathlib import Path
@@ -13,6 +14,17 @@ except ImportError:
     sync_playwright = None
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
+CSS_IMPORT_RE = re.compile(r"""^\s*@import\s+(?:url\()?\s*['"]([^'"]+)['"]\s*\)?\s*;\s*$""", re.MULTILINE)
+
+
+def inline_css(path: Path, seen: set[Path] | None = None) -> str:
+    resolved = path.resolve()
+    visited = set() if seen is None else seen
+    if resolved in visited:
+        return ''
+    visited.add(resolved)
+    text = resolved.read_text(encoding='utf-8')
+    return CSS_IMPORT_RE.sub(lambda m: inline_css(resolved.parent / m.group(1), visited), text)
 
 
 def browser_path():
@@ -58,7 +70,7 @@ class DropLayoutTest(unittest.TestCase):
         page = self.new_page(viewport={'width': 1100, 'height': 800})
         page.set_content('<!doctype html><main></main>')
         for sheet in ('base', 'library', 'computer'):
-            page.add_style_tag(path=SRC / 'styles' / (sheet + '.css'))
+            page.add_style_tag(content=inline_css(SRC / 'styles' / (sheet + '.css')))
         page.evaluate("""() => {
             document.documentElement.classList.add('is-eq-preset-dragging');
             const main = document.querySelector('main');
@@ -166,6 +178,7 @@ class DropLayoutTest(unittest.TestCase):
             tour.wait_for(state='detached')
             self.assertTrue(replay.evaluate('node => node === document.activeElement'))
         page.get_by_role('button', name='Settings', exact=True).click()
+        page.locator('[data-settings-modal]').get_by_role('tab', name='About', exact=True).click()
         page.get_by_role('button', name='Guided tour', exact=True).click()
         tour.wait_for()
         self.assertEqual(page.locator('[data-settings-modal]').count(), 0)

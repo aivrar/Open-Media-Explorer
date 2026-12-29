@@ -584,6 +584,7 @@ export function mountFolderBrowser(host, tree, folder, {
     },
     revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
+    get editingFilm() { return showcase?.editingFilm; },
     syncLookups: showcase?.syncLookups,
     syncShuffle() {
       syncShuffle();

@@ -1801,7 +1801,7 @@
 .favorite-categories { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; flex-basis: 100%; min-width: 0; max-width: 100%; }
 .category-chips {
   display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%;
-  max-height: 116px; overflow-y: auto; overscroll-behavior: contain; padding: 2px;
+  max-height: 116px; overflow-y: auto; overscroll-behavior: contain; padding: 2px 6px;
 }
 .category-chip { max-width: 16em; min-width: 0; padding: 6px 10px; }
 .category-chip[draggable="true"] { cursor: grab; position: relative; }

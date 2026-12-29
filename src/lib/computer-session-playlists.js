@@ -4,7 +4,7 @@
  * This module does not import state.js or the player.
  */
 
-import { droppedEntry, releaseUnusedDrops } from './computer-dropped-files.js';
+import { droppedEntry, droppedPlaylistItems, indexedDropRefs, releaseUnusedDrops } from './computer-dropped-files.js';
 import { reorderKeyedList } from './computer-selection.js';
 
 const MAX_NAME = 80;
@@ -219,6 +219,19 @@ export function lockedComputerSessionPlaylists() {
 export function subscribeComputerSessionPlaylists(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+// The host exposes paths only during the drop. Keep the original Files for
+// session playback, but look up their captured paths after the catalog loads.
+export function captureComputerDrop(droppedFiles) {
+  const files = Array.from(droppedFiles);
+  const paths = files.map(file => ({ path: file.pywebviewFullPath || file.path }));
+  return snapshot => {
+    const refs = indexedDropRefs(paths, snapshot);
+    const unmatched = droppedPlaylistItems(files.filter((_, index) => !refs[index]));
+    let next = 0;
+    return { refs, unmatched, items: refs.map(ref => ref ? { ref } : unmatched[next++]) };
+  };
 }
 
 export function createComputerSessionPlaylist({ name, items } = {}) {

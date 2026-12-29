@@ -39,8 +39,7 @@ import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
 import { activeTopTabs, DEDICATED_TAB_DEFS, hasLocalMediaTab, isValidLayoutTab } from './lib/layout-config.js';
 import { applyLayoutDocumentState, syncLayoutTopbar } from './lib/layout-topbar.js';
-import { droppedPlaylistItems } from './lib/computer-dropped-files.js';
-import { createComputerSessionPlaylist } from './lib/computer-session-playlists.js';
+import { captureComputerDrop, createComputerSessionPlaylist } from './lib/computer-session-playlists.js';
 import { tunerBand } from './lib/tuner-band.js';
 
 // Counts every tab change. A tab whose code loads on first open compares it
@@ -249,12 +248,13 @@ export function setMode(mode, options) {
 
 // Match media against the index even before the startup preload's idle turn.
 export async function openDroppedPlaylist(files, skipped) {
+  const resolve = captureComputerDrop(files);
   try {
     await computerLibrary.ensureComputerLibrary();
   } catch (error) {
     console.warn('Could not refresh the local index for dropped files:', error);
   }
-  const items = droppedPlaylistItems(files, computerLibrary.getComputerLibrary());
+  const { items } = resolve(computerLibrary.getComputerLibrary());
   const droppedPlaylist = createComputerSessionPlaylist({ items });
   return setMode('computer', { droppedPlaylist, skipped });
 }

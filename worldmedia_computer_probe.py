@@ -11,6 +11,8 @@ import time
 from datetime import date
 from pathlib import PurePosixPath
 
+from worldmedia_ffmpeg import ffmpeg_lease
+
 UNREADABLE_AUDIO = "This file could not be read."
 PROBE_TIMEOUT = 15
 PROBE_OUTPUT_LIMIT = 4 * 1024 * 1024
@@ -61,6 +63,7 @@ def absolute_disk_path(path: str) -> str:
     return "\\\\?\\" + path
 
 
+@ffmpeg_lease()
 def run_ffprobe(executable: str, path: str, cancel: threading.Event) -> dict | None:
     """Return the JSON object, or None when the scan was cancelled."""
     if cancel.is_set():

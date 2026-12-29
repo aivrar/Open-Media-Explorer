@@ -229,10 +229,12 @@ class ComputerMediaTests(unittest.TestCase):
         path = self.folder / "movie.vob"
         path.write_bytes(b"source")
         identity = self.index(path, kind="video", ext="vob", container="mpeg", vcodec="mpeg2video", duration=50)
-        worker = video.ComputerVideo(self.root / "video", ffmpeg=lambda: "fake", clock=lambda: self.now,
+        executable = self.root / "ffmpeg.exe"
+        executable.touch()
+        worker = video.ComputerVideo(self.root / "video", ffmpeg=lambda: str(executable), clock=lambda: self.now,
                                      encoder_probe=lambda *args: False)
         self.media._video = worker
-        movie = video.Movie("fake", str(path), 30, 0, None, 2, Fraction(30), "setsar=1")
+        movie = video.Movie(str(executable), str(path), 30, 0, None, 2, Fraction(30), "setsar=1")
         with mock.patch.object(worker, "prepare", return_value=movie):
             for stale in (50, 10):
                 self.folders.library._items[identity]["duration"] = stale
@@ -284,7 +286,9 @@ class ComputerMediaTests(unittest.TestCase):
         identity = self.index(path, kind="video", ext="vob", vcodec="mpeg2video", duration=60)
         worker = video.ComputerVideo(self.root / "hls", ffmpeg=lambda: None, clock=lambda: self.now)
         self.media._video = worker
-        movie = video.Movie("unused", str(path), 60, 0, None, 2, Fraction(30), "setsar=1")
+        executable = self.root / "ffmpeg.exe"
+        executable.touch()
+        movie = video.Movie(str(executable), str(path), 60, 0, None, 2, Fraction(30), "setsar=1")
         with mock.patch.object(worker, "prepare", return_value=movie):
             first, idle, third, fourth = [self.play(identity, standby=True)[1]["data"]["url"] for _ in range(4)]
             self.assertEqual(self.request("GET", first)[0], 200)

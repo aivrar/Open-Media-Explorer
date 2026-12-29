@@ -396,6 +396,7 @@ test('clearCache returns a promise that settles only when the native clear is ac
     if (path === '/api/v1/session') {
       return { ok: true, status: 200, json: async () => ({ ok: true, data: { token: 't' } }) };
     }
+    if (path === '/api/v1/computer/stars') return Response.json({ ok: true, data: { stars: [], count: 0 } });
     bodies.push(options.body);
     if (answer === 'fail') {
       return { ok: false, status: 500, json: async () => ({ ok: false, error: { code: 'DISK', message: 'Disk full' } }) };

@@ -22,7 +22,7 @@ DIST_DIR = ROOT / "dist"
 BUILD_DIR = ROOT / "build"
 LOCAL_CACHE_DIR = BUILD_DIR / "local-cache"
 OUTPUT_DIR = DIST_DIR / "WorldMediaWindows"
-ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.3.1-portable.zip"
+ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.3.2-portable.zip"
 PYTHON_VERSION = "3.13.14"
 PYTHON_ARCHIVE = f"python-{PYTHON_VERSION}-embed-amd64.zip"
 PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/{PYTHON_ARCHIVE}"
@@ -156,7 +156,7 @@ def write_runtime_configuration(target: Path | None = None) -> None:
     shutil.copy2(ASSET_DIR / "embedded" / "sitecustomize.py", site_packages / "sitecustomize.py")
     manifest = {
         "application": "World Media",
-        "version": "0.3.1",
+        "version": "0.3.2",
         "python": PYTHON_VERSION,
         "python_archive": PYTHON_ARCHIVE,
         "python_archive_sha256": PYTHON_SHA256,
@@ -220,9 +220,39 @@ def write_release_archive(stage: Path, destination: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
+def _runtime_entries(folder: Path) -> list[Path]:
+    kept = []
+    for name in PRESERVED_RUNTIME_NAMES:
+        path = folder / name
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        kept.append(path)
+    return kept
+
+
+def _recover_portable_swap(stage: Path) -> None:
+    """Undo an interrupted swap before either scratch folder can be cleared."""
+    previous = _previous_dir()
+    restore = previous.exists() and not OUTPUT_DIR.exists()
+    target = previous if restore else OUTPUT_DIR
+    for folder in ((stage,) if restore else (previous, stage)):
+        for kept in _runtime_entries(folder):
+            destination = target / kept.name
+            if os.path.lexists(destination):
+                raise RuntimeError(f"Preserved data exists in both {kept} and {destination}. Merge it before rebuilding.")
+            target.mkdir(parents=True, exist_ok=True)
+            kept.rename(destination)
+    if restore:
+        # Only expose the old installation once its data is back together.
+        previous.rename(OUTPUT_DIR)
+
+
 def swap_into_output(stage: Path) -> None:
     """Replace OUTPUT_DIR with `stage`, keeping runtime data; undo if the swap fails."""
     previous = _previous_dir()
+    _recover_portable_swap(stage)
     if previous.exists():
         shutil.rmtree(previous)
     had_output = OUTPUT_DIR.exists()
@@ -230,28 +260,20 @@ def swap_into_output(stage: Path) -> None:
         OUTPUT_DIR.rename(previous)
     try:
         if had_output:
-            for name in PRESERVED_RUNTIME_NAMES:
-                kept = previous / name
-                if kept.exists() and not (stage / name).exists():
-                    kept.rename(stage / name)
+            for kept in _runtime_entries(previous):
+                kept.rename(stage / kept.name)
         stage.rename(OUTPUT_DIR)
     except BaseException:
         if had_output:
-            # Put everything back exactly where it was.
-            for name in PRESERVED_RUNTIME_NAMES:
-                moved = stage / name
-                if moved.exists() and not (previous / name).exists():
-                    moved.rename(previous / name)
-            if OUTPUT_DIR.exists():
-                shutil.rmtree(OUTPUT_DIR)
-            previous.rename(OUTPUT_DIR)
+            _recover_portable_swap(stage)
         raise
-    if had_output:
+    if had_output and not _runtime_entries(previous):
         shutil.rmtree(previous, ignore_errors=True)
 
 
 def assemble_portable_folder() -> None:
     stage = _staging_dir()
+    _recover_portable_swap(stage)
     if stage.exists():
         shutil.rmtree(stage)
     try:
@@ -259,9 +281,8 @@ def assemble_portable_folder() -> None:
         write_release_archive(stage, ARCHIVE_PATH)
         swap_into_output(stage)
     finally:
-        # After a successful swap the staging folder no longer exists; after a
-        # failure it is removed and the previous OUTPUT_DIR is untouched.
-        if stage.exists():
+        # A failed rollback can leave the only copy of user data in staging.
+        if stage.exists() and not _runtime_entries(stage):
             shutil.rmtree(stage, ignore_errors=True)
     print(f"Portable folder: {OUTPUT_DIR}", flush=True)
     print(f"Release archive: {ARCHIVE_PATH}", flush=True)

@@ -10,12 +10,13 @@ import re
 import subprocess
 import threading
 import time
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from worldmedia_downloads import _unlink_with_retry, _validated_download_root
-from worldmedia_ffmpeg import FfmpegService
+from worldmedia_ffmpeg import FfmpegService, ffmpeg_lease
 from worldmedia_jobs import ACTIVE_STATES, DuplicateJobError, JobError, JobRegistry, JobStateError
 from worldmedia_media import (
     MAX_MANIFEST_BYTES,
@@ -431,6 +432,7 @@ class RecordingService:
         self._closing = False
         self._terminating = False
 
+    @ffmpeg_lease()
     def start(
         self, media_id: str, profile: str, relay_origin: str, eq: object | None = None, *,
         delivery: str | None = None,
@@ -481,12 +483,17 @@ class RecordingService:
             self._release_recording_root(registration)
             raise
         tool = RecordingTool(Path(status.ffmpeg_path), Path(status.ffprobe_path))
+        # Reserve the worker's lease before starting it, so removal cannot
+        # slip between the status check and the first scheduled worker tick.
+        worker_lease = ExitStack()
+
+        def record():
+            with worker_lease:
+                self._worker(job.id, registration.title, tool, registration, relay_origin,
+                             selected_profile, selected_eq, controller)
+
         thread = threading.Thread(
-            target=self._worker,
-            args=(
-                job.id, registration.title, tool, registration, relay_origin,
-                selected_profile, selected_eq, controller,
-            ),
+            target=record,
             name=f"worldmedia-record-{job.id[-8:]}", daemon=True,
         )
         # Checked, registered and started in one critical section with shutdown()'s
@@ -499,8 +506,10 @@ class RecordingService:
                 self._workers[job.id] = thread
                 self._controllers[job.id] = controller
                 try:
+                    worker_lease.enter_context(ffmpeg_lease())
                     thread.start()
                 except Exception:
+                    worker_lease.close()
                     self._workers.pop(job.id, None)
                     self._controllers.pop(job.id, None)
                     error = ("RECORDING_START_FAILED", "The recorder worker could not start.")
@@ -956,6 +965,8 @@ class RecordingService:
                 _unlink_with_retry(paths.final)
                 created_final = False
                 raise
+            if not paths.final.is_file() or not paths.final.stat().st_size:
+                raise RecordingError("Final recording is empty.", code="RECORDING_FINALIZE_FAILED")
             self.jobs.set_validated_output_path(job_id, paths.final, paths.root)
             self.jobs.transition(job_id, "completed", return_code=return_code)
             published = True
@@ -989,12 +1000,18 @@ class RecordingService:
                             pass
             self._release_recording_root(registration)
             if paths:
-                for candidate in (paths.working, paths.finalizing):
-                    if candidate and candidate.exists():
-                        _unlink_with_retry(candidate)
-                if created_final and paths.final.exists() and not published and self.jobs.get(job_id).state != "failed":
-                    _unlink_with_retry(paths.final)
-            if paths is not None:
+                # Recovery moves the working file. If it is still here it may
+                # be the only recording, even when publishing the error failed.
+                if published:
+                    with suppress(OSError):
+                        _unlink_with_retry(paths.working)
+                if paths.finalizing:
+                    with suppress(OSError):
+                        _unlink_with_retry(paths.finalizing)
+                if created_final and not published:
+                    with suppress(OSError):
+                        if paths.final.stat().st_size == 0:
+                            _unlink_with_retry(paths.final)
                 with self._paths_lock:
                     self._reserved_finals.discard(paths.final)
             with self._lock:
@@ -1007,13 +1024,17 @@ class RecordingService:
         job = self.jobs.get(job_id)
         if job.state not in ACTIVE_STATES:
             return
+        message = str(error)
         working_size = 0
         if paths:
             try:
                 working_size = paths.working.stat().st_size
-            except (FileNotFoundError, OSError):
+            except FileNotFoundError:
                 pass
+            except OSError:
+                message = f"Check the working recording at {paths.working}. {message}"
         if paths and working_size > 0:
+            retained = paths.working
             extension = "mp4" if job.kind == "record-video" else "mp3"
             stem = Path(sanitize_filename(job.title, extension, fallback="recording")).stem
             stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1028,18 +1049,23 @@ class RecordingService:
                     os.close(descriptor)
                 except FileExistsError:
                     continue
+                except OSError:
+                    break
                 try:
                     os.replace(paths.working, recoverable)
-                    self.jobs.set_validated_output_path(job_id, recoverable, paths.root)
+                    retained = recoverable
                     break
                 except OSError:
-                    _unlink_with_retry(recoverable)
-                    continue
-                except JobStateError:
+                    with suppress(OSError):
+                        _unlink_with_retry(recoverable)
                     break
+            if retained == paths.working:
+                message = f"Working recording kept at {retained}. {message}"
+            with suppress(OSError, ValueError, JobStateError):
+                self.jobs.set_validated_output_path(job_id, retained, paths.root)
         try:
             self.jobs.transition(
-                job_id, "failed", error_code=error.code, error_message=str(error),
+                job_id, "failed", error_code=error.code, error_message=message,
                 retryable=error.retryable,
             )
         except JobStateError:

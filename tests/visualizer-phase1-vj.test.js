@@ -232,6 +232,8 @@ test('keys: what each key asks for; text fields, buttons and app dialogs are tol
   const asked = [];
   assert.equal(appDialogOpen({ querySelector: (selector) => { asked.push(selector); return {}; } }), true);
   assert.match(asked[0], /\[role="dialog"\]:not\(\[hidden\]\):not\(\.viz-shortcuts\)/);
+  assert.ok(asked[0].includes('dialog[open]'));
+  assert.ok(asked[0].includes('.layout-popover'));
   assert.match(asked[0], /#eq-overlay:not\(\[hidden\]\)/);
   assert.match(asked[0], /#settings-modal:not\(\[hidden\]\)/);
   assert.match(asked[0], /#song-log-panel:not\(\[hidden\]\)/);

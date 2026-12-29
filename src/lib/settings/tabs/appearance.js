@@ -147,7 +147,7 @@ export function bindAppearanceTab(root, state, close) {
       }));
       launchChoices = choices.join();
     }
-    modeSel.value = settings.defaultMode;
+    modeSel.value = choices.includes(settings.defaultMode) ? settings.defaultMode : choices[0];
     preset.querySelector('option[value="custom"]').hidden = layout.preset !== 'custom';
     preset.value = layout.preset;
     for (const toggle of tabToggles) {

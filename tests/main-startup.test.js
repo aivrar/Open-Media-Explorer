@@ -6,7 +6,7 @@ import { computerLibrary } from '../src/lib/computer-library.js';
 import { emit, getState, normalizeSettings, saveSettings, setMode, setShowExplicitContent } from '../src/lib/state.js';
 import { applyLayoutPreset, BUILTIN_TAB_IDS } from '../src/lib/layout-config.js';
 import { locateLabel } from '../src/lib/player-locate.js';
-import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
+import { loadPlaylists, playlistImportId, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { bindPlayerActions, playerActions } from '../src/lib/player-actions.js';
 import { getPlaybackActionCount, getPlaybackSelectionGeneration, playItem } from '../src/lib/player.js';
 import { setOpenBrowserHandler } from '../src/lib/browser-client.js';
@@ -18,6 +18,7 @@ import { makeComputerItem } from '../src/lib/computer-play.js';
 import { computerSessionPlaylists, resetComputerSessionPlaylistsForTests } from '../src/lib/computer-session-playlists.js';
 import { setTunerBandReader } from '../src/lib/tuner-band.js';
 import { SOURCE_IDS } from '../src/lib/sources.js';
+import { importLocalPlaylist } from '../src/modes/library/personal-controls.js';
 import { playLibraryItem } from '../src/modes/library/computer.js';
 import { hasPendingCatalogQuery, runSearch } from '../src/modes/library/chain.js';
 import { showFavorites, showMyPlaylists } from '../src/modes/library/index.js';
@@ -106,7 +107,8 @@ async function app(t, uiLayout = applyLayoutPreset('media-center')) {
 
 test('the first Library mount on Favorites consumes the idle request and waits for the full local queue', async t => {
   const { state, main, ensure, idle, cancel } = await app(t, applyLayoutPreset('default'));
-  const entries = ['first', 'second'].map(id => ({ id, title: id, kind: 'audio', duration: 130, ext: 'mp3' }));
+  state.settings.favoritesSort = 'name';
+  const entries = ['Zulu', 'Alpha'].map(id => ({ id, title: id, kind: 'audio', duration: 130, ext: 'mp3' }));
   state.favorites = entries.map(makeComputerItem);
   const snapshot = computerLibrary.getComputerLibrary();
   const before = { ...snapshot };
@@ -130,8 +132,8 @@ test('the first Library mount on Favorites consumes the idle request and waits f
   await Promise.all([first, playing]);
   assert.equal(play.mock.callCount(), 1);
   const { computerQueue } = play.mock.calls[0].arguments[1];
-  assert.deepEqual(computerQueue.entries, entries);
-  assert.equal(computerQueue.index, 1);
+  assert.deepEqual(computerQueue.entries, entries.toReversed());
+  assert.equal(computerQueue.index, 0);
 });
 
 for (const next of ['Browser bookmark', 'pending MPV video']) {
@@ -242,6 +244,77 @@ test('Now Playing opens hidden Library and explicit Browser visits preserve lock
   await pending;
   assert.deepEqual(state.settings.uiLayout, saved);
   assert.equal(storage.has('worldmedia.settings-extra.v1'), false);
+});
+
+test('leaving Library cancels pending imports before they can open a naming dialog', async t => {
+  const { main, doc } = await app(t, applyLayoutPreset('default'));
+  const make = doc.createElement;
+  let dialogs = 0;
+  doc.createElement = tag => {
+    if (tag === 'dialog') dialogs++;
+    return make.call(doc, tag);
+  };
+  for (let i = 0; i < 2; i++) {
+    await main.setMode('library');
+    const pending = importLocalPlaylist(new File([], 'saved.m3u'));
+    main.setMode('computer');
+    assert.equal(await pending, false);
+  }
+  assert.equal(dialogs, 0);
+});
+
+test('a committed import still moves favorites after leaving Library without changing the next selection', async t => {
+  const { main, doc, state, storage } = await app(t, applyLayoutPreset('default'));
+  const file = new File(['#EXTM3U\nhttps://example.org/live\n'], 'saved.m3u');
+  const id = await playlistImportId(file.name);
+  const playlist = type => ({ id, name: 'Saved', items: [{
+    id: 'playlist:' + type, source: 'playlist', type, title: 'Live', stream_url: 'https://example.org/live',
+  }] });
+  await loadPlaylists(async () => ({ playlists: [playlist('tv')] }), { refresh: true });
+  state.favorites = playlist('tv').items;
+  await main.setMode('library');
+  const create = doc.createElement;
+  doc.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'input') node.select = () => {};
+    if (tag === 'dialog') {
+      node.showModal = () => node.querySelector('form').dispatchEvent(new Event('submit'));
+      node.close = () => node.dispatchEvent(new Event('close'));
+    }
+    return node;
+  };
+  const originalSelection = view.playlistId;
+  t.after(() => { view.playlistId = originalSelection; resetControlSession(); });
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === '/api/v1/session') return Response.json({ ok: true, data: { token: 'test' } });
+    assert.equal(path, '/api/v1/playlists/import');
+    main.setMode('computer');
+    view.playlistId = 'next';
+    return Response.json({ ok: true, data: { replaced: true, playlist: playlist('radio') } });
+  });
+  await importLocalPlaylist(file, 'radio');
+  assert.equal(state.favorites[0].id, 'playlist:radio');
+  assert.equal(JSON.parse(storage.get('worldmedia.favorites.v1'))[0].id, 'playlist:radio');
+  assert.equal(view.playlistId, 'next');
+});
+
+test('Library slash focuses search and yields to inputs, modifiers and open dialogs', async t => {
+  const { main, doc } = await app(t, applyLayoutPreset('default'));
+  await main.setMode('library');
+  const key = props => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: '/', ...props });
+    doc.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  doc.body.focus();
+  const find = doc.querySelector;
+  doc.querySelector = selector => selector.includes('dialog[open]') ? {} : find.call(doc, selector);
+  assert.equal(key(), false);
+  doc.querySelector = find;
+  assert.equal(key({ ctrlKey: true }), false);
+  assert.equal(key(), true);
+  assert.ok(doc.activeElement === ui.searchInput);
+  assert.equal(key(), false);
 });
 
 test('M3U imports inherit Radio, TV or the live Tuner band and otherwise use Auto', async t => {

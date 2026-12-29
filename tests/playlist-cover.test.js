@@ -430,6 +430,25 @@ test('Cover and Clear cover toolbar buttons track playlist selection, cover stat
     }
     assert.equal(serverCovers.has(pl1Key), false);
     assert.match(ui.playlistMessage.textContent, /Playlist removed\./);
+
+    // Leave Library while the second deletion is in flight. Only its
+    // backend cleanup should run after the controls have been torn down.
+    view.playlistId = 'pl-two';
+    syncPersonalControls();
+    ui.playlistCoverInput.files = [fakeFile('samsung.png')];
+    ui.playlistCoverInput.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 40 && !ui.playlistCover.classList.contains('has-cover'); i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(serverCovers.has(pl2Key), true);
+    ui.playlistRemove.click();
+    clearPersonalControls();
+    view.playlistId = 'next';
+    for (let i = 0; i < 40 && serverCovers.has(pl2Key); i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(serverCovers.has(pl2Key), false);
+    assert.equal(view.playlistId, 'next');
   } finally {
     clearPersonalControls();
     view.searchDebounced?.cancel?.();

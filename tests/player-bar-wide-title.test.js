@@ -120,6 +120,32 @@ test('Shuffle keeps its compact width and the bar refits when the scope label ch
   assert.equal(bar.dataset.fit, 'full');
 });
 
+test('Wide waveform refits the same-width bar on both entry and exit', t => {
+  const bar = new FakeElement('player-bar', 'footer');
+  const app = bar.parentElement = new FakeElement('app', 'div');
+  const attributeName = 'data-wide-waveform';
+  let mutate;
+  class Resize { observe() {} disconnect() {} }
+  class Mutation {
+    constructor(fn) { this.notify = fn; }
+    observe(node, options) {
+      if (node === app && options.attributeFilter.includes(attributeName)) mutate = this.notify;
+    }
+    disconnect() {}
+  }
+  bar.getBoundingClientRect = () => ({
+    width: bar.dataset.measuring !== undefined && app.hasAttribute(attributeName) ? 1180 : 1024,
+  });
+  t.after(bindPlayerBarFit(bar, { ResizeObserver: Resize, MutationObserver: Mutation }));
+  assert.equal(bar.dataset.fit, 'full');
+  app.setAttribute(attributeName, 'true');
+  mutate([{ type: 'attributes', target: app, attributeName, oldValue: null }]);
+  assert.equal(bar.dataset.fit, 'stack');
+  app.removeAttribute(attributeName);
+  mutate([{ type: 'attributes', target: app, attributeName, oldValue: 'true' }]);
+  assert.equal(bar.dataset.fit, 'full');
+});
+
 test('Computer track buttons compact before other footer controls', async (t) => {
   const bar = new FakeElement('player-bar', 'footer');
   let resize;

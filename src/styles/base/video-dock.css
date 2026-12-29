@@ -278,7 +278,7 @@
 }
 #app.has-video.is-mpv .video-dock .video-commercial-btn[aria-pressed="true"] {
   background: var(--accent);
-  color: #000;
+  color: var(--accent-contrast);
 }
 
 /* The veil: black while one video replaces another (data-veil="switching"),

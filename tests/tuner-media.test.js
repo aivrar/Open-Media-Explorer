@@ -517,14 +517,34 @@ test('following playback keeps a mix when the playing item is in it, and leaves 
   assert.match(position, /liveStateKey\(followed\.type, followed\.source\)/);
 });
 
+test('locking Music and hiding Favorites rebuild the dial even when the hidden band was alone', () => {
+  for (const selected of [['music'], ['favorites'], ['tv', 'music']]) {
+    const stale = { id: 'computer:old', source: 'computer', type: 'audio' };
+    const { context, state, calls } = createTunerListHarness({ band: selected[0], followed: stale, stations: [stale] });
+    state.selectedBands = selected;
+    context.visibleBandIds = () => ['radio', 'tv'];
+    let cleared = 0, synced = 0;
+    context.cardArt.clear = () => cleared++;
+    context.ui.layout.sync = () => synced++;
+    assert.equal(context.reconcileBands(), true);
+    const expected = selected.includes('tv') ? 'tv' : 'radio';
+    assert.deepEqual([...state.selectedBands], [expected]);
+    assert.equal(context.followed, null);
+    assert.equal(state.stations[0].id, expected + ':1');
+    assert.deepEqual([calls.loads, calls.tunes, cleared, synced], [1, 0, 1, 1]);
+  }
+  assert.match(tunerFunction('followPlayback'), /const bands = visibleBandIds/);
+  assert.doesNotMatch(tunerSource, /refreshList\(/);
+});
+
 test('Computer, Browser, favorites and settings changes reach a mix without cutting a live load short', async () => {
   const tuner = await read('src/modes/tuner.js');
   const refresh = tuner.match(/function refreshMixedStops\(\) \{[\s\S]*?\n\}/)[0];
   assert.match(refresh, /if \(mixedIsLocal\(\)\) \{\n\s+loadFavoriteStations\(\);\n\s+return;\n\s+\}\n\s+rebuildSourceSelect\(\);\n\s+rebuildMixedList\(\);/);
   assert.match(tuner, /if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else loadFavoriteStations\(\);/, 'Show Albums / All songs');
-  assert.match(tuner, /\} else if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else if \(isFavoritesBand\(state\.band\)/, 'favorites change');
+  assert.match(tuner, /if \(reconcileBands\(\)\) return;\s+if \(isMixedBands\(\)\) refreshMixedStops\(\);/, 'favorites change');
   assert.match(tuner, /if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else if \(isFavoritesBand\(state\.band\) \|\| isWebBand\(state\.band\) \|\| isFavoritesSource\(state\.sourceFilter\)\) loadFavoriteStations\(\);/, 'categories change');
-  assert.match(tuner, /if \(wasMixed\) \{\n\s+\/\/ A hidden tab takes its band out of the mix/);
+  assert.match(tuner, /browserShown = nextBrowserShown;\s+if \(reconcileBands\(\)\) return;/);
   assert.match(tuner, /subscribe\('computer-queue-ended', advanceEndedQueue\)/);
   assert.match(tuner, /\} else if \(isFavoritesBand\(state\.band\) \|\| mixedHasWeb\(\)\) \{\n\s+renderStationList\(\);/);
   // Tuning in a mix leaves the single-band shuffle and Computer shuffle alone.

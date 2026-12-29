@@ -1955,8 +1955,8 @@ class PlayerTests(unittest.TestCase):
         self.addCleanup(player.shutdown)
         start = player.ensure_started
 
-        def cancel_during_startup(wid):
-            start(wid)
+        def cancel_during_startup(wid, **kwargs):
+            start(wid, **kwargs)
             player.cancel_load()
 
         with mock.patch.object(player, "ensure_started", cancel_during_startup):
@@ -2805,11 +2805,13 @@ class PlayerTests(unittest.TestCase):
 
         player = self.player(on_state_change=again)
         player.ensure_started()
-        player.shutdown()
+        self.assertTrue(player.shutdown_until(time.monotonic() + 2, restarting=True))
         player.load(media)
         wait_state(player, lambda item: item["path"] == str(media.resolve()))
         wait_state(player, lambda _: bool(restarted))
         player.shutdown()
+        with self.assertRaises(MpvPlayerError):
+            player.load(media)
 
     def test_callback_can_shut_down_its_own_worker(self):
         finished = threading.Event()

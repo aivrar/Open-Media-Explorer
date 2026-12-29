@@ -787,6 +787,7 @@ function playerEnvironment(t, register) {
       if (path === '/api/v1/session') return response({ token: 'recent-test' });
       if (path === '/api/v1/mpv/status') return response({ state: 'ready', embedded_supported: true });
       if (path === '/api/v1/mpv/player/load') return response({ running: true, active: true, playing: true, duration: 120 });
+      if (path === '/api/v1/computer/stars') return response({ stars: [], count: 0 });
       if (path === '/api/v1/computer/play') return response({ url: '/api/v1/computer/media/song', kind: 'audio', duration: 120 });
       if (path === '/api/v1/media/register') {
         register?.(JSON.parse(options.body));

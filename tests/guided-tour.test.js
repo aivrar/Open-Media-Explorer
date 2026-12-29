@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getEventListeners } from 'node:events';
-import { bindTourReplay, hasSavedProfile, maybeStartGuidedTour, openGuidedTour } from '../src/lib/guided-tour.js';
+import { guidedTourSteps, bindTourReplay, hasSavedProfile, maybeStartGuidedTour, openGuidedTour } from '../src/lib/guided-tour.js';
 import { getState, initState, normalizeSettings, saveSettings, STORAGE_KEYS } from '../src/lib/state.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
@@ -171,6 +171,20 @@ for (const action of ['Skip', 'Done', 'destroy']) {
     assert.deepEqual(h.saves, action === 'destroy' ? [] : [{ guidedTourSeen: true }]);
   });
 }
+
+test('tour targets only visible neighbors and names the search modes in custom order', () => {
+  for (const tabs of [['library', 'now-playing'], ['radio', 'tv', 'tuner'], ['music', 'about', 'movies'], ['about']]) {
+    const steps = guidedTourSteps({ uiLayout: { customized: true, tabs } });
+    const tips = steps.slice(2, -2);
+    for (const tip of tips) {
+      const positions = tip.targets.map(target => tabs.indexOf(target.match(/data-mode="([^"]+)"/)[1]));
+      assert.ok(positions.every((n, i) => n >= 0 && (!i || n === positions[i - 1] + 1)));
+    }
+    assert.doesNotMatch(steps.at(-1).text, /Space/);
+    assert.equal(steps.at(-1).text.includes('press /'), tabs.length > 1);
+    assert.equal(steps[1].text.includes('Library'), tabs.includes('library'));
+  }
+});
 
 test('Settings closes before replay, and About can replay directly', () => {
   const calls = [];

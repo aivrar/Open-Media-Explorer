@@ -36,7 +36,7 @@ DEFAULT_TTL_SECONDS = 6 * 60 * 60
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.3.1"
+RELAY_USER_AGENT = "WorldMediaWindows/0.3.2"
 # One root may hold at most half the registry, so a full-length VOD movie with
 # multiple video renditions, separate audio, and WebVTT subtitles still fits.
 MAX_CHILDREN_PER_ROOT = 12288
@@ -279,18 +279,30 @@ class _IcyStatusLineReader:
         return getattr(self._reader, name)
 
 
+def _phase_timeout(limit: float | None, time_left: Callable[[], float] | None) -> float | None:
+    if time_left is None:
+        return limit
+    remaining = time_left()
+    if remaining <= 0:
+        raise socket.timeout("Request deadline expired")
+    return remaining if limit is None else min(limit, remaining)
+
+
 class _RelaySocketReader(io.RawIOBase):
     """Handle a startup deadline below the buffered HTTP reader."""
 
-    def __init__(self, raw, sock) -> None:
+    def __init__(self, raw, sock, time_left=None) -> None:
         self._raw = raw
         self._sock = sock
+        self.time_left = time_left
         self.deadline = None
 
     def readable(self) -> bool:
         return True
 
     def readinto(self, buffer) -> int:
+        if self.time_left is not None:
+            return self._bounded_readinto(buffer)
         if self.deadline is None:
             return self._raw.readinto(buffer)
         time_left, on_deadline = self.deadline
@@ -314,6 +326,24 @@ class _RelaySocketReader(io.RawIOBase):
         on_deadline()
         return self._raw.readinto(buffer)
 
+    def _bounded_readinto(self, buffer) -> int:
+        # Windows shutdown() need not wake a socket timeout wait. Poll below
+        # the HTTP buffer so cancellation also interrupts a partial chunk line.
+        idle = self._sock.gettimeout()
+        expires = time.monotonic() + idle if idle is not None else None
+        try:
+            while True:
+                limit = min(0.1, expires - time.monotonic()) if expires is not None else 0.1
+                if limit <= 0:
+                    raise socket.timeout()
+                self._sock.settimeout(_phase_timeout(limit, self.time_left))
+                try:
+                    return self._sock.recv_into(buffer)
+                except socket.timeout:
+                    continue
+        finally:
+            self._sock.settimeout(idle)
+
     def close(self) -> None:
         self._raw.close()
         super().close()
@@ -322,9 +352,9 @@ class _RelaySocketReader(io.RawIOBase):
 class _RelayResponse(http.client.HTTPResponse):
     """http.client's reply that also takes an old Shoutcast "ICY 200 OK" first line."""
 
-    def __init__(self, sock, *args, **kwargs) -> None:
+    def __init__(self, sock, *args, time_left=None, **kwargs) -> None:
         super().__init__(sock, *args, **kwargs)
-        self.fp = _IcyStatusLineReader(io.BufferedReader(_RelaySocketReader(self.fp.detach(), sock)))
+        self.fp = _IcyStatusLineReader(io.BufferedReader(_RelaySocketReader(self.fp.detach(), sock, time_left)))
 
 
 # A host often has several addresses, and one of them can be dead while the
@@ -517,8 +547,10 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
         cancelled: Callable[[], bool] | None = None,
         on_socket: Callable[[socket.socket], None] | None = None,
         count_dial: Callable[[], None] | None = None,
+        time_left: Callable[[], float] | None = None,
     ) -> None:
         super().__init__(target.host, target.port, timeout=timeout)
+        self._time_left = time_left
         self._on_socket = on_socket
         self._count_dial = count_dial
         self._selected_ip = target.ip
@@ -527,6 +559,7 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
         self.dialled = False
 
     def connect(self) -> None:
+        timeout = _phase_timeout(self.timeout, self._time_left)
         if len(self._candidates) > 1 or self._on_socket is not None or self._count_dial is not None:
             def watch(sock: socket.socket) -> None:
                 if self._count_dial is not None:
@@ -535,11 +568,20 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
                     self._on_socket(sock)
 
             self.sock, self._selected_ip = _connect_first(
-                self._candidates or (self._selected_ip,), self.port, self.timeout, self._cancelled, watch,
+                self._candidates or (self._selected_ip,), self.port, timeout, self._cancelled, watch,
             )
         else:
-            self.sock = socket.create_connection((self._selected_ip, self.port), self.timeout)
+            self.sock = socket.create_connection((self._selected_ip, self.port), timeout)
         self.dialled = True
+
+    def send(self, data) -> None:
+        # http.client normally connects inside send(). Finish TCP and TLS
+        # first so each sendall receives only the budget still available.
+        if self._time_left is not None:
+            if self.sock is None:
+                self.connect()
+            self.sock.settimeout(_phase_timeout(self.timeout, self._time_left))
+        super().send(data)
 
 
 class _PinnedHTTPSConnection(_PinnedHTTPConnection):
@@ -553,9 +595,11 @@ class _PinnedHTTPSConnection(_PinnedHTTPConnection):
         cancelled: Callable[[], bool] | None = None,
         on_socket: Callable[[socket.socket], None] | None = None,
         count_dial: Callable[[], None] | None = None,
+        time_left: Callable[[], float] | None = None,
     ) -> None:
         super().__init__(
             target, timeout, candidates=candidates, cancelled=cancelled, on_socket=on_socket, count_dial=count_dial,
+            time_left=time_left,
         )
         self._context = context
         self._server_hostname = target.host
@@ -563,11 +607,16 @@ class _PinnedHTTPSConnection(_PinnedHTTPConnection):
     def connect(self) -> None:
         super().connect()
         assert self.sock is not None
-        if self._on_socket:
+        if self._time_left is not None:
+            self.sock.settimeout(_phase_timeout(self.timeout, self._time_left))
+        if self._on_socket or self._time_left is not None:
             self.sock = self._context.wrap_socket(
                 self.sock, server_hostname=self._server_hostname, do_handshake_on_connect=False,
             )
-            self._on_socket(self.sock)
+            if self._on_socket:
+                self._on_socket(self.sock)
+            if self._time_left is not None:
+                self.sock.settimeout(_phase_timeout(self.timeout, self._time_left))
             self.sock.do_handshake()
         else:
             self.sock = self._context.wrap_socket(self.sock, server_hostname=self._server_hostname)
@@ -599,13 +648,27 @@ class Upstream:
         *,
         cancel: threading.Event | None = None,
         chunk_size: int = RELAY_CHUNK_SIZE,
+        time_left: Callable[[], float] | None = None,
     ):
         size = max(1024, min(int(chunk_size), RELAY_CHUNK_SIZE))
+        # A buffered read can span arbitrarily many successful socket reads.
+        # Deadline-bound clients must get control back after each read.
+        read = getattr(self.response, "read1", self.response.read) if time_left else self.response.read
+        sock = self.stream_socket
+        idle = sock.gettimeout() if time_left and sock is not None else None
+        if time_left and isinstance(self.response, _RelayResponse) and self.response.fp is not None:
+            self.response.fp.raw.time_left = time_left
         while True:
             if cancel and cancel.is_set():
                 raise _media_error(HTTPStatus.REQUEST_TIMEOUT, "MEDIA_CANCELLED", "Media request was cancelled.")
+            if time_left is not None:
+                timeout = _phase_timeout(idle, time_left)
+                if getattr(self.response, "length", None) == 0:
+                    return
+                if sock is not None:
+                    sock.settimeout(timeout)
             try:
-                chunk = self.response.read(size)
+                chunk = read(size)
             except socket.timeout:
                 raise _media_error(HTTPStatus.GATEWAY_TIMEOUT, "MEDIA_IDLE_TIMEOUT", "Media source stopped responding.", True) from None
             if not chunk:
@@ -741,6 +804,7 @@ class SafeConnector:
         body: bytes | None = None,
         cancel: threading.Event | None = None,
         accept_gzip: bool = False,
+        time_left: Callable[[], float] | None = None,
         on_socket: Callable[[socket.socket], None] | None = None,
         max_dials: int | None = None,
     ) -> Upstream:
@@ -829,12 +893,12 @@ class SafeConnector:
                 dial_target = target if remaining[0] == target.ip else replace(target, ip=remaining[0])
                 if target.scheme == "https":
                     connection = _PinnedHTTPSConnection(
-                        dial_target, self.connect_timeout, self.ssl_context,
+                        dial_target, self.connect_timeout, self.ssl_context, time_left=time_left,
                         candidates=remaining, cancelled=cancelled, on_socket=on_socket, count_dial=dial_counter,
                     )
                 else:
                     connection = _PinnedHTTPConnection(
-                        dial_target, self.connect_timeout,
+                        dial_target, self.connect_timeout, time_left=time_left,
                         candidates=remaining, cancelled=cancelled, on_socket=on_socket, count_dial=dial_counter,
                     )
                 request_sent = False
@@ -853,11 +917,16 @@ class SafeConnector:
                     connection.endheaders(current_body if current_method == "POST" else None)
                     request_sent = True
                     stream_socket = connection.sock
+                    if time_left is not None:
+                        connection.response_class = functools.partial(_RelayResponse, time_left=time_left)
                     if stream_socket:
-                        stream_socket.settimeout(self.header_timeout)
+                        stream_socket.settimeout(_phase_timeout(self.header_timeout, time_left))
                     response = connection.getresponse()
                     _remember_good_address(target.host, target.port, connection._selected_ip)
                     break
+                except ApiError:
+                    connection.close()
+                    raise
                 except (OSError, TimeoutError, http.client.HTTPException) as error:
                     # The server was reached and took the request, then answered
                     # with something that is not HTTP, or reset or closed the
@@ -916,9 +985,11 @@ class SafeConnector:
                     current_body = None
                 continue
             try:
-                if connection.sock:
-                    connection.sock.settimeout(self.idle_timeout)
-            except OSError:
+                # HTTPConnection detaches its socket on Connection: close,
+                # but the response still owns a live reader on that socket.
+                if stream_socket:
+                    stream_socket.settimeout(_phase_timeout(self.idle_timeout, time_left))
+            except (OSError, ApiError):
                 Upstream(response, connection, target.url).close()
                 raise
             return Upstream(response, connection, target.url, stream_socket)
@@ -1180,9 +1251,9 @@ class MediaRegistry:
             raise _media_error(HTTPStatus.BAD_REQUEST, "INVALID_MEDIA_REGISTRATION", "require_https must be true or false.")
         if not isinstance(item_id, str) or not item_id.strip() or len(item_id) > 512:
             raise _media_error(HTTPStatus.BAD_REQUEST, "INVALID_MEDIA_ITEM", "Media item ID is invalid.")
-        if delivery not in {"live", "on-demand", "unknown"}:
+        if not isinstance(delivery, str) or delivery not in {"live", "on-demand", "unknown"}:
             raise _media_error(HTTPStatus.BAD_REQUEST, "INVALID_MEDIA_DELIVERY", "Media delivery is invalid.")
-        if media_type not in {"audio", "video", "hls", "dash"}:
+        if not isinstance(media_type, str) or media_type not in {"audio", "video", "hls", "dash"}:
             raise _media_error(HTTPStatus.BAD_REQUEST, "INVALID_MEDIA_TYPE", "Media type is invalid.")
         if not isinstance(title, str) or not title.strip() or len(title) > 512 or re.search(r"[\r\n\0]", title):
             raise _media_error(HTTPStatus.BAD_REQUEST, "INVALID_MEDIA_TITLE", "Media title is invalid.")
@@ -1194,7 +1265,7 @@ class MediaRegistry:
             download_part and (delivery != "on-demand" or not re.fullmatch(r"[0-9a-f]{16}", download_part))
         ):
             raise _media_error(HTTPStatus.BAD_REQUEST, "INVALID_DOWNLOAD_PART", "Download part is invalid.")
-        if recording_kind not in {"", "audio", "video"}:
+        if not isinstance(recording_kind, str) or recording_kind not in {"", "audio", "video"}:
             raise _media_error(HTTPStatus.BAD_REQUEST, "INVALID_RECORDING_KIND", "Media recording kind is invalid.")
         if media_type == "audio":
             recording_kind = "audio"

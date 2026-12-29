@@ -21,6 +21,7 @@ from worldmedia_computer_convert import _regular_info, _touch
 from worldmedia_computer_library import VIDEO_EXTENSIONS, _IDENTITY, _is_reparse, _ordinary_path
 from worldmedia_computer_probe import _FORMATS, _disposition, _tags, tag_text
 from worldmedia_computer_video import _launch, _run_ffmpeg
+from worldmedia_ffmpeg import ffmpeg_lease
 from worldmedia_security import ApiError, validate_authenticated_get
 
 
@@ -522,6 +523,7 @@ class ComputerSubtitles:
             return complete, invalid_utf8, detail
         return bool(self.runner(args, timeout=timeout, cancelled=cancelled)), False, ""
 
+    @ffmpeg_lease()
     def _convert(self, source, track, target, current, cancel, fps):
         executable = self.ffmpeg()
         if not executable:

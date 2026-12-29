@@ -16,7 +16,8 @@ import {
   favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, moveFavoriteGroup, renameFavoriteGroup,
   reorderFavoriteGroups, UNCATEGORIZED,
 } from '../../lib/favorite-groups.js';
-import { getState } from '../../lib/state.js';
+import { getState, isLocalFileFavorite } from '../../lib/state.js';
+import { isComputerMediaLocked } from '../../lib/computer-lock.js';
 import { isWebBookmarkItem } from '../../lib/browser-client.js';
 import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
@@ -289,10 +290,12 @@ export function syncFavoriteCategories() {
   const groups = favoriteGroupsSnapshot();
   const selectedTypes = normalizePersonalTypes(filters()?.type);
   const typeFiltered = selectedTypes.length > 0 && selectedTypes.length < PERSONAL_TYPES.length;
+  const { favorites, settings } = getState();
+  const available = isComputerMediaLocked(settings) ? favorites.filter(item => !isLocalFileFavorite(item)) : favorites;
   const scopedFavorites = typeFiltered
-    ? getState().favorites.filter((item) => selectedTypes.includes(item?.type)
+    ? available.filter((item) => selectedTypes.includes(item?.type)
       || (isWebBookmarkItem(item) && selectedTypes.includes('web')))
-    : getState().favorites;
+    : available;
   const { counts, none } = favoriteGroupCounts(scopedFavorites);
   const visibleGroups = typeFiltered
     ? groups.groups.filter((group) => (counts.get(group.id) || 0) > 0)
@@ -327,7 +330,7 @@ export function syncFavoriteCategories() {
   const named = groups.has(current);
   const name = named ? groups.nameOf(current) : '';
   const index = visibleGroups.findIndex(group => group.id === current);
-  ui.categoryMoveLeft.hidden = ui.categoryMoveRight.hidden = !named || groups.groups.length < 2;
+  ui.categoryMoveLeft.hidden = ui.categoryMoveRight.hidden = !named || visibleGroups.length < 2;
   ui.categoryMoveLeft.disabled = index <= 0;
   ui.categoryMoveRight.disabled = index < 0 || index === visibleGroups.length - 1;
   ui.categoryRename.hidden = !named;
@@ -343,7 +346,7 @@ export function syncFavoriteCategories() {
   ui.categoryNew.title = groups.locked
     ? 'Categories were saved by a newer version of World Media.'
     : full ? `You have ${MAX_FAVORITE_GROUPS} categories, the most there can be.` : 'Make a category, such as Rock or Talk';
-  // A rename form for a category that is gone has nothing left to do.
-  if (formState?.mode === 'rename' && !groups.has(formState.id)) closeForm({ restoreFocus: false });
+  // Keep the draft across reorders only while its category stays selected.
+  if (formState?.mode === 'rename' && formState.id !== current) closeForm({ restoreFocus: false });
   if (formState?.mode === 'create' && ui.categoryNew.disabled) closeForm({ restoreFocus: false });
 }

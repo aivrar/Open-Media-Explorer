@@ -381,9 +381,9 @@ export function mountFilmShowcase(host, {
     return center;
   }
 
-  function releaseSelection() {
+  function releaseSelection(keepEditor = false) {
     if (!selected) return;
-    selected.editor?.destroy();
+    if (!keepEditor) selected.editor?.destroy();
     selected.controller.abort();
     selected.mini.dispose();
     selected.detachDrag?.();
@@ -454,12 +454,12 @@ export function mountFilmShowcase(host, {
     }
     view.editor = createFilmEditor({
       movie, data: view.data, genres: genres.get(movie), node, button,
-      cancel: () => toggleEditor(view),
+      cancel: () => toggleEditor(selected),
       saved(preview, retryMiss) {
-        if (selected !== view) return;
+        if (selected?.movie.key !== movie.key) return;
         indexGenres();
         // Keep the edited film selected even when its last matching tag was removed.
-        if (filter && !genres.get(movie).has(filter)) filter = '';
+        if (filter && !genres.get(selected.movie).has(filter)) filter = '';
         applyFilter(movie.key, null, { preview, retryMiss });
         selected?.edit.focus();
       },
@@ -495,12 +495,17 @@ export function mountFilmShowcase(host, {
   }
 
   function render(scrollTop = 0, refresh) {
-    releaseSelection();
     const movie = list[index];
+    // Keep the live fields (including selection, focus and pending previews)
+    // attached while rebuilding the surrounding metadata and poster slots.
+    const editor = !refresh && movie && selected?.movie.key === movie.key ? selected.editor : null;
+    releaseSelection(Boolean(editor));
     detail.hidden = main.hidden = !movie;
     blank.hidden = Boolean(movie);
     const center = drawSlots();
-    detail.replaceChildren();
+    if (editor) {
+      for (const child of [...detail.children]) if (child !== editor.panel) child.remove();
+    } else detail.replaceChildren();
     blank.replaceChildren();
     if (!movie) {
       const noun = embedded || fileView === 'showcase' ? 'videos' : 'movies';
@@ -574,9 +579,15 @@ export function mountFilmShowcase(host, {
     const info = node('div', 'info');
     const footer = node('div', 'path', path);
     footer.title = path;
-    detail.append(top, actions, pills, info, footer);
+    if (editor) {
+      detail.insertBefore(top, editor.panel);
+      detail.insertBefore(actions, editor.panel);
+      edit.setAttribute('aria-expanded', 'true');
+      pills.hidden = info.hidden = true;
+      detail.append(pills, info, footer);
+    } else detail.append(top, actions, pills, info, footer);
     const view = {
-      edit, movie, center, resume, overlay, mini, star, unavailable, actions, playButton, links, pills, info,
+      editor, edit, movie, center, resume, overlay, mini, star, unavailable, actions, playButton, links, pills, info,
       controller: new AbortController(), detachDrag: unavailable ? null : attachCollectionDrag(center, () => movie),
     };
     selected = view;
@@ -624,6 +635,7 @@ export function mountFilmShowcase(host, {
 
   return {
     location,
+    get editingFilm() { return Boolean(selected?.editor); },
     viewport: root,
     focus: () => selected?.center.focus({ preventScroll: true }),
     focusedRow: () => selected && root.contains(doc.activeElement) ? { key: selected.movie.key, index } : null,

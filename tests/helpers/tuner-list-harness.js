@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 import { dialTurn, wheelSteps } from '../../src/modes/tuner-dial.js';
-import { sameSelectedBands, toggleSelectedBands } from '../../src/modes/tuner-media.js';
+import { normalizeSelectedBands, sameSelectedBands, toggleSelectedBands } from '../../src/modes/tuner-media.js';
 import { mountTunerStationList } from '../../src/modes/tuner-station-list.js';
 import { FakeElement } from './fake-dom.js';
 
@@ -22,7 +22,7 @@ export function tunerFunction(name) {
 }
 
 const REAL = [
-  'chooseManually', 'changeListByHand', 'scheduleTune', 'setBand', 'applySelectedBands',
+  'chooseManually', 'syncBandButtons', 'reconcileBands', 'changeListByHand', 'scheduleTune', 'setBand', 'applySelectedBands',
   'publishStations', 'finishLoad', 'step', 'advanceEndedQueue', 'advanceNext', 'tuneCurrent',
   'bindDialEvents', 'applyRotation', 'settleDial', 'el', 'buildShell',
 ];
@@ -58,7 +58,7 @@ export function createTunerListHarness({
       schedule(options) { calls.tunes++; calls.scheduled = options; },
     },
     ui: {
-      cancelDial() {}, layout: { sync() {} }, dialBody: { setAttribute() {} },
+      bandSwitch: { children: [] }, cancelDial() {}, layout: { sync() {} }, dialBody: { setAttribute() {} },
       stationList: { select() {}, clearPointerSelection() {} },
     },
     window: new EventTarget(),
@@ -96,7 +96,7 @@ export function createTunerListHarness({
     sameSelectedBands,
     visibleBandIds: () => ['favorites', 'radio', 'tv', 'music', 'web'],
     isFavoritesSource: (value) => String(value || '').startsWith('favorites'),
-    syncBandButtons() {},
+    normalizeSelectedBands, syncShuffleToggle() {}, BAND_MIX_HINT: 'Mix',
     // A load clears the dial, then the band's source answers and the load ends.
     loadStations() {
       calls.loads++;

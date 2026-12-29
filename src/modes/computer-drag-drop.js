@@ -1,10 +1,10 @@
-import { droppedPlaylistItems, indexedDropRefs, mediaFiles, skippedDropMessage } from '../lib/computer-dropped-files.js';
+import { mediaFiles, skippedDropMessage } from '../lib/computer-dropped-files.js';
 import { isM3uFileName, matchComputerM3u } from '../lib/computer-m3u.js';
 import { pickPlaylistFile } from '../lib/playlist-drop.js';
 import { makeComputerItem } from '../lib/computer-play.js';
 import { isCueFileName, matchCueTracks, parseCueSheet } from '../lib/cue-sheet.js';
 import {
-  addComputerSessionPlaylistItems, computerSessionPlaylist, computerSessionPlaylists,
+  addComputerSessionPlaylistItems, captureComputerDrop, computerSessionPlaylist, computerSessionPlaylists,
   createComputerSessionPlaylist, ensureComputerSessionPlaylists, renameComputerSessionPlaylist,
   reorderComputerSessionPlaylistItems,
 } from '../lib/computer-session-playlists.js';
@@ -29,7 +29,7 @@ function saveSessionPlaylists({ appState, onError }, locked) {
 
 export function createComputerDropController({
   doc, win, signal, chips, element, button, selection, preferences,
-  appState, getSnapshot, getScreen, showPlaylist, showFavorites, toggleClass,
+  appState, ensureComputerLibrary, getSnapshot, getScreen, showPlaylist, showFavorites, toggleClass,
 }) {
   const personal = element('div', 'computer-personal-strip');
   personal.setAttribute('role', 'group');
@@ -76,6 +76,7 @@ export function createComputerDropController({
   let statusTimer = null;
   let pillSignature = '';
   let favoritesDropSequence = 0;
+  let destroyed = false;
 
   function toast(message) {
     if (signal.aborted) return;
@@ -228,7 +229,17 @@ export function createComputerDropController({
     }
   }
 
+  async function waitForCatalog() {
+    try {
+      await ensureComputerLibrary();
+      if (getSnapshot().loaded) return true;
+    } catch { /* Report the same failure as an unavailable snapshot. */ }
+    if (!destroyed) toast('Could not load the Computer library. Try dropping the files again.');
+    return false;
+  }
+
   async function importPlaylist(playlistId, file) {
+    const target = computerSessionPlaylist(playlistId);
     if (playlistId && !canImport(playlistId)) return;
     const cue = isCueFileName(file.name);
     if (!cue && !isM3uFileName(file.name)) {
@@ -245,8 +256,9 @@ export function createComputerDropController({
       toast(cue ? 'Could not read that cue sheet.' : 'Could not read that playlist.');
       return;
     }
-    if (signal.aborted) return;
-    if (playlistId && !canImport(playlistId)) return;
+    if (signal.aborted || destroyed) return;
+    if (!getSnapshot().loaded && !await waitForCatalog()) return;
+    if (signal.aborted || destroyed || (playlistId && (target !== computerSessionPlaylist(playlistId) || !canImport(playlistId)))) return;
     const sheet = cue ? parseCueSheet(text) : null;
     if (sheet && !sheet.tracks.length) {
       toast('This cue sheet has no audio tracks.');
@@ -310,7 +322,14 @@ export function createComputerDropController({
       if (!media.length) return;
       event.preventDefault();
       event.stopPropagation();
-      addPayload(playlistId, { items: droppedPlaylistItems(media, getSnapshot()), skipped: files.length - media.length });
+      const resolve = captureComputerDrop(media);
+      const skipped = files.length - media.length;
+      const node = event.currentTarget;
+      const target = computerSessionPlaylist(playlistId);
+      if (!getSnapshot().loaded && !await waitForCatalog()) return;
+      if (destroyed || signal.aborted || node?.isConnected === false
+          || (playlistId && (!target || target !== computerSessionPlaylist(playlistId)))) return;
+      addPayload(playlistId, { items: resolve(getSnapshot()).items, skipped });
       return;
     }
     clearComputerDragPayload();
@@ -337,32 +356,38 @@ export function createComputerDropController({
     clearComputerDragPayload();
     event.preventDefault?.();
     event.stopPropagation?.();
+    const node = event.currentTarget;
+    const skippedCount = (files?.length || 0) - media.length;
+    const resolve = media.length ? captureComputerDrop(media) : null;
+    if (!getSnapshot().loaded && !await waitForCatalog()) return;
+    if (destroyed || signal.aborted || node?.isConnected === false) return;
     const snapshot = getSnapshot();
     const byId = new Map((snapshot.items || []).map((entry) => [entry.id, entry]));
     const seen = new Set();
     const entries = [];
-    const refs = media.length ? indexedDropRefs(media, snapshot) : (payload.items || []).map(item => item?.ref);
-    const uncatalogued = media.filter((_file, i) => !refs[i]);
+    const { refs, unmatched } = resolve ? resolve(snapshot)
+      : { refs: (payload.items || []).map(item => item?.ref), unmatched: [] };
     for (const ref of refs) {
       if (!ref || seen.has(ref)) continue;
       seen.add(ref);
       const entry = byId.get(ref);
       if (entry && !entry.error) entries.push(entry);
     }
-    const skipped = skippedDropMessage((files?.length || 0) - media.length);
+    const skipped = skippedDropMessage(skippedCount);
     let sessionMessage = '';
-    if (uncatalogued.length) {
-      addPayload(null, { items: droppedPlaylistItems(uncatalogued), skipped: files.length - media.length });
+    if (unmatched.length) {
+      addPayload(null, { items: unmatched, skipped: skippedCount });
       sessionMessage = playlistStatus.textContent;
     }
     const report = message => {
       if (dropSequence === favoritesDropSequence) toast([message, sessionMessage || skipped].filter(Boolean).join(' '));
     };
     if (!entries.length) {
-      if (!uncatalogued.length) toast('Nothing playable to add.');
+      if (!unmatched.length) toast('Nothing playable to add.');
       return;
     }
-    const pending = withComputerStars(() => addFavorites(entries.map((entry) => makeComputerItem(entry))));
+    const pending = withComputerStars(() => !destroyed && !signal.aborted
+      && addFavorites(entries.map((entry) => makeComputerItem(entry))));
     const result = pending && typeof pending.then === 'function' ? await pending : pending;
     if (!result || result.failed) {
       report('Could not add to Favorites.');
@@ -432,6 +457,7 @@ export function createComputerDropController({
   win?.addEventListener?.('blur', finishDrag);
 
   function destroy() {
+    destroyed = true;
     playlistWriter.onError = null;
     if (statusTimer != null) clearTimeout(statusTimer);
     win?.removeEventListener?.('keydown', cancelDrag, { capture: true });

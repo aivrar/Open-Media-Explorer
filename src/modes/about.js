@@ -10,7 +10,7 @@ import { bindTourReplay } from '../lib/guided-tour.js';
 import { SOURCES, getSourceColor } from '../lib/sources.js';
 import { PROCESSOR_EXTRAS_RELEASED } from '../lib/processor-budget.js';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const PROJECT_URL = 'https://github.com/aivrar/Open-Media-Explorer';
 
 export function renderAbout(host) {
@@ -161,7 +161,7 @@ export function renderAbout(host) {
             World Media is designed to stay light: it plays sound with little work and its
             Visualizer lowers its own picture quality when the computer cannot keep up.
             That is the <strong>Low</strong> setting, and it is the default.
-            Settings &gt; Processor use lets you allow more.
+            Settings &gt; Playback lets you allow more.
           </p>
           <p>
             <strong>Low</strong> works as it always has: the Visualizer steps down when frames
@@ -187,7 +187,7 @@ export function renderAbout(host) {
           </p>
           ${processorExtrasParagraph()}
           <p>
-            To go back, choose <strong>Low</strong> in Settings &gt; Processor use. It takes effect
+            To go back, choose <strong>Low</strong> in Settings &gt; Playback. It takes effect
             at once.
           </p>
         </section>
@@ -204,7 +204,7 @@ export function renderAbout(host) {
           </p>
           <p class="about-updates-note">
             Check for updates often \u2014 new features, stream fixes, and polish arrive regularly.
-            Open <strong>Settings &gt; Updates</strong> and click <strong>Check for updates</strong>,
+            Open <strong>Settings &gt; About</strong> and click <strong>Check for updates</strong>,
             or visit <a href="${PROJECT_URL}/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.
           </p>
         </section>

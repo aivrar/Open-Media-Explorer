@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.3.2 (2026-12-28)
+
+**Full-App v0.3.x Shakeout — Visual Polish, Runtime Hardening & Native/Updater Safety:**
+End-to-end polish and reliability release fixing 42 verified findings across the entire stack. Overhauled **Now Playing Art FX (`Dynamic` bleed)** with rounded-corner SDF masking, outward-clamped bounded glow, artwork-derived calm color, preserved `.is-logo` backing, `.np-info` text elevation, and glitch-only chromatic aberration. Fixed **Edit Layout** Tuner grid alignment, `#app[data-wide-waveform]` player-bar re-measurement, **Book Reader** `--player-h` clearance/modal layering/focus trap/Light-theme contrast, preset-aware **Guided Tour**, Library `/` search, global `C`/VJ shortcut overlay guards, and system Light-theme contrast. Hardened **Reset profile** against late Computer star/restoration races, added settings write rollback, fixed cold-start local playlist drops, preserved **Movies → Edit info** drafts during scans, fixed Tuner Computer Lock (`refreshList`) and preset Favorites cleanup, aligned Favorites `A–Z` playback queues, hardened Library async playlist teardown, and fixed discrete wheel volume steps. On the native/Python backend, protected interrupted portable builds from wiping user data, preserved working recordings on disk-full (`ENOSPC`), added continuous FFmpeg consumer leases across recordings/conversions/HLS sessions, sealed MPV permanently on bounded shutdown, hardened updater worker generations/stream errors/SemVer prereleases/single-EXE & portable rollback retention, cleared `MinimumSize` for smaller-monitor fullscreen, preserved newer opaque keys in private backups, mapped unknown RSS encodings to cached fallback, enforced catalog HTTPS deadlines across connect/TLS/reads, and rolled back station images on failed media pack imports.
+[Release notes](../RELEASE_NOTES_0.3.2.md)
+
 ## v0.3.1 (2026-12-28)
 
 **Zero-Copy GPU MPV Flip Fix, Rearrangeable Favorites Category Folders, Player Bar Layout Options & Fullscreen Mouse-Wheel Volume (Issue #11):**

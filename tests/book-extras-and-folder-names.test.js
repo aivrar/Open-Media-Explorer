@@ -104,6 +104,9 @@ test('Discussion #8: Companion Media reader steps through CBZ pages, cycles zoom
   const doc = new EventTarget();
   doc.createElement = (tag) => Object.assign(new ReaderNode('', tag), { ownerDocument: doc });
   doc.body = doc.createElement('body');
+  const app = doc.createElement('div');
+  doc.body.append(app);
+  doc.getElementById = id => id === 'app' ? app : null;
   const prevCreate = URL.createObjectURL;
   const prevRevoke = URL.revokeObjectURL;
   const revoked = [];
@@ -148,11 +151,41 @@ test('Discussion #8: Companion Media reader steps through CBZ pages, cycles zoom
   });
   await settle();
   assert.equal(isBookReaderOpen(), true);
+  assert.ok(app.contains(reader.backdrop), 'the reader inherits the live player height');
   assert.equal(countSeen, 2);
   assert.deepEqual(fetched, [['a'.repeat(32), 0]]);
 
   const findAll = (n) => [n, ...n.children.flatMap(findAll)];
   const nodes = () => findAll(reader.dialog);
+  const select = nodes().find(n => n.tagName === 'SELECT');
+  const last = nodes().find(n => n.getAttribute('aria-label') === 'Page 3');
+  for (const node of [select, last]) {
+    node.tabIndex = 0;
+    node.getClientRects = () => [{}];
+    node.closest = () => null;
+  }
+  reader.dialog.querySelectorAll = () => [select, last];
+  const key = (value, shiftKey = false) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: value, shiftKey });
+    doc.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  last.focus();
+  assert.ok(key('Tab'));
+  assert.ok(doc.activeElement === select);
+  select.matches = selector => selector === ':open';
+  assert.equal(key('Escape'), false);
+  assert.ok(isBookReaderOpen());
+  select.matches = () => false;
+  assert.ok(key('Tab', true));
+  assert.ok(doc.activeElement === last);
+  app.inert = true;
+  assert.equal(key('Tab'), false);
+  app.inert = false;
+  doc.querySelector = () => ({ id: 'eq-overlay' });
+  assert.equal(key('Escape'), false);
+  assert.ok(isBookReaderOpen());
+  doc.querySelector = () => null;
   const titleEl = nodes().find((n) => n.className === 'book-reader-title');
   assert.equal(titleEl.textContent, 'Perdido Street Station - Media');
   assert.equal(reader.dialog.getAttribute('aria-label'), 'Perdido Street Station - Media');
@@ -211,7 +244,8 @@ test('Discussion #8: Companion Media reader steps through CBZ pages, cycles zoom
   assert.equal(imgEl.style.width, '', 'late load uses the current Fit mode');
   assert.equal(imgEl.src, 'blob:test-3');
 
-  closeBookReader();
+  itemSelect.focus();
+  assert.ok(key('Escape'), 'a closed companion select lets Escape close the reader');
   assert.equal(isBookReaderOpen(), false);
   assert.equal(revoked.length, 3);
 });

@@ -62,6 +62,7 @@ class WebViewFullscreenWindow:
                     self.on_restored()
 
     def _enter_on_ui(self, form):
+        from System.Drawing import Size
         from System.Windows.Forms import FormBorderStyle, FormWindowState, Screen
 
         screen = Screen.FromControl(form)
@@ -70,6 +71,7 @@ class WebViewFullscreenWindow:
         self._restore = state, form.FormBorderStyle, bounds
         form.SuspendLayout()
         try:
+            form.MinimumSize = Size(0, 0)
             form.WindowState = FormWindowState.Normal
             form.FormBorderStyle = getattr(FormBorderStyle, "None")
             form.Bounds = screen.Bounds
@@ -1268,7 +1270,6 @@ class NativeBrowserHost:
         index = self._fullscreen_child_index
         if index is None:
             return
-        self._fullscreen_child_index = None
         try:
             form = self._get_form()
             self.fullscreen_window.set_on_ui(form, self, False)
@@ -1284,7 +1285,8 @@ class NativeBrowserHost:
                 form.Controls.SetChildIndex(self._webview, index)
         except Exception as error:
             print(f"[browser] Fullscreen restore failed: {error}", flush=True)
-        finally:
+        else:
+            self._fullscreen_child_index = None
             with self._lock:
                 self._state["fullscreen_active"] = False
                 self._bump_rev_locked()

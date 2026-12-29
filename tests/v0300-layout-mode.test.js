@@ -120,6 +120,24 @@ async function profile(t) {
   return env;
 }
 
+test('a refused layout write rolls back both existing and absent primary settings', async t => {
+  const { storage } = await profile(t);
+  const write = localStorage.setItem.bind(localStorage);
+  const before = getState().settings;
+  t.mock.method(localStorage, 'setItem', (key, value) => {
+    if (key === EXTRA_SETTINGS_STORAGE_KEY) throw new DOMException('Full', 'QuotaExceededError');
+    write(key, value);
+  });
+  t.mock.method(console, 'warn', () => {});
+  for (const prior of [null, JSON.stringify({ theme: 'dark' })]) {
+    if (prior) storage.set(STORAGE_KEYS.settings, prior);
+    assert.equal(saveSettings({ uiLayout: applyLayoutPreset('minimal') }), false);
+    assert.equal(localStorage.getItem(STORAGE_KEYS.settings), prior);
+    assert.equal(storage.has(EXTRA_SETTINGS_STORAGE_KEY), false);
+    assert.deepEqual(getState().settings.uiLayout, before.uiLayout);
+  }
+});
+
 test('extra storage and profile handoff retain every launch choice, tabs and chrome without saving edit mode', async t => {
   const { storage } = await profile(t);
   assert.equal(EXTRA_SETTINGS_STORAGE_KEY, 'worldmedia.settings-extra.v1');
@@ -515,6 +533,11 @@ test('Appearance live preset selection and Edit Layout close the modal before en
   const stop = subscribe('edit-layout', () => events.push('edit'));
   const bindings = bindAppearanceTab(root, getState(), () => events.push('close'));
   t.after(() => { stop(); bindings.unsubscribeTabControls(); bindings.unsubscribeTunerVisualizer?.(); });
+  saveSettings({ defaultMode: 'about' });
+  const about = toggles.find(el => el.dataset.showTab === 'about');
+  about.checked = false;
+  fire(about, 'change');
+  assert.equal(root.querySelector('select[data-field="defaultMode"]').value, 'library');
   preset.value = 'media-center';
   fire(preset, 'change');
   assert.equal(getState().settings.uiLayout.preset, 'media-center');

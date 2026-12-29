@@ -114,12 +114,33 @@ function restoreFocus(button, card, index) {
   target?.focus?.();
 }
 
-function finish(action) {
-  if (!open) return;
-  const { button, card } = open;
+async function finish(action, ensureFavorite = null) {
+  if (!open || open.pending) return;
+  const menu = open;
+  const { button, card } = menu;
   const host = ui.resultsHost;
   const index = host?.children ? [...host.children].indexOf(card) : -1;
+  if (ensureFavorite) {
+    menu.pending = true;
+    let ready;
+    try {
+      ready = ensureFavorite();
+      if (ready?.then) ready = await ready;
+    } catch {
+      ready = false;
+    } finally {
+      menu.pending = false;
+    }
+    if (ready === false) {
+      if (open === menu) showMessage('Could not save this favorite. Try again.');
+      return;
+    }
+  }
+  // The change itself can remove a filtered card and close its menu. In
+  // that case focus still belongs on the next card in the list.
+  const active = open === menu;
   const result = action();
+  if (!active || (open && open !== menu)) return;
   if (!result.ok) { showMessage(result.error); return; }
   closeCategoryMenu({ restoreFocus: false });
   restoreFocus(button, card, Math.max(0, index));
@@ -127,11 +148,7 @@ function finish(action) {
 
 function toggleGroup(groupId) {
   const favoriteId = open?.favoriteId;
-  const ensure = open?.ensureFavorite;
-  finish(() => {
-    if (typeof ensure === 'function') ensure();
-    return toggleFavoriteInGroup(favoriteId, groupId);
-  });
+  void finish(() => toggleFavoriteInGroup(favoriteId, groupId), open?.ensureFavorite);
 }
 
 function clearGroups() {
@@ -160,10 +177,8 @@ function showNewForm() {
   };
   form.addEventListener('submit', (event) => {
     event.preventDefault?.();
-    finish(() => {
-      if (typeof ensure === 'function') ensure();
-      return createFavoriteGroup(input.value, { assign: favoriteId, append: true });
-    });
+    const name = input.value;
+    void finish(() => createFavoriteGroup(name, { assign: favoriteId, append: true }), ensure);
   });
   cancel.addEventListener('click', () => hideForm());
   input.addEventListener('keydown', (event) => {

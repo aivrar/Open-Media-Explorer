@@ -140,6 +140,11 @@ export function openRemovedFavorites(trigger) {
   const offLog = subscribe(REMOVED_CHANGE, render);
   const offContent = subscribe('content-policy-change', render);
   search.addEventListener('input', filter);
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) dialog.close();
+  });
   // A search field would otherwise consume the first Escape to clear itself.
   dialog.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;

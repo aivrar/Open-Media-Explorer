@@ -252,8 +252,9 @@ export function createTrackInfoController(ctx, render) {
     setText(kind, v.kind);
     kind.hidden = !v.kind;
     setText(title, v.name);
-    setText(category, v.category ? `Category: ${v.category}` : '');
-    category.hidden = !v.category;
+    const standalone = !v.favorite && v.category;
+    setText(category, standalone ? 'Category: ' + standalone : '');
+    category.hidden = !standalone;
     renderFavorite(v.favorite, v.category);
     if (focusWasInEmpty) focusPlaybackControl(item);
   }
@@ -270,21 +271,29 @@ export function createTrackInfoController(ctx, render) {
   }
 
   /* -- Controls -- */
+  function changeFavorite(item, toggle) {
+    const change = () => {
+      if (deps.isFavorite(item.id)) {
+        if (toggle) deps.removeFavorite(item.id);
+      } else deps.addFavorite(item);
+      if (!ctx.destroyed) render();
+      return deps.isFavorite(item.id);
+    };
+    if (isComputerItem(item)) return deps.withComputerStars(change);
+    return change();
+  }
+
   listen(listBtn, 'click', () => {
     const item = activeItem();
     if (!item) return;
     toggleCategoryMenu(listBtn, null, item, {
-      ensureFavorite: () => {
-        if (!deps.isFavorite(item.id)) deps.addFavorite(item);
-      },
+      ensureFavorite: () => changeFavorite(item, false),
     });
   });
   listen(fav, 'click', () => {
     const item = activeItem();
     if (!item) return;
-    if (deps.isFavorite(item.id)) deps.removeFavorite(item.id);
-    else deps.addFavorite(item);
-    render();
+    void changeFavorite(item, true);
   });
   listen(copyBtn, 'click', async () => {
     const text = songView(deps.getCurrentItem(), deps.getNowPlaying()).title;
@@ -336,7 +345,7 @@ export function createTrackInfoController(ctx, render) {
 
   return {
     parts: {
-      infoHead, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
+      infoHead, title, kind, shuffleBadge, category, listBtn, fav, song, songText, songStarBtn, copyBtn, copyStatus,
       announcer, part, details, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost,
     },
     mount, view, renderHeading, renderDetails, clearSong, syncShuffleBadge, syncBest, syncTick, destroy,

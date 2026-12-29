@@ -235,12 +235,13 @@ export function removeAllFavoritesAsked({ confirmImpl = (text) => globalThis.con
 // Set while the Library is mounted; lets a dropped file use the same import
 // path, busy state and messages as the Import playlist button.
 let importLocal = null;
+let controlsLifetime = null;
 let offStationImages = null;
 let playlistActionBusy = false;
 
-/** Import a local .m3u/.m3u8/.pls/.xspf/.json/.csv/.cue file into My Playlists. `type` ('tv' or 'radio')
- *  overrides the "Add as" choice. Resolves false if the Library is not open. */
 export function clearPersonalControls() {
+  controlsLifetime?.abort();
+  controlsLifetime = null;
   importLocal = null;
   playlistActionBusy = false;
   offStationImages?.();
@@ -266,6 +267,8 @@ function syncPlaylistCoverControls(selected, isBusy = playlistActionBusy) {
   }
 }
 
+/** Import a local .m3u/.m3u8/.pls/.xspf/.json/.csv/.cue file into My Playlists. `type` ('tv' or 'radio')
+ *  overrides the "Add as" choice. Resolves false if the Library is not open. */
 export function importLocalPlaylist(file, type = '') {
   return importLocal ? importLocal(file, type) : Promise.resolve(false);
 }
@@ -374,7 +377,7 @@ export function libraryExportSelection(format = 'm3u8') {
   return { format, collection: exportName, type, stations };
 }
 
-function buildExportControls(message) {
+function buildExportControls(message, signal) {
   const format = selectControl('Export format', [['m3u8', 'M3U8'], ['pls', 'PLS'], ['xspf', 'XSPF'], ['json', 'JSON'], ['csv', 'CSV']]);
   let saving = false;
   const button = el('button', { className: 'btn', text: 'Export...', attrs: {
@@ -392,10 +395,12 @@ function buildExportControls(message) {
     message.textContent = 'Saving playlist...';
     try {
       const { name, skipped } = await exportPlaylist(selection);
+      if (signal.aborted) return false;
       message.textContent = `Saved ${name} in Downloads.`
         + (skipped === 1 ? ' 1 item was left out because it had no playable stream address.'
           : skipped ? ` ${skipped} items were left out because they had no playable stream address.` : '');
     } catch (error) {
+      if (signal.aborted) return false;
       message.textContent = error.message || 'Could not save the playlist.';
     } finally {
       saving = false;
@@ -405,6 +410,9 @@ function buildExportControls(message) {
 }
 
 export function buildPersonalControls() {
+  clearPersonalControls();
+  controlsLifetime = new AbortController();
+  const { signal } = controlsLifetime;
   ui.personalControls = el('div', { className: 'personal-controls' });
   // One click per type, instead of opening a dropdown first.
   ui.personalType = el('div', { className: 'personal-type', attrs: { role: 'group', 'aria-label': 'Filter saved items by media type' } },
@@ -526,6 +534,7 @@ export function buildPersonalControls() {
     return lists.find((entry) => entry.id === view.playlistId) || (lists.length === 1 ? lists[0] : null);
   };
   const setBusy = (value) => {
+    if (signal.aborted) return;
     busy = value;
     playlistActionBusy = value;
     importButton.disabled = value;
@@ -541,6 +550,11 @@ export function buildPersonalControls() {
     starAll.disabled = value;
     ui.playlistSelect.disabled = value;
   };
+  const finishAction = target => {
+    if (signal.aborted) return;
+    setBusy(false);
+    target?.focus?.();
+  };
   refreshButton.addEventListener('click', async () => {
     const selected = selectedPlaylist();
     if (busy || !selected || !isDynamicPlaylist(selected)) return;
@@ -549,15 +563,19 @@ export function buildPersonalControls() {
     message.textContent = 'Refreshing online playlist...';
     try {
       const data = await refreshPlaylist(selected.id);
+      if (signal.aborted) return false;
       message.textContent = refreshResultMessage(data);
       syncPersonalControls(); refresh();
     } catch (error) {
+      if (signal.aborted) return false;
       message.textContent = `${error?.message || 'Could not refresh online playlist.'} Saved channels were kept.`;
       syncPersonalControls();
     } finally {
-      refreshButton.textContent = 'Refresh';
-      setBusy(false);
-      refreshButton.focus?.();
+      if (!signal.aborted) {
+        refreshButton.textContent = 'Refresh';
+        setBusy(false);
+        refreshButton.focus?.();
+      }
     }
   });
   refreshModeSelect.addEventListener('change', async () => {
@@ -567,12 +585,14 @@ export function buildPersonalControls() {
     setBusy(true);
     try {
       await updatePlaylistRefreshSettings(selected.id, { refreshMode: mode });
+      if (signal.aborted) return false;
       message.textContent = `Auto-refresh set to ${REFRESH_MODE_LABELS[mode] || mode}.`;
       syncPersonalControls();
     } catch (error) {
+      if (signal.aborted) return false;
       message.textContent = error?.message || 'Could not update auto-refresh schedule.';
       syncPersonalControls();
-    } finally { setBusy(false); }
+    } finally { finishAction(); }
   });
   linkForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -581,11 +601,14 @@ export function buildPersonalControls() {
     message.textContent = linkKind.value === 'playlist' ? 'Fetching channel list...' : 'Saving channel link...';
     try {
       await loadPlaylists();
+      if (signal.aborted) return false;
       const before = playlistSnapshot();
       const id = await playlistImportId(linkUrl.value, true);
+      if (signal.aborted) return false;
       const current = getPlaylists().find((entry) => entry.id === id);
       const name = await askPlaylistName(linkName.value.trim() || current?.name || suggestPlaylistName(linkUrl.value), id,
-        current ? 'Replace playlist' : 'Name playlist', current?.name);
+        current ? 'Replace playlist' : 'Name playlist', current?.name, signal);
+      if (signal.aborted) return false;
       if (name === null) { message.textContent = 'Cancelled.'; return; }
       const data = await addPlaylistLink({
         url: linkUrl.value,
@@ -594,49 +617,57 @@ export function buildPersonalControls() {
         defaultType: defaultType.value,
         ...(linkKind.value === 'playlist' ? { refreshMode: linkRefresh.value } : {}),
       });
+      const changes = followTypeChanges(before, data);
+      if (signal.aborted) return false;
       view.playlistId = data.playlist.id;
       message.textContent = (data.kind === 'stream'
         ? 'Channel saved. Select it below to play.'
-        : importResultMessage(data, defaultType.value)) + followTypeChanges(before, data);
+        : importResultMessage(data, defaultType.value)) + changes;
       linkUrl.value = ''; linkName.value = '';
       linkKindTouched = false;
       linkForm.hidden = true;
       addLink.setAttribute('aria-expanded', 'false');
       syncPersonalControls(); refresh();
       addLink.focus?.();
-    } catch (error) { message.textContent = error.message || 'Could not add this link.'; }
-    finally { setBusy(false); (linkForm.hidden ? addLink : linkUrl).focus?.(); }
+    } catch (error) { if (!signal.aborted) message.textContent = error.message || 'Could not add this link.'; }
+    finally { finishAction(linkForm.hidden ? addLink : linkUrl); }
   });
   importLocal = async (selected, type = '') => {
-    if (!selected || busy) return false;
+    if (signal.aborted || !selected || busy) return false;
     if (type === 'tv' || type === 'radio') defaultType.value = type;
     setBusy(true);
     message.textContent = 'Importing playlist...';
     try {
       await loadPlaylists();
+      if (signal.aborted) return false;
       const id = await playlistImportId(selected.name);
+      if (signal.aborted) return false;
       const existing = getPlaylists().find((entry) => entry.id === id);
       const name = await askPlaylistName(existing?.name || suggestPlaylistName(selected.name), id,
-        existing ? 'Replace playlist' : 'Name playlist', existing?.name);
+        existing ? 'Replace playlist' : 'Name playlist', existing?.name, signal);
+      if (signal.aborted) return false;
       if (name === null) {
         message.textContent = 'Import cancelled.';
         return false;
       }
       const before = playlistSnapshot();
       const data = await importPlaylistFile(selected, defaultType.value, { name });
+      const changes = followTypeChanges(before, data);
+      if (signal.aborted) return false;
       view.playlistId = data.playlist.id;
-      message.textContent = importResultMessage(data, defaultType.value) + followTypeChanges(before, data);
+      message.textContent = importResultMessage(data, defaultType.value) + changes;
       syncPersonalControls(); refresh();
       return true;
     } catch (error) {
+      if (signal.aborted) return false;
       message.textContent = error.message || 'Playlist import failed.';
       return false;
-    } finally { setBusy(false); importButton.focus?.(); }
+    } finally { finishAction(importButton); }
   };
   file.addEventListener('change', () => {
     const selected = file.files?.[0];
     file.value = '';
-    importLocal(selected);
+    if (!signal.aborted) importLocal(selected);
   });
   renameButton.addEventListener('click', async () => {
     const lists = getPlaylists();
@@ -644,13 +675,15 @@ export function buildPersonalControls() {
     if (busy || !selected) return;
     setBusy(true);
     try {
-      const name = await askPlaylistName(selected.name, selected.id, 'Rename playlist');
+      const name = await askPlaylistName(selected.name, selected.id, 'Rename playlist', '', signal);
+      if (signal.aborted) return false;
       if (name !== null) {
         await renamePlaylist(selected.id, name);
+        if (signal.aborted) return false;
         message.textContent = `Renamed playlist to ${name}.`;
       }
-    } catch (error) { message.textContent = error.message || 'Could not rename playlist.'; }
-    finally { setBusy(false); renameButton.focus(); }
+    } catch (error) { if (!signal.aborted) message.textContent = error.message || 'Could not rename playlist.'; }
+    finally { finishAction(renameButton); }
   });
   const applyPlaylistCover = async (selectedFile) => {
     const selected = selectedPlaylist();
@@ -659,15 +692,14 @@ export function buildPersonalControls() {
     message.textContent = `Saving cover for ${selected.name}...`;
     try {
       const result = await savePlaylistCover(selected, selectedFile);
+      if (signal.aborted) return false;
       if (result?.text) message.textContent = result.text;
       syncPersonalControls();
       refresh();
     } catch (error) {
+      if (signal.aborted) return false;
       message.textContent = error?.message || 'Could not save the playlist cover.';
-    } finally {
-      setBusy(false);
-      coverButton.focus?.();
-    }
+    } finally { finishAction(coverButton); }
   };
   coverButton.addEventListener('click', () => {
     if (busy || !selectedPlaylist()) return;
@@ -716,15 +748,14 @@ export function buildPersonalControls() {
     message.textContent = `Removing cover for ${selected.name}...`;
     try {
       const result = await removePlaylistCover(selected);
+      if (signal.aborted) return false;
       if (result?.text) message.textContent = result.text;
       syncPersonalControls();
       refresh();
     } catch (error) {
+      if (signal.aborted) return false;
       message.textContent = error?.message || 'Could not remove the playlist cover.';
-    } finally {
-      setBusy(false);
-      coverButton.focus?.();
-    }
+    } finally { finishAction(coverButton); }
   });
   removeButton.addEventListener('click', async () => {
     if (busy) return;
@@ -748,13 +779,14 @@ export function buildPersonalControls() {
       if (playlistCoverSourceForId(selected.id)) {
         await removePlaylistCover(selected).catch(() => {});
       }
+      if (signal.aborted) return false;
       view.playlistId = '';
       message.textContent = 'Playlist removed. Favorites were kept.';
       syncPersonalControls(); refresh();
-    } catch (error) { message.textContent = error.message || 'Could not remove playlist.'; }
-    finally { setBusy(false); }
+    } catch (error) { if (!signal.aborted) message.textContent = error.message || 'Could not remove playlist.'; }
+    finally { finishAction(); }
   });
-  const playlistExport = buildExportControls(message);
+  const playlistExport = buildExportControls(message, signal);
   ui.playlistExport = playlistExport.button;
   ui.playlistActions = el('div', { className: 'playlist-actions' },
     el('div', { className: 'playlist-action-group playlist-picker' }, ui.playlistSelect,
@@ -780,7 +812,7 @@ export function buildPersonalControls() {
     on: { click: () => openRemovedFavorites(ui.favoritesRemoved) },
   });
   ui.favoriteTitles = favoriteTitlesButton();
-  const favoritesExport = buildExportControls(favoritesMessage);
+  const favoritesExport = buildExportControls(favoritesMessage, signal);
   ui.favoritesExport = favoritesExport.button;
   ui.favoritesActions = el('div', { className: 'favorites-actions' },
     addUrl, ui.favoriteTitles, ui.favoritesRemoved, ui.favoritesRemoveAll,

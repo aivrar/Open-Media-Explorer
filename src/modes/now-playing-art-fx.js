@@ -189,75 +189,75 @@ void main() {
 }
 
 // The artwork texture and canvas use straight alpha and bottom-up UVs.
+const glitchEffects = new Set(['glitch', 'vhs', 'crt', 'cyber_glitch', 'signal_tear', 'crt_overdrive']);
 const bleedSource = `
 uniform sampler2D u_tex;
 uniform vec4 u_artRect;
 uniform float u_time;
 uniform float u_drive;
 uniform float u_spillPulse;
-uniform float u_height;
+uniform vec2 u_paneSize;
+uniform float u_radius;
+uniform float u_glitch;
+uniform float u_light;
 ${noise}
 void main() {
-  vec2 size = u_artRect.zw - u_artRect.xy;
-  vec2 uv = (v_uv - u_artRect.xy) / size;
-  vec2 edge = abs(uv - 0.5) - 0.5;
-  float beat = floor(u_time * 6.0);
-  float y = uv.y * 160.0;
-  float coarse = hash(floor(y * 0.23) + beat * 47.0);
-  float fine = hash(floor(y) + beat * 107.0);
-  float line = hash(floor(gl_FragCoord.y) + beat * 83.0);
-  float strength = u_drive;
-  float rip = (fine - 0.56) * (0.016 + 0.054 * coarse) * strength;
-  float fragment = hash(floor(uv.x * 9.0 + fine * 4.0) + floor(y) * 11.0);
-  if (edge.x < min(rip, 0.0) && edge.y < min(0.018 * strength * (fragment - 0.54), 0.0)) {
-    uv.x += smoothstep(-0.07, 0.0, edge.x) * rip;
-    vec4 cover = texture2D(u_tex, uv);
-    gl_FragColor = cover.a > 0.0 ? cover : vec4(0.0);
+  vec2 size = (u_artRect.zw - u_artRect.xy) * u_paneSize;
+  vec2 pos = (v_uv - u_artRect.xy) * u_paneSize;
+  vec2 uv = pos / size;
+  // Signed distance in CSS pixels, independent of canvas resolution.
+  float shortSide = min(size.x, size.y);
+  float radius = min(u_radius, shortSide * 0.5);
+  vec2 q = abs(pos - size * 0.5) - size * 0.5 + radius;
+  float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  float coverMask = 1.0 - smoothstep(-0.65, 0.65, sd);
+  vec4 cover = texture2D(u_tex, clamp(uv, 0.0, 1.0));
+  if (sd < -0.65) {
+    gl_FragColor = cover;
     return;
   }
-
-  // Thin, broken scanlines reach the info panel in either orientation.
-  // Base their thickness on CSS pixels so the lines survive DPR changes.
-  float track = (v_uv.y - u_artRect.y) * u_height + u_time * 17.0;
-  float row = floor(track / 11.0);
-  float center = mix(0.27, 0.73, hash(row + 3.0));
-  float stripe = 1.0 - smoothstep(0.04, 0.12, abs(fract(track / 11.0) - center));
-  float broken = mix(0.32, 1.0, hash(floor(v_uv.x * 15.0) + row * 13.0));
-  float hair = stripe * broken * mix(0.09, 0.27, smoothstep(0.45, 0.85, hash(row)));
-  float band = coarse * 0.53 + fine * 0.34 + line * 0.13;
-  vec2 dist = max(edge, 0.0) * size;
-  float reach = (0.036 + 0.53 * pow(band, 3.0)) * strength;
-  float side = 1.0 - smoothstep(0.0, reach, dist.x);
-  float end = 1.0 - smoothstep(0.0, reach * (0.1 + 0.43 * fragment), dist.y);
-  float grain = hash(floor(gl_FragCoord.x / 5.0) + floor(gl_FragCoord.y) * 91.0);
-  float trail = side * end * smoothstep(0.24, 0.74, band) * (0.54 + 0.46 * grain);
-  float alpha = min(0.88, strength * (hair + trail * (0.37 + 0.51 * line)));
-  if (alpha <= 0.0) {
+  float limit = min(32.0, shortSide * 0.11);
+  if (sd >= limit) {
     gl_FragColor = vec4(0.0);
     return;
   }
+  float d = max(sd, 0.0);
+  float beat = floor(u_time * 6.0);
+  float row = floor(pos.y);
+  float fine = hash(row + beat * 107.0);
+  float coarse = hash(floor(row * 0.23) + beat * 47.0);
+  float rip = max(fine - 0.56, 0.0) * (0.32 + 0.58 * coarse);
+  float reach = limit * min(1.0, (0.56 + rip * u_glitch) * (0.65 + 0.45 * u_drive));
+  float feather = exp(-2.8 * d / limit) * (1.0 - smoothstep(0.0, limit, d));
+  float hair = (1.0 - smoothstep(0.02, 0.12, abs(fract((pos.y + u_time * 17.0) / 11.0) - 0.5))) * feather;
+  float trail = (1.0 - smoothstep(0.0, reach, d)) * feather;
+  float alpha = (0.62 * trail + u_glitch * 0.24 * hair) * min(1.0, u_drive);
+  alpha *= (1.0 - coverMask) * mix(1.0, 0.48, u_light);
 
-  // Fold the adjacent image rows back into narrow, staggered horizontal
-  // fragments. Pull the three guns from different points along each row.
-  vec2 sampleUv = uv + u_spillPulse * vec2((fine - 0.5) * 0.26, (coarse - 0.5) * 0.16);
-  vec2 p = 1.0 - abs(mod(sampleUv, 2.0) - 1.0);
-  float inset = 0.04 + fine * 0.29;
-  p.x = mix(p.x, 0.5, inset) + (line - 0.5) * 0.073;
-  p.x = floor(p.x * 145.0) / 145.0;
-  vec2 dx = vec2(0.013 + 0.081 * coarse, 0.0);
-  vec4 mid = texture2D(u_tex, p);
-  vec3 rgb = vec3(texture2D(u_tex, p + dx).r, mid.g, texture2D(u_tex, p - dx).b);
-  vec3 tint = mix(vec3(0.0, 0.92, 1.0), vec3(1.0, 0.04, 0.47), step(0.51, line));
-  float scan = 0.85 + 0.15 * sin(gl_FragCoord.y * 2.1);
-  rgb = (rgb * 1.3 * mid.a + tint * (0.14 + 0.58 * grain)) * scan;
-  if (hair > 0.0) rgb += mix(tint, vec3(1.0), hash(row + 1.0)) * 0.6;
-  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), alpha);
+  // Reflect nearby edge pixels. Only analog and glitch modes split channels.
+  vec2 p = 1.0 - abs(mod(uv, 2.0) - 1.0);
+  p = mix(p, vec2(0.5), 0.035 + 0.12 * u_spillPulse + 0.08 * d / limit);
+  vec4 sampleColor = texture2D(u_tex, p);
+  vec3 rgb = sampleColor.rgb;
+  if (u_glitch > 0.5) {
+    vec2 dx = vec2(0.012 + rip * 0.05, 0.0);
+    rgb = vec3(texture2D(u_tex, p + dx).r, rgb.g, texture2D(u_tex, p - dx).b);
+    vec3 tint = mix(vec3(0.0, 0.92, 1.0), vec3(1.0, 0.04, 0.47), step(0.51, fine));
+    rgb = mix(rgb, tint, (0.14 + 0.25 * coarse) * (1.0 - 0.5 * u_light));
+  }
+  float artAlpha = coverMask * cover.a;
+  alpha *= sampleColor.a;
+  float total = artAlpha + alpha;
+  gl_FragColor = vec4((cover.rgb * artAlpha + rgb * alpha) / max(0.0001, total), total);
 }`;
 
 export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion, isPlaying, isSilent }) {
   let canvas, gl, programs, buffer, texture, observer, dprQuery, made, pass;
   let composite, targetTexture, framebuffer;
   let bleed = false;
+  let theme = 'system';
+  let lightQuery;
+  const lightTheme = () => theme === 'light' || (theme === 'system' && lightQuery?.matches);
   let uploaded = null;
   let layout = null;
   let blockedSource = null;
@@ -296,7 +296,10 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
   function hide() {
     pause();
     if (canvas) canvas.hidden = true;
-    if (bleed) hero.removeAttribute('data-art-bleed');
+    if (bleed) {
+      hero.removeAttribute('data-art-bleed');
+      hero.removeAttribute('data-art-fx-glitch');
+    }
     image.classList?.remove('has-art-fx');
   }
 
@@ -315,6 +318,8 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     observer?.disconnect();
     dprQuery?.removeEventListener?.('change', onDprChange);
     dprQuery = null;
+    lightQuery?.removeEventListener?.('change', resize);
+    lightQuery = null;
     win.removeEventListener?.('resize', resize);
     doc.removeEventListener('visibilitychange', refresh);
     watching = false;
@@ -380,6 +385,8 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     });
     canvas.addEventListener('webglcontextlost', onLoss);
     canvas.addEventListener('webglcontextrestored', onRestore);
+    lightQuery = win.matchMedia?.('(prefers-color-scheme: light)');
+    lightQuery?.addEventListener?.('change', resize);
     win.addEventListener?.('resize', resize);
     placeCanvas();
     if (win.ResizeObserver) {
@@ -433,7 +440,18 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     }
     gl.useProgram(composite.program);
     programs.set1i(composite, 'u_tex', 0);
-    programs.set1f(composite, 'u_height', layout.outerHeight);
+    const style = win.getComputedStyle(image);
+    const radius = parseFloat(style.borderTopLeftRadius) || parseFloat(win.getComputedStyle(art).borderTopLeftRadius) || 0;
+    gl.uniform2f(programs.location(composite, 'u_paneSize'), layout.outerWidth, layout.outerHeight);
+    programs.set1f(composite, 'u_radius', radius);
+    programs.set1f(composite, 'u_glitch', glitchEffects.has(pass.id) ? 1 : 0);
+    programs.set1f(composite, 'u_light', layout.light ? 1 : 0);
+    // Match the backing to the actual contained image, including wide logos.
+    if (hero.style?.setProperty) {
+      hero.style.setProperty('--np-fx-inset', [y, 1 - x - w, 1 - y - h, x].map(n => n * 100 + '%').join(' '));
+      hero.style.setProperty('--np-fx-radius', radius + 'px');
+      hero.style.setProperty('--np-fx-background', style.background);
+    }
     gl.uniform4f(programs.location(composite, 'u_artRect'), x, 1 - y - h, x + w, 1 - y);
   }
 
@@ -538,7 +556,7 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     const area = bleed ? hero.getBoundingClientRect() : rect;
     return {
       width: rect.width, height: rect.height, dpr: win.devicePixelRatio,
-      outerWidth: area.width, outerHeight: area.height,
+      outerWidth: area.width, outerHeight: area.height, light: bleed && Boolean(lightTheme()),
       left: bleed ? rect.left - area.left : 0, top: bleed ? rect.top - area.top : 0,
     };
   }
@@ -617,7 +635,10 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
       draw();
       if (gl.getError() !== gl.NO_ERROR || gl.isContextLost?.()) return;
       canvas.hidden = false;
-      if (bleed) hero.setAttribute('data-art-bleed', 'on');
+      if (bleed) {
+        hero.setAttribute('data-art-bleed', 'on');
+        if (glitchEffects.has(pass.id)) hero.setAttribute('data-art-fx-glitch', 'true');
+      }
       image.classList?.add('has-art-fx');
       if (staticFrame) return;
       if (config.nowPlayingArtFxReactive) unsubscribe = signal?.subscribe(audio, { fps: 30 });
@@ -634,6 +655,7 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     if (destroyed) return;
     suspended = false;
     const previous = config;
+    theme = settings.theme || doc.documentElement?.dataset?.theme || 'system';
     config = normalizeArtSettings(settings);
     if (!config.nowPlayingArtFxStrength || config.nowPlayingArtFx === 'off') {
       pass = null;

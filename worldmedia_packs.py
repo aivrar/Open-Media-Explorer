@@ -21,7 +21,8 @@ from threading import Event
 from urllib.parse import unquote, unquote_plus, unquote_to_bytes, urlsplit
 
 from worldmedia_backup import (
-    FAVORITE_GROUPS_KEY, MAX_PROFILE_FILE_BYTES, SOURCE_NAMES, BackupError, _check_state_folder, _clean_text, _destination,
+    FAVORITE_GROUPS_KEY, FAVORITE_NAMES_KEY, FAVORITES_KEY, STATION_STREAMS_KEY,
+    MAX_PROFILE_FILE_BYTES, SOURCE_NAMES, BackupError, _check_state_folder, _clean_text, _destination,
     _stream_candidates, _export_url, _favorites_from_profile, _publish, _read_state_file,
     _extra_profile_copy, _profile_copy, _station_stream_edits, favorite_names, safe_export_name,
 )
@@ -31,11 +32,12 @@ from worldmedia_playlists import (
     MAX_STORE_BYTES, _extinf_parts, _label, normalized_stream_key, parse_playlist, parse_saved_playlist,
 )
 from worldmedia_runtime import (
-    COMPUTER_FOLDER_ORDER_KEY, COMPUTER_FOLDER_VIEWS_KEY, PROFILE_FILES_LOCK, PROFILE_TRANSFER_COPY_FILENAME,
+    PROFILE_FILES_LOCK, PROFILE_TRANSFER_COPY_FILENAME,
     PROFILE_TRANSFER_EXTRA_FILENAME, PROFILE_TRANSFER_FILENAME, copied_profile_values,
 )
 from worldmedia_computer_art import find_art_ffmpeg
 from worldmedia_computer_stars import COMPUTER_STARS_FILENAME
+from worldmedia_ffmpeg import ffmpeg_lease
 from worldmedia_media import _is_global_address
 from worldmedia_security import ApiError, sanitize_filename
 from worldmedia_station_images import (
@@ -1041,9 +1043,9 @@ def _pack_profile(paths):
     extras = (_extra_profile_copy(extra) or (None, {}))[1] if extra else {}
     second = (_extra_profile_copy(copy) or (None, {}))[1] if copy else {}
     public_inputs = {**values, **extras, **copied_profile_values(values, extras, second)}
-    public_inputs.pop(COMPUTER_FOLDER_ORDER_KEY, None)
-    public_inputs.pop(COMPUTER_FOLDER_VIEWS_KEY, None)
-    return public_inputs
+    fields = {FAVORITES_KEY, FAVORITE_GROUPS_KEY, FAVORITE_NAMES_KEY, STATION_STREAMS_KEY,
+              'worldmedia.stationimageowners.v1'}
+    return {key: value for key, value in public_inputs.items() if key in fields}
 
 
 def _profile_groups(values):
@@ -1086,6 +1088,7 @@ _SHRINK_WORKERS = 2
 _SHRINK_DEADLINE = 90.0
 
 
+@ffmpeg_lease()
 def _shrink_pack_image(data, mime, ffmpeg_path, *, edge=512, codec='mjpeg', quality=4,
                        deadline=float('inf'), stop=None):
     """Re-encode a non-GIF station image within edge px as JPEG (mjpeg) or PNG. None unless strictly smaller."""
@@ -1162,6 +1165,7 @@ def _tier_shrink(raw, mime, tier, ffmpeg_path, deadline, stop):
     return best
 
 
+@ffmpeg_lease()
 def _compact_images(entries, paths, fits):
     """Step every oversized picture down together, one tier at a time, until the pack fits.
 
@@ -1725,8 +1729,37 @@ def import_pack(data, store, images, *, local_favorites=(), owners=None, hidden=
     _require(favorite_room is None or fresh <= favorite_room, 'Pack exceeds the remaining favorite limit.')
     owners = owners or {}
     bound = {key for keys in owners.values() for key in keys}
-    existing = {p['key'] for p in images.listing()['images']} if targets else set()
-    added, names, channels = store.merge_pack(playlists, set(playlist_matches)) if playlists else ([], {}, {})
+    saved_images = 0
+
+    def save_pictures(channels):
+        nonlocal saved_images
+        existing = {p['key'] for p in images.listing()['images']}
+        for original, (item, ref) in targets.items():
+            match = local.get(original) or playlist_matches.get(original) or channels.get(original)
+            if not match:
+                continue
+            identity, local_title = match['id'], match.get('title') or item['title']
+            keys = list(_picture_keys(match, owners, bound, hidden, displayed or {}, item['title']))
+            if existing.intersection(keys):
+                continue
+            try:
+                save(local_title, pictures[ref], station_id=identity)
+            except ApiError as error:
+                if error.code != 'STATION_IMAGE_EXISTS':
+                    raise
+            else:
+                saved_images += 1
+                existing.add(keys[0])
+
+    added, names = [], {}
+    if targets:
+        with images.import_batch() as save:
+            if playlists:
+                added, names, _ = store.merge_pack(playlists, set(playlist_matches), before_commit=save_pictures)
+            else:
+                save_pictures({})
+    elif playlists:
+        added, names, _ = store.merge_pack(playlists, set())
     # An earlier playlist can match a saved stream set while a later playlist
     # with the same ID is added. Match both the ID and the accepted streams.
     imported = {(entry['id'], tuple(item['stream_url'] for item in entry['items'])) for entry in added}
@@ -1739,23 +1772,6 @@ def import_pack(data, store, images, *, local_favorites=(), owners=None, hidden=
         if identity and not accepted:
             result['duplicate'] = True
         playlist_results.append(result)
-    saved_images = 0
-    for original, (item, ref) in targets.items():
-        match = local.get(original) or playlist_matches.get(original) or channels.get(original)
-        if not match:
-            continue
-        identity, local_title = match['id'], match.get('title') or item['title']
-        keys = list(_picture_keys(match, owners, bound, hidden, displayed or {}, item['title']))
-        if existing.intersection(keys):
-            continue
-        try:
-            images.save(local_title, pictures[ref], station_id=identity)
-        except ApiError as error:
-            if error.code != 'STATION_IMAGE_EXISTS':
-                raise
-        else:
-            saved_images += 1
-            existing.add(keys[0])
     for item in favorites:
         original = item['playlist_name']
         item['playlist_name'] = names.get(original, original)

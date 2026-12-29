@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { computerHlsConfig } from '../src/lib/computer-play.js';
+import { getState } from '../src/lib/state.js';
 import { bindComputerTracks } from '../src/lib/computer-tracks.js';
 import { createFakeDocument, FakeElement } from './helpers/fake-dom.js';
 
@@ -25,6 +26,9 @@ function createTrackHarness({ viewportWidth = 1280, viewportHeight = 800, barTop
   video.textTracks = new EventTarget();
 
   const doc = createFakeDocument([bar, subBtn, subMenu, audBtn, audMenu, video]);
+  const events = new EventTarget();
+  doc.addEventListener = events.addEventListener.bind(events);
+  doc.dispatchEvent = events.dispatchEvent.bind(events);
   const view = new EventTarget();
   doc.defaultView = view;
   doc.documentElement.clientWidth = viewportWidth;
@@ -79,6 +83,30 @@ function createTrackHarness({ viewportWidth = 1280, viewportHeight = 800, barTop
 
   return { doc, view, bar, subBtn, subMenu, audBtn, audMenu, video, tracks, chosenAudio, messages };
 }
+
+test('C cycles MPV subtitle tracks and Off, while Visualizer and dialogs keep the key', t => {
+  const { doc, tracks } = createTrackHarness();
+  const state = getState();
+  const mode = state.mode;
+  t.after(() => { state.mode = mode; });
+  const ids = [];
+  tracks.setMpvTracks({ subtitle_tracks: [{ id: 4 }, { id: 9 }] }, { onSubtitle: id => ids.push(id) });
+  const press = () => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: 'C' });
+    doc.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  state.mode = 'visualizer';
+  assert.equal(press(), false);
+  state.mode = 'library';
+  for (const target of ['dialog[open]', '.layout-popover', '#eq-overlay']) {
+    doc.querySelector = selector => selector.includes(target) ? {} : null;
+    assert.equal(press(), false);
+  }
+  doc.querySelector = () => null;
+  for (let n = 0; n < 3; n++) assert.equal(press(), true);
+  assert.deepEqual(ids, [4, 9, false]);
+});
 
 test('Issue 6: Subtitles and Audio popovers clear the #player-bar top border with an 8 px gap', (t) => {
   const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

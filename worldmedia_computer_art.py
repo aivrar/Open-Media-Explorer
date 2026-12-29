@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from worldmedia_computer_library import _is_reparse, _ordinary_path
 from worldmedia_computer_probe import _FORMATS
-from worldmedia_ffmpeg import discovery_candidates
+from worldmedia_ffmpeg import discovery_candidates, ffmpeg_lease
 from worldmedia_security import ApiError
 
 
@@ -1817,6 +1817,7 @@ class ComputerArt:
                 self._active.remove(key)
                 self._condition.notify_all()
 
+    @ffmpeg_lease()
     def _render(self, executable, entry, source, path, large, target, client_gone, *,
                 verify=None, can_cache=None) -> bytes | None:
         temporary = None

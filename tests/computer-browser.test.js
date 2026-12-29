@@ -2560,6 +2560,38 @@ test('Favorites search reuses the resolved order for 10,000 stars', async (t) =>
   assert.ok(text(tableRows(host)[0], 'Song 9999'));
 });
 
+test('a cold Favorites drop resolves the captured path before starring the indexed file', async t => {
+  const { server } = await favoriteStorage(t);
+  const track = audio('a'.repeat(24), { rel: 'Song.flac' });
+  const { host, library } = setup(t, { loaded: false }, { appState: getState });
+  const gate = Promise.withResolvers();
+  library.ensureComputerLibrary = () => gate.promise;
+  const file = { name: 'Song.flac', pywebviewFullPath: 'D:/Music/Song.flac' };
+  const dataTransfer = { files: [file], types: ['Files'] };
+  event(text(host, 'Favorites 0'), 'drop', { dataTransfer });
+  dataTransfer.files.length = 0;
+  file.pywebviewFullPath = '';
+  library.change({ loaded: true, items: [track] });
+  gate.resolve();
+  await settle();
+  assert.ok(server.stars.has(track.id));
+});
+
+test('removing the last local favorite with the personal strip hidden focuses search', async t => {
+  await favoriteStorage(t);
+  const track = audio('Last');
+  addFavorite(makeComputerItem(track));
+  const ui = setup(t, { items: [track] }, { appState: getState });
+  event(text(ui.host, 'Favorites 1'));
+  searchFor(ui.host, 'Search favorites', '');
+  ui.emit('mode-change', 'library');
+  const { host, doc } = setup(t, { items: [track] }, { appState: getState, showPersonalStrip: false });
+  const star = rowStar(host, 'Last');
+  star.focus();
+  event(star);
+  assert.ok(doc.activeElement === labelled(host, 'Search favorites'));
+});
+
 test('Favorites moves focus to search or the chip when the focused last result is unstarred', async (t) => {
   await favoriteStorage(t);
   const item = audio('One');

@@ -1,42 +1,63 @@
-import { saveSettings } from './state.js';
+import { activeTopTabs, layoutTabLabel } from './layout-config.js';
+import { getState, saveSettings } from './state.js';
 import { PROFILE_STORAGE_KEYS } from './profile-storage.js';
 
-const steps = [
-  {
-    title: 'Welcome to Open Media Explorer',
-    text: 'Listen to radio, watch live TV and explore your own collection in one portable app. No account is needed. Take a quick look around, or skip the tour at any time.',
-  },
-  {
-    title: 'Top navigation tabs',
-    text: 'Switch between Library, Tuner, Computer, Now Playing, Visualizer, Browser and About. Your media keeps playing as you move between tabs.',
-    targets: ['.mode-tabs, #modes-nav'],
-  },
-  {
-    title: 'Library, Favorites & right-click details',
-    text: 'Browse 10 open sources, save stations in Favorites or import your own playlists. Right-click a station card to view or edit its details without starting playback.',
-    targets: ['[data-mode="library"]'],
-  },
-  {
-    title: 'Tuner & Computer',
-    text: 'Use the Tuner dial to move quickly through radio and TV stations. In Computer, add folders of music, videos and audiobooks. Double-click empty space inside a subfolder to go up.',
-    targets: ['[data-mode="tuner"]', '[data-mode="computer"]'],
-  },
-  {
-    title: 'Now Playing & Visualizer',
-    text: 'Now Playing can show live song cover art and Wikipedia information. Adjust both in Display. Open Visualizer to choose from 139 audio-reactive scenes.',
-    targets: ['[data-mode="now-playing"]', '[data-mode="visualizer"]'],
-  },
-  {
-    title: 'Player bar, equalizer & recording',
-    text: 'Play or pause here. Open EQ for the 10-band equalizer, or use its chevron to pick a preset quickly. Record live streams and set a sleep timer for later.',
+const tabTips = {
+  library: 'Save stations in Favorites or import playlists. Right-click a station card to see its details without starting playback.',
+  tuner: 'Use the dial to explore stations. Select several bands to mix them.',
+  computer: 'Add folders of music, videos and audiobooks. Double-click empty space inside a subfolder to go up.',
+  movies: 'Browse your videos and use Edit info to add a synopsis or correct a movie match.',
+  music: 'Explore your music collection and play an album or a single track.',
+  audiobooks: 'Choose a book to browse its chapters and resume listening.',
+  radio: 'Browse live radio stations and save the ones you like.',
+  tv: 'Browse live channels and save the ones you like.',
+  'now-playing': 'Open Display to customize the artwork and background for the current track.',
+  visualizer: 'Choose a scene that responds to your music. Press ? here to see the Visualizer shortcuts.',
+  browser: 'Open websites and save pages for later.',
+  about: 'Find app information, credits and the guided tour here.',
+};
+
+export function guidedTourSteps(settings) {
+  const tabs = activeTopTabs(settings);
+  const names = ids => ids.map(layoutTabLabel).join(', ');
+  const search = tabs.filter(id => ['library', 'radio', 'tv', 'computer', 'music', 'movies', 'audiobooks'].includes(id));
+  const chrome = settings?.uiLayout?.chrome;
+  const steps = [
+    {
+      title: 'Welcome to Open Media Explorer',
+      text: 'Listen to radio, watch live TV and explore your own collection in one portable app. No account is needed. Take a quick look around, or skip the tour at any time.',
+    },
+    {
+      title: 'Top navigation tabs',
+      text: 'Use the top bar to open ' + names(tabs) + '. Playback continues when you switch tabs.',
+      targets: ['#modes-nav'],
+    },
+  ];
+  // Group only neighbors, so a custom order never highlights unrelated tabs.
+  for (let i = 0; i < tabs.length; i++) {
+    const id = tabs[i];
+    if (['browser', 'about'].includes(id) && tabs.length > 2) continue;
+    const ids = [id];
+    if (['tuner,computer', 'now-playing,visualizer', 'radio,tv'].includes(id + ',' + tabs[i + 1])) ids.push(tabs[++i]);
+    steps.push({
+      title: ids.map(layoutTabLabel).join(' & '),
+      text: ids.map(tab => tabTips[tab]).join(' '),
+      targets: ids.map(tab => '#modes-nav [data-mode="' + tab + '"]'),
+    });
+  }
+  steps.push({
+    title: 'Player bar',
+    text: 'Use the player bar to play or pause, adjust the volume and record live streams.'
+      + (chrome?.showPlayerEq === false ? '' : ' Open EQ to adjust the 10-band equalizer.'),
     targets: ['#player-bar'],
-  },
-  {
+  }, {
     title: 'Settings & shortcuts',
-    text: 'Press Space to play or pause. Press / to search, or use the search box. Open Settings to set up MPV and FFmpeg. You can replay this tour from Settings or About.',
+    text: (search.length ? 'In ' + names(search) + ', press / to focus the search box when it is visible. ' : '')
+      + 'Press Ctrl+Shift+L to edit the layout. Open Settings to configure playback or replay this tour.',
     targets: ['#open-settings, #settings-btn'],
-  },
-];
+  });
+  return steps;
+}
 
 let active = null;
 
@@ -62,6 +83,7 @@ export function bindTourReplay(root, close, open = openGuidedTour) {
 
 export function openGuidedTour({ doc = document, save = saveSettings } = {}) {
   if (active) return active;
+  const steps = guidedTourSteps(getState().settings);
   const previous = doc.activeElement;
   const win = doc.defaultView;
   const make = (tag, name, text = '') => {

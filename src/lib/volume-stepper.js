@@ -53,14 +53,16 @@ export function elementVolumeChange({ volume, muted, storedPct, storedMuted, fad
   return nextMuted === null && nextPct === null ? null : { muted: nextMuted, pct: nextPct };
 }
 
-function isDiscreteMouseWheel(event) {
-  if (event.deltaMode === 1 || event.deltaMode === 2) return true;
-  const dy = Number(event.deltaY) || 0;
-  if (dy === 0) return false;
-  if (typeof event.wheelDeltaY === 'number' && event.wheelDeltaY !== 0) {
-    return Math.abs(event.wheelDeltaY) >= 120 && event.wheelDeltaY % 120 === 0;
-  }
-  return Math.abs(dy) >= WHEEL_NOTCH_PX && Math.abs(dy) % WHEEL_NOTCH_PX === 0;
+function wheelNotches(event, dy, touchpad) {
+  // Pixel events in a flick can look like whole mouse ticks, including
+  // wheelDeltaY multiples of 120. Keep the gesture's natural direction.
+  if (touchpad && !event.deltaMode) return 0;
+  const ticks = event.wheelDeltaY / 120;
+  if (ticks && Number.isInteger(ticks)) return ticks;
+  if (event.deltaMode === 1) return -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 3));
+  if (event.deltaMode === 2) return -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy)));
+  if (!event.wheelDeltaY && dy % WHEEL_NOTCH_PX === 0) return -dy / WHEEL_NOTCH_PX;
+  return 0;
 }
 
 /** Volume change for one wheel event. Mouse wheels send discrete notches
@@ -69,27 +71,24 @@ function isDiscreteMouseWheel(event) {
  *  Active touchpad gestures stay locked for 250 ms so a fast flick cannot flip
  *  direction mid-gesture. */
 export function volumeWheelDelta(pool, event) {
-  const unit = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 100 : 1;
-  const raw = (Number(event.deltaY) || 0) * unit;
-  if (!raw) return 0;
+  const raw = Number(event.deltaY);
+  if (!Number.isFinite(raw) || !raw) return 0;
   const now = typeof event.timeStamp === 'number' && event.timeStamp > 0 ? event.timeStamp : Date.now();
   const idle = pool.lastAt != null && (now - pool.lastAt) > TOUCHPAD_GESTURE_IDLE_MS;
   if (idle) {
     pool.touchpad = false;
     pool.px = 0;
   }
-  const discrete = isDiscreteMouseWheel(event);
-  if (!discrete) pool.touchpad = true;
-  else if (pool.touchpad && !idle) {
-    // Stay in touchpad mode for the rest of an active 2-finger flick.
-  } else {
-    pool.touchpad = false;
-  }
   pool.lastAt = now;
-  // Touchpad natural scroll: fingers moving up (deltaY > 0) increases volume.
-  // Mouse wheel: rolling wheel up (deltaY < 0) increases volume.
-  const signed = pool.touchpad ? raw : -raw;
-  pool.px += signed;
+  const ticks = wheelNotches(event, raw, pool.touchpad);
+  if (ticks) {
+    pool.touchpad = false;
+    pool.px = 0;
+    return ticks * VOLUME_WHEEL_STEP;
+  }
+  pool.touchpad = true;
+  if (pool.px * raw < 0) pool.px = 0;
+  pool.px += raw;
   const notches = Math.trunc(pool.px / WHEEL_NOTCH_PX);
   pool.px -= notches * WHEEL_NOTCH_PX;
   return notches === 0 ? 0 : notches * VOLUME_WHEEL_STEP;

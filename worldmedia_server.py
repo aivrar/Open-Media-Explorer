@@ -229,11 +229,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.3.1 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.3.2 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -801,7 +801,8 @@ def _shutdown_services_locked(deadline: float) -> bool:
     computer_art_stopped = COMPUTER_ART.shutdown(timeout=remaining())
     computer_waveform_stopped = COMPUTER_WAVEFORM.shutdown(timeout=remaining())
     computer_stopped = COMPUTER_FOLDERS.library.shutdown(timeout=remaining())
-    mpv_stopped = MPV_HOST.shutdown(timeout=remaining())
+    # Keep the rest of the shutdown budget available for recording finalization.
+    mpv_stopped = MPV_HOST.shutdown(timeout=min(2.0, remaining()))
     browser_stopped = BROWSER_HOST.shutdown(timeout=remaining())
     # Cancel metadata/artwork reads first; their registries contain only
     # ephemeral opaque IDs and never browser-profile favorites or EQ state.
@@ -1379,7 +1380,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             return self._send_api_error(ApiError(HTTPStatus.BAD_REQUEST, error.code, str(error)))
         except FfmpegError as error:
             status = HTTPStatus.CONFLICT if error.code in {
-                "INSTALL_ACTIVE", "NO_ACTIVE_INSTALL", "DESTINATION_NOT_WRITABLE"
+                "INSTALL_ACTIVE", "NO_ACTIVE_INSTALL", "DESTINATION_NOT_WRITABLE", "FFMPEG_IN_USE"
             } else HTTPStatus.BAD_REQUEST
             if error.code == "INSTALL_STOPPED":
                 status = HTTPStatus.SERVICE_UNAVAILABLE

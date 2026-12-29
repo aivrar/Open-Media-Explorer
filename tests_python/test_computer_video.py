@@ -20,6 +20,8 @@ from unittest import mock
 
 from worldmedia_computer_media import ComputerMedia, TOKEN_TTL
 import worldmedia_computer_video as video
+import worldmedia_ffmpeg as ffmpeg
+from worldmedia_ffmpeg import FfmpegError, FfmpegService
 from worldmedia_security import ApiError
 
 
@@ -451,6 +453,157 @@ class Process:
         return self.code
 
 
+class PreparationLeaseTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.executable = root / "ffmpeg.exe"
+        self.executable.touch()
+        self.source = root / "movie.mkv"
+        self.source.write_bytes(bytes(1_000_000))
+        self.data = {"format": {"format_name": "matroska", "duration": "60"},
+                     "streams": [dict(index=0, codec_type="video", width=320, height=240)]}
+        self.worker = video.ComputerVideo(root / "video", ffmpeg=lambda: str(self.executable))
+        self.addCleanup(self.worker.shutdown, 2)
+        self.playback = SimpleNamespace(active=0, expires=math.inf)
+        self.tools = FfmpegService(paths=mock.Mock())
+        self.enterContext(mock.patch.object(self.tools, "status"))
+        self.remove = self.enterContext(mock.patch("worldmedia_ffmpeg.remove_managed"))
+
+    def prepare(self):
+        return self.worker.prepare(str(self.source), self.source.is_file, None, threading.Event(),
+                                   probe_data=self.data)
+
+    def assert_busy(self):
+        with self.assertRaises(FfmpegError) as caught:
+            self.tools.remove("portable")
+        self.assertEqual(caught.exception.code, "FFMPEG_IN_USE")
+        self.remove.assert_not_called()
+
+    def assert_released(self):
+        self.assertEqual(ffmpeg._consumers, 0)
+        self.tools.remove("portable")
+        self.remove.assert_called_once()
+        self.remove.reset_mock()
+
+    def test_removal_blocked_from_preparation_through_discard_or_expiry(self):
+        for end in ("discard", "expire"):
+            with self.subTest(end=end):
+                movie = self.prepare()
+                self.assert_busy()  # No session or encoder exists yet.
+                with mock.patch.object(self.worker, "_check_space", side_effect=self.assert_busy):
+                    self.worker.register("a", movie, self.source.is_file, self.playback)
+                self.assert_busy()
+                if end == "discard":
+                    self.worker.discard("a")
+                else:
+                    with self.worker.condition:
+                        self.playback.expires = 0
+                        self.worker.condition.notify_all()
+                        self.assertTrue(self.worker.condition.wait_for(lambda: not self.worker.sessions, 2))
+                self.assert_released()
+
+    def test_failed_preparation_and_registration_release_tools(self):
+        def fail():
+            self.assert_busy()
+            raise ApiError(*video._DISK_FULL)
+
+        with mock.patch.object(self.worker, "_check_space", side_effect=fail), self.assertRaises(ApiError):
+            self.prepare()
+        self.assert_released()
+        movie = self.prepare()
+        with mock.patch.object(self.worker, "_check_space", side_effect=fail), self.assertRaises(ApiError):
+            self.worker.register("a", movie, self.source.is_file, self.playback)
+        self.assert_released()
+        movie = self.prepare()
+        with mock.patch.object(self.worker, "_inherit_donor_segments", side_effect=RuntimeError), \
+                self.assertRaises(RuntimeError):
+            self.worker.register("a", movie, self.source.is_file, self.playback)
+        self.assertFalse(self.worker.sessions)
+        self.assert_released()
+
+    def test_direct_registration_rejects_a_missing_binary(self):
+        movie = video.movie_info(str(self.executable), str(self.source), self.data, None)
+        self.executable.unlink()
+        with self.assertRaises(ApiError) as caught:
+            self.worker.register("a", movie, self.source.is_file, self.playback)
+        self.assertEqual(caught.exception.code, "COMPUTER_CONVERT_FFMPEG")
+        self.assertFalse(self.worker.sessions)
+        self.assert_released()
+
+    def test_media_error_before_registration_releases_preparation(self):
+        media = ComputerMedia(video=self.worker)
+        self.addCleanup(media.shutdown, 2)
+        folders = mock.Mock()
+        info = self.source.stat()
+        entry = dict(id="film", folder="folder", rel=self.source.name, kind="video", ext="mkv",
+                     size=info.st_size, mtime=info.st_mtime_ns, probed=True)
+        folders.library.entry_with_folder.return_value = entry, {}
+        folders.allowed_path.return_value = str(self.source)
+
+        def fail(*args):
+            self.assert_busy()
+            raise OSError("subtitle lookup failed")
+
+        with mock.patch.object(media, "_play_probe", return_value=(None, self.data)), \
+                mock.patch("worldmedia_computer_media.sidecar_subtitles", side_effect=fail), \
+                self.assertRaisesRegex(OSError, "subtitle lookup failed"):
+            media.register(folders, "film", convert=True)
+        self.assertFalse(self.worker.sessions)
+        self.assert_released()
+
+    def test_shutdown_releases_unregistered_preparation(self):
+        movie = self.prepare()
+        self.assert_busy()
+        self.assertTrue(self.worker.shutdown(2))
+        self.assert_released()
+        with self.assertRaises(ApiError) as caught:
+            self.worker.register("a", movie, self.source.is_file, self.playback)
+        self.assertEqual(caught.exception.code, "COMPUTER_MEDIA_EXPIRED")
+        self.assert_released()
+
+    def test_register_after_shutdown_never_acquires_tools_or_checks_space(self):
+        movie = video.movie_info(str(self.executable), str(self.source), self.data, None)
+        self.assertTrue(self.worker.shutdown(2))
+        with mock.patch.object(video, "ffmpeg_lease", wraps=ffmpeg.ffmpeg_lease) as acquire, \
+                mock.patch.object(self.worker, "_check_space", side_effect=self.assert_released) as check_space, \
+                self.assertRaises(ApiError) as caught:
+            self.worker.register("a", movie, self.source.is_file, self.playback)
+        self.assertEqual(caught.exception.code, "COMPUTER_MEDIA_EXPIRED")
+        acquire.assert_not_called()
+        check_space.assert_not_called()
+        self.assert_released()
+
+    def test_shutdown_releases_prepared_and_direct_registrations_during_space_check(self):
+        prepared = self.prepare()
+        direct = video.movie_info(str(self.executable), str(self.source), self.data, None)
+        checking = threading.Barrier(3, timeout=5)
+        resume = threading.Event()
+
+        def check_space():
+            checking.wait()
+            self.assertTrue(resume.wait(5))
+
+        with mock.patch.object(video, "ffmpeg_lease", wraps=ffmpeg.ffmpeg_lease) as acquire, \
+                mock.patch.object(self.worker, "_check_space", side_effect=check_space), ThreadPoolExecutor(2) as pool:
+            pending = [pool.submit(self.worker.register, token, movie, self.source.is_file, self.playback)
+                       for token, movie in (("a", prepared), ("b", direct))]
+            try:
+                checking.wait()
+                self.assertEqual(ffmpeg._consumers, 2)
+                self.assert_busy()
+                self.assertTrue(self.worker.shutdown(2))
+                self.assert_released()
+            finally:
+                resume.set()
+            for registration in pending:
+                with self.assertRaises(ApiError) as caught:
+                    registration.result(timeout=2)
+                self.assertEqual(caught.exception.code, "COMPUTER_MEDIA_EXPIRED")
+        acquire.assert_called_once_with()  # Only the direct registration needed a new lease.
+        self.assertFalse(self.worker.sessions)
+        self.assert_released()
+
+
 class WorkerTests(unittest.TestCase):
     def setUp(self):
         self.cache = Path(self.enterContext(tempfile.TemporaryDirectory())) / "computer-video"
@@ -463,11 +616,13 @@ class WorkerTests(unittest.TestCase):
         self.publish = True
         self.fail = False
         self.probe = mock.Mock(side_effect=lambda exe, enc, cancel: enc == "h264_qsv")
-        self.worker = video.ComputerVideo(self.cache, ffmpeg=lambda: "ffmpeg", encoder_probe=self.probe,
+        executable = self.cache.parent / "ffmpeg.exe"
+        executable.touch()
+        self.worker = video.ComputerVideo(self.cache, ffmpeg=lambda: str(executable), encoder_probe=self.probe,
                                           clock=lambda: self.now, launch=self.launch)
         self.assertFalse(self.cache.exists())
         self.addCleanup(self.worker.shutdown, 2)
-        self.movie = video.Movie("ffmpeg", "file.vob", 600, 0, 1, 6, Fraction(30), "setsar=1")
+        self.movie = video.Movie(str(executable), "file.vob", 600, 0, 1, 6, Fraction(30), "setsar=1")
         self.lease = SimpleNamespace(active=0, expires=TOKEN_TTL)
         self.register("a")
 
@@ -514,6 +669,35 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(self.worker.shutdown(2))
         self.assertFalse((self.cache / "c").exists())
         self.assertTrue(all(c.poll() is not None for c in self.children))
+
+    def test_ffmpeg_remains_in_use_between_runs_until_discard_or_expiry(self):
+        tools = FfmpegService(paths=mock.Mock())
+        remove = self.enterContext(mock.patch("worldmedia_ffmpeg.remove_managed"))
+        self.enterContext(mock.patch.object(tools, "status"))
+
+        def assert_busy():
+            with self.assertRaises(FfmpegError) as caught:
+                tools.remove("portable")
+            self.assertEqual(caught.exception.code, "FFMPEG_IN_USE")
+            remove.assert_not_called()
+
+        assert_busy()
+        self.get(0)
+        self.now = 60
+        eventually(lambda: self.worker.run is None)
+        assert_busy()
+        self.get(30)
+        self.register("b")
+        self.worker.discard("a")
+        self.worker.discard("a")
+        assert_busy()
+        self.lease.expires = self.now
+        with self.worker.condition:
+            self.worker.condition.notify_all()
+            self.assertTrue(self.worker.condition.wait_for(lambda: not self.worker.sessions, 2))
+        self.worker.discard("b")
+        tools.remove("portable")
+        remove.assert_called_once()
 
     def test_trim_preserves_recent_requests_and_removes_oldest(self):
         self.worker.limit = 8
@@ -824,6 +1008,30 @@ class WorkerTests(unittest.TestCase):
                 pending.result(timeout=2)
             self.assertEqual(error.exception.status, 410)
             self.assertFalse(self.starts)
+
+    def test_shutdown_reports_unfinished_picture_check_until_lease_released(self):
+        self.movie.picture_check = video.PictureCheck(600_000, 0, "v:0")
+        checking = threading.Event()
+        resume = threading.Event()
+
+        def check_picture(movie, offset, cancel):
+            checking.set()
+            self.assertTrue(resume.wait(5))
+            return movie
+
+        with mock.patch.object(video, "_check_picture", side_effect=check_picture), ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(self.get, 5)
+            try:
+                self.assertTrue(checking.wait(2))
+                self.assertFalse(self.worker.shutdown(.2))
+                self.assertEqual(ffmpeg._consumers, 1)
+            finally:
+                resume.set()
+            with self.assertRaises(ApiError) as caught:
+                pending.result(timeout=2)
+            self.assertEqual(caught.exception.code, "COMPUTER_MEDIA_EXPIRED")
+        self.assertTrue(self.worker.shutdown(2))
+        self.assertEqual(ffmpeg._consumers, 0)
 
     def test_three_failed_starts(self):
         self.fail = True

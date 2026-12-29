@@ -10,6 +10,9 @@
   grid-area: 3 / 1;
   background: var(--chrome);
 }
+:root[data-layout-editing="true"] #view-host[data-mode='tuner'] { grid-area: 3 / 1 / 5; }
+:root[data-layout-editing="true"] #view-host[data-mode='tuner'] ~ #player-bar,
+:root[data-layout-editing="true"] #view-host[data-mode='tuner'] ~ #player-bar-restore { grid-area: 4 / 1; }
 /* Reserve the tallest drawer through fits, collapse, and playback changes. */
 #app:has(> #view-host[data-mode='tuner']) { --tuner-drawer-h: 120px; }
 
@@ -465,6 +468,9 @@
 
 /* The light theme's teal is tuned for white pages; use a brighter teal on the dark dial. */
 :root[data-theme='light'] .tuner-frequency .freq-num { color: #2dd4bf; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .tuner-frequency .freq-num { color: #2dd4bf; }
+}
 
 .tuner-station-column {
   border-radius: 10px;

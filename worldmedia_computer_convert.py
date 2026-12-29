@@ -22,6 +22,7 @@ from pathlib import Path
 from worldmedia_computer_art import FfmpegResult, _run_ffmpeg
 from worldmedia_computer_library import _is_reparse, _ordinary_path
 from worldmedia_computer_probe import _FORMATS
+from worldmedia_ffmpeg import ffmpeg_lease
 from worldmedia_security import ApiError
 
 
@@ -397,6 +398,7 @@ class ComputerConvert:
                 self._condition.notify_all()
                 self._condition.wait_for(lambda: not job.waiters)
 
+    @ffmpeg_lease()
     def _convert(self, job: _Job) -> None:
         if job.cancel.is_set():
             raise ApiError(*_CANCELLED)

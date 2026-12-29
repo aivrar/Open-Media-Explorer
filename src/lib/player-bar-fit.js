@@ -88,6 +88,10 @@ export function bindPlayerBarFit(bar, {
   });
   changes.observe(bar, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'inert', 'class', 'data-state', 'data-shuffle-scope-label'],
     childList: true, characterData: true });
+  // Wide waveform redistributes the same footer width between controls.
+  if (bar.parentElement) changes.observe(bar.parentElement, {
+    attributes: true, attributeOldValue: true, attributeFilter: ['data-wide-waveform'],
+  });
   // Locking a layout can reveal or hide actions without resizing the footer.
   if (root) changes.observe(root, {
     attributes: true, attributeOldValue: true,

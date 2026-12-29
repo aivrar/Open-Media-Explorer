@@ -592,9 +592,9 @@ class MpvPipeClient:
     def interrupt(self) -> None:
         with self._handle_lock:
             handle = self._handle
-            overlapped = self._read_ov
-            if handle and overlapped is not None and kernel32 is not None:
-                kernel32.CancelIoEx(handle, ctypes.byref(overlapped))
+            if handle and kernel32 is not None:
+                # Both a pending read and a loadfile write can block shutdown.
+                kernel32.CancelIoEx(handle, None)
 
     def close(self) -> None:
         self._closed = True
@@ -637,6 +637,10 @@ class MpvPlayer:
         self._quit_wait = max(0.0, float(quit_wait))
         self._lock = threading.RLock()
         self._start_lock = threading.RLock()
+        # Closing must be able to seal startup even while a load owns
+        # _start_lock or a pipe write owns _lock. Never wait for I/O here.
+        self._lifecycle_lock = threading.Lock()
+        self._closed = False
         self._picture = {}
         self._flip_h: bool | None = False
         self._hwdec: str | None = "auto-safe"
@@ -760,21 +764,9 @@ class MpvPlayer:
             snapshot = self._snapshot_locked()
         self._queue_callback(snapshot)
 
-    def _take_id(self) -> int:
-        with self._lock:
-            request_id = self._next_id
-            self._next_id += 1
-            return request_id
-
     def _encode_command(self, command: list, request_id: int) -> bytes:
         payload = {"command": command, "request_id": request_id}
         return json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
-
-    def _write_command(self, command: list, *, timeout: float) -> None:
-        ipc = self._ipc
-        if ipc is None:
-            raise MpvPlayerError("mpv is not running.", code="NOT_RUNNING")
-        ipc.write(self._encode_command(command, self._take_id()), timeout=timeout)
 
     def send_command(self, command: list, *, timeout: float = COMMAND_TIMEOUT,
                      load_gen: int | None = None) -> dict:
@@ -796,7 +788,7 @@ class MpvPlayer:
             else:
                 # Serialize loadfile and unpause writes with cancellation, never the reply wait.
                 with self._lock:
-                    if load_gen != self._load_gen:
+                    if load_gen != self._load_gen or self._stopping.is_set():
                         self._pending.pop(request_id, None)
                         return {}
                     ipc.write(payload, timeout=timeout)
@@ -1034,15 +1026,17 @@ class MpvPlayer:
                     self._error = "mpv exited."
             return self._snapshot_locked()
 
-    def _terminate_process(self, proc) -> None:
+    def _terminate_process(self, proc, deadline: float | None = None) -> None:
         if proc is None or proc.poll() is not None:
             return
+        if deadline is None:
+            deadline = time.monotonic() + 1.0
         try:
             proc.terminate()
         except OSError:
             pass
         try:
-            proc.wait(timeout=0.5)
+            proc.wait(timeout=min(0.5, max(0.0, deadline - time.monotonic())))
             return
         except subprocess.TimeoutExpired:
             pass
@@ -1051,34 +1045,59 @@ class MpvPlayer:
         except OSError:
             pass
         try:
-            proc.wait(timeout=0.5)
+            proc.wait(timeout=min(0.5, max(0.0, deadline - time.monotonic())))
         except subprocess.TimeoutExpired as error:
             raise MpvPlayerError("mpv did not exit.", code="MPV_EXIT_TIMEOUT") from error
 
-    def ensure_started(self, wid: int | None = None) -> None:
+    def _require_open_locked(self) -> None:
+        if self._closed:
+            raise MpvPlayerError("mpv has shut down.", code="NOT_RUNNING")
+
+    def ensure_started(self, wid: int | None = None, *, cancelled: Callable[[], bool] | None = None) -> None:
         selected = normalize_wid(wid)
         with self._start_lock:
+            if cancelled and cancelled():
+                return
+            with self._lifecycle_lock:
+                self._require_open_locked()
             current = None if self._wid is _UNSET else self._wid
             if self._is_running() and selected == current:
                 return
             if self._reader is not None or self._process is not None or self._ipc is not None:
-                self.shutdown()
-            self._stopping.clear()
-            self._wid = selected
-            with self._lock:
-                self._error = None
+                # Retiring a previous window is part of the requested load.
+                if not self.shutdown_until(time.monotonic() + 2.0, restarting=True):
+                    raise MpvPlayerError("mpv did not exit.", code="MPV_EXIT_TIMEOUT")
             path = self._resolve_path()
             if self._process_factory is None and not path.is_file():
                 raise MpvPlayerError("mpv executable was not found.", code="MPV_MISSING")
             pipe_name = new_pipe_name()
             command = build_mpv_command(path, pipe_name, selected)
             factory = self._process_factory or spawn_mpv_process
+            # Retiring the old window and resolving the executable can both
+            # take longer than the host's entire shutdown budget.
+            if cancelled and cancelled():
+                return
+            with self._lifecycle_lock:
+                self._require_open_locked()
+                self._stopping.clear()
             try:
-                self._process = factory(command)
+                proc = factory(command)
             except MpvPlayerError:
                 raise
             except Exception as error:
                 raise MpvPlayerError("mpv could not be started.", code="MPV_SPAWN_FAILED") from error
+            # Popen itself can block. Either shutdown sees the published
+            # process or the launching thread owns its immediate cleanup.
+            with self._lifecycle_lock:
+                stopped = self._closed or self._stopping.is_set()
+                if not stopped:
+                    self._process = proc
+                    self._wid = selected
+            if stopped:
+                self._terminate_process(proc)
+                raise MpvPlayerError("mpv startup was interrupted.", code="NOT_RUNNING")
+            with self._lock:
+                self._error = None
             ipc_factory = self._ipc_factory or (lambda name: MpvPipeClient(name))
             try:
                 self._ensure_callback_thread()
@@ -1089,7 +1108,9 @@ class MpvPlayer:
                     name="worldmedia-mpv-ipc",
                     daemon=True,
                 )
-                self._ipc_ready = True
+                with self._lifecycle_lock:
+                    self._require_open_locked()
+                    self._ipc_ready = True
                 self._reader.start()
                 for index, name in enumerate(OBSERVED_PROPERTIES, start=1):
                     self.send_command(["observe_property", index, name])
@@ -1097,7 +1118,7 @@ class MpvPlayer:
                     self.send_command(["define-section", "worldmedia-wheel", WHEEL_BINDINGS, "force"])
                     self.send_command(["enable-section", "worldmedia-wheel"])
             except Exception:
-                self.shutdown()
+                self.shutdown_until(time.monotonic() + 2.0, restarting=True)
                 raise
 
     def current_load_gen(self) -> int:
@@ -1114,6 +1135,7 @@ class MpvPlayer:
         file_path: str | Path,
         *,
         load_gen: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
         start_seconds: float = 0.0,
         paused: bool = False,
         volume: float | None = None,
@@ -1125,6 +1147,10 @@ class MpvPlayer:
     ) -> None:
         if load_gen is None:
             load_gen = self.current_load_gen()
+
+        def superseded():
+            return self.current_load_gen() != load_gen or (cancelled is not None and cancelled())
+
         if not isinstance(paused, bool):
             raise MpvPlayerError("Pause flag is invalid.", code="INVALID_ARGUMENT")
         if flip_h is not None and not isinstance(flip_h, bool):
@@ -1139,11 +1165,15 @@ class MpvPlayer:
             for item in external_subtitles:
                 subtitles.append(validate_local_file(item, suffixes=SUBTITLE_SUFFIXES))
         with self._start_lock:
-            if self.current_load_gen() != load_gen:
+            if superseded():
                 return
+            with self._lifecycle_lock:
+                self._require_open_locked()
             wid = None if self._wid is _UNSET else self._wid
             if not self._is_running():
-                self.ensure_started(wid)
+                self.ensure_started(wid, cancelled=superseded)
+            if superseded() or self._stopping.is_set():
+                return
             self._picture.clear()
             self._apply_picture(properties)
             # Decoder and filter fallback choices belong to one file. Probe
@@ -1159,8 +1189,10 @@ class MpvPlayer:
             options = {"pause": "yes"}
             if start is not None:
                 options["start"] = start
+            if cancelled and cancelled():
+                return
             with self._lock:
-                if self._load_gen != load_gen:
+                if self._load_gen != load_gen or self._stopping.is_set():
                     return
                 self._error = None
                 self._loading = True
@@ -1189,7 +1221,7 @@ class MpvPlayer:
                 if not paused and self.current_load_gen() == load_gen:
                     self.send_command(["set_property", "pause", False], load_gen=load_gen)
             finally:
-                if self.current_load_gen() != load_gen:
+                if self.current_load_gen() != load_gen and not self._stopping.is_set():
                     self.stop()
 
     @staticmethod
@@ -1472,59 +1504,92 @@ class MpvPlayer:
     def set_subtitle_track(self, sid: int | str | bool) -> None:
         self.send_command(["set_property", "sid", _coerce_track_argument(sid)])
 
-    def shutdown(self) -> None:
-        with self._start_lock:
+    def interrupt_shutdown(self, *, restarting: bool = False) -> None:
+        """Wake a load or command before waiting for either operation lock."""
+        with self._lifecycle_lock:
+            if not restarting:
+                self._closed = True
             self._stopping.set()
+            self._file_ready.set()
             self._ipc_ready = False
+        ipc = self._ipc
+        if ipc is not None:
+            try:
+                ipc.interrupt()
+            except Exception:
+                pass
+        # A loadfile write may still hold this lock until CancelIoEx returns.
+        if self._lock.acquire(blocking=False):
+            try:
+                if not restarting:
+                    self.cancel_load()
+                for event, _ in self._pending.values():
+                    event.set()
+            finally:
+                self._lock.release()
+
+    def force_shutdown(self) -> None:
+        try:
+            self._terminate_process(self._process, time.monotonic())
+        except MpvPlayerError:
+            pass  # Termination requested. The caller reports a timed-out shutdown.
+
+    def shutdown(self, timeout: float = 2.0) -> bool:
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        return self.shutdown_until(deadline)
+
+    def shutdown_until(self, deadline: float, *, restarting: bool = False) -> bool:
+        def remaining():
+            return max(0.0, deadline - time.monotonic())
+
+        self.interrupt_shutdown(restarting=restarting)
+        if not self._start_lock.acquire(timeout=remaining()):
+            self.force_shutdown()
+            return False
+        try:
             ipc = self._ipc
             proc = self._process
             reader = self._reader
-            if ipc is not None and proc is not None and proc.poll() is None:
-                try:
-                    self._write_command(["quit"], timeout=min(1.0, max(self._quit_wait, 0.05)))
-                except Exception:
-                    pass
-            if ipc is not None:
-                interrupt = getattr(ipc, "interrupt", None)
-                if interrupt is not None:
+
+            def close_pipe():
+                # Closing a Windows pipe drains outstanding overlapped I/O.
+                # Keep that wait off the shutdown caller's thread.
+                if proc is not None and proc.poll() is None and remaining():
                     try:
-                        interrupt()
+                        ipc.write(self._encode_command(["quit"], 0), timeout=min(1.0, remaining()))
                     except Exception:
                         pass
-            if reader is not None and reader.is_alive() and reader is not threading.current_thread():
-                reader.join()
-            if ipc is not None:
                 try:
                     ipc.close()
                 except Exception:
                     pass
+
+            closer = None
+            if ipc is not None:
+                closer = threading.Thread(target=close_pipe, name="worldmedia-mpv-pipe-close", daemon=True)
+                closer.start()
+                closer.join(timeout=remaining())
+            if reader is not None and reader.is_alive() and reader is not threading.current_thread():
+                reader.join(timeout=remaining())
             if proc is not None and proc.poll() is None:
                 try:
-                    proc.wait(timeout=self._quit_wait)
+                    proc.wait(timeout=min(self._quit_wait, remaining()))
                 except subprocess.TimeoutExpired:
-                    self._terminate_process(proc)
-            self._process = None
-            self._ipc = None
-            self._reader = None
-            if self._shader_path is not None:
-                try:
-                    self._shader_path.unlink(missing_ok=True)
-                except OSError:
-                    pass  # A locked temporary file must not block shutdown.
-                self._shader_path = None
-            self._flip_property = None
-            with self._lock:
+                    self._terminate_process(proc, deadline)
+            if (reader and reader.is_alive()) or (closer and closer.is_alive()):
+                # Leave the stop signal set until the old reader has exited.
+                return False
+            if not self._lock.acquire(timeout=remaining()):
+                return False
+            try:
                 for event, _holder in self._pending.values():
                     event.set()
                 self._pending.clear()
-            with self._lock:
                 self._props.clear()
                 self._flip_h = False
                 self._hwdec = "auto-safe"
                 self._audio_tracks = []
                 self._subtitle_tracks = []
-            self._stopping.clear()
-            with self._lock:
                 callback_thread = self._callback_thread
                 self._callback_thread = None
                 if callback_thread is not None:
@@ -1535,5 +1600,21 @@ class MpvPlayer:
                         except queue.Empty:
                             break
                     self._callback_queue.put_nowait(None)
+            finally:
+                self._lock.release()
+            self._process = None
+            self._ipc = None
+            self._reader = None
+            if self._shader_path is not None:
+                try:
+                    self._shader_path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # A locked temporary file must not block shutdown.
+                self._shader_path = None
+            self._flip_property = None
+        finally:
+            self._start_lock.release()
         if callback_thread is not None and callback_thread is not threading.current_thread():
-            callback_thread.join(timeout=1)
+            callback_thread.join(timeout=min(1.0, remaining()))
+            return not callback_thread.is_alive()
+        return True

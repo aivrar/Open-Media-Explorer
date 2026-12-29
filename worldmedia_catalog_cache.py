@@ -20,7 +20,7 @@ from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
-from worldmedia_media import ResolvedTarget, SafeConnector
+from worldmedia_media import ResolvedTarget, SafeConnector, Upstream
 from worldmedia_security import ApiError
 
 
@@ -632,13 +632,27 @@ class BoundedFetcher:
             held = self.holds.remaining(hold_key, float(self.clock.time())) if hold_key else 0
             if held:
                 raise _challenge_error(held)
-        started = float(self.clock.monotonic())
+        deadline = float(self.clock.monotonic()) + MAX_UPSTREAM_SECONDS
+        upstream = None
+
+        def time_left():
+            if self.cancel is not None and self.cancel.is_set():
+                raise _error(HTTPStatus.REQUEST_TIMEOUT, "CATALOG_CANCELLED", "Catalog request was cancelled.")
+            remaining = deadline - float(self.clock.monotonic())
+            if remaining <= 0:
+                raise _error(HTTPStatus.GATEWAY_TIMEOUT, "CATALOG_TOTAL_TIMEOUT",
+                             "Catalog source took too long to respond.", True)
+            return remaining
+
         # Ask for gzip: the bounded decoder below enforces both limits, and a
         # large feed or list is often a fifth of its size compressed.
-        upstream = self.connector.open(url, method="GET", headers=request_headers, cancel=self.cancel, accept_gzip=True)
         compressed = 0
         decoded = bytearray()
         try:
+            options = {"time_left": time_left} if isinstance(self.connector, SafeConnector) else {}
+            upstream = self.connector.open(url, method="GET", headers=request_headers, cancel=self.cancel,
+                                           accept_gzip=True, **options)
+            time_left()
             response = upstream.response
             status = int(response.status)
             content_type = (response.getheader("Content-Type", "") or "").split(";", 1)[0].strip().lower()
@@ -691,12 +705,12 @@ class BoundedFetcher:
                 decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
             elif encoding == "deflate":
                 decoder = zlib.decompressobj()
-            for chunk in upstream.iter_chunks(cancel=self.cancel):
+            read_options = {"time_left": time_left} if isinstance(upstream, Upstream) else {}
+            for chunk in upstream.iter_chunks(cancel=self.cancel, **read_options):
                 compressed += len(chunk)
+                time_left()
                 if compressed > wire_limit:
                     raise _error(HTTPStatus.BAD_GATEWAY, "CATALOG_BODY_TOO_LARGE", "Catalog response is too large.")
-                if float(self.clock.monotonic()) - started > MAX_UPSTREAM_SECONDS:
-                    raise _error(HTTPStatus.GATEWAY_TIMEOUT, "CATALOG_TOTAL_TIMEOUT", "Catalog source took too long to respond.", True)
                 try:
                     output = decoder.decompress(chunk, max_decoded - len(decoded) + 1) if decoder else chunk
                 except zlib.error:
@@ -704,6 +718,7 @@ class BoundedFetcher:
                 decoded.extend(output)
                 if len(decoded) > max_decoded or (decoder and decoder.unconsumed_tail):
                     raise _error(HTTPStatus.BAD_GATEWAY, "CATALOG_DECODED_TOO_LARGE", "Decoded catalog response is too large.")
+            time_left()
             if decoder:
                 try:
                     decoded.extend(decoder.flush(max_decoded - len(decoded) + 1))
@@ -714,6 +729,7 @@ class BoundedFetcher:
             return Fetched(status, bytes(decoded), content_type, upstream.url, etag, modified, retry,
                            body_bytes=max(compressed, len(decoded)))
         except IncompleteRead as error:
+            time_left()
             truncated = _error(HTTPStatus.BAD_GATEWAY, "CATALOG_BODY_TRUNCATED",
                                "Catalog source ended before its response was complete.", True)
             truncated.body_bytes = max(compressed + len(error.partial), len(decoded))
@@ -721,10 +737,16 @@ class BoundedFetcher:
         except (ApiError, OSError, ValueError) as error:
             # Imports sharing a byte budget must also charge for bytes read
             # before a failed or interrupted response.
+            try:
+                time_left()
+            except CatalogError as interrupted:
+                interrupted.body_bytes = max(compressed, len(decoded))
+                raise interrupted from error
             error.body_bytes = max(compressed, len(decoded))
             raise
         finally:
-            upstream.close()
+            if upstream is not None:
+                upstream.close()
 
 
 class _KeyLocks:

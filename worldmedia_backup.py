@@ -31,6 +31,7 @@ from worldmedia_runtime import (
     PROFILE_TRANSFER_COPY_FILENAME,
     PROFILE_TRANSFER_EXTRA_FILENAME,
     PROFILE_TRANSFER_FILENAME,
+    PROFILE_TRANSFER_KEYS,
     PROFILE_TRANSFER_MAX_BYTES,
     PROFILE_TRANSFER_VERSION,
     RuntimePaths,
@@ -183,25 +184,39 @@ def _read_state_file(path: Path, limit: int) -> bytes | None:
     return data
 
 
-def _profile_copy(raw: bytes) -> tuple[bytes, dict[str, str], bool]:
+def _profile_copy(raw: bytes, *, allow_unknown: bool = False) -> tuple[bytes, dict[str, str], bool]:
     """The profile file for the ZIP, its values, and whether jobs were removed."""
 
     try:
         document = json.loads(raw.decode("utf-8"))
         if not isinstance(document, dict) or document.get("version") != PROFILE_TRANSFER_VERSION:
             raise ValueError("unsupported profile file")
-        values = normalize_profile_transfer_values(document.get("values"))
+        entries = document.get("values")
+        if not isinstance(entries, dict):
+            raise ValueError("invalid profile values")
+        # Validate only the preferences this version understands. Opaque
+        # entries belong in the private file, never in the export inputs.
+        known = {key: entry for key, entry in entries.items() if key in PROFILE_TRANSFER_KEYS}
+        values = normalize_profile_transfer_values(known if allow_unknown else entries)
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise BackupError(
             "Your saved favorites and settings could not be read, so no backup was made.",
             code="BACKUP_STATE_UNREADABLE", status=409,
         ) from error
     kept = {key: value for key, value in values.items() if key not in STRIPPED_PROFILE_KEYS}
-    if kept == document["values"] and set(document) == {"version", "values"}:
+    private = dict(kept)
+    for key, entry in entries.items():
+        if key not in PROFILE_TRANSFER_KEYS:
+            try:
+                json.dumps(entry, allow_nan=False)
+            except (ValueError, RecursionError):
+                continue
+            private[key] = entry
+    if private == entries and set(document) == {"version", "values"}:
         return raw, kept, False
     # Same layout the app writes (worldmedia_runtime._atomic_write_json).
-    rewritten = json.dumps({"version": PROFILE_TRANSFER_VERSION, "values": kept},
-                           separators=(",", ":")) + "\n"
+    rewritten = json.dumps({"version": PROFILE_TRANSFER_VERSION, "values": private},
+                           separators=(",", ":"), allow_nan=False) + "\n"
     return rewritten.encode("utf-8"), kept, len(kept) != len(values)
 
 
@@ -211,7 +226,7 @@ def _extra_profile_copy(raw: bytes) -> tuple[bytes, dict[str, str]] | None:
     unreadable one is left out instead of stopping the backup."""
 
     try:
-        data, values, _ = _profile_copy(raw)
+        data, values, _ = _profile_copy(raw, allow_unknown=True)
     except BackupError:
         return None
     return data, {key: value for key, value in values.items() if key not in LEGACY_PROFILE_TRANSFER_KEYS}

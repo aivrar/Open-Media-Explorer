@@ -18,7 +18,7 @@
 
 import {
   addFavorite as appAddFavorite, getState, isFavorite as appIsFavorite, removeFavorite as appRemoveFavorite,
-  saveSettings, subscribe as appSubscribe,
+  saveSettings, subscribe as appSubscribe, withComputerStars,
 } from '../lib/state.js';
 import {
   BROWSER_BAR_CHANGE, COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE, PLAYER_SILENT_CHANGE, getAudioSignal,
@@ -124,6 +124,7 @@ function defaultDeps() {
     saveSettings,
     isFavorite: appIsFavorite,
     getFavorites: () => getState().favorites || [],
+    withComputerStars,
     addFavorite: appAddFavorite,
     removeFavorite: appRemoveFavorite,
     favoriteNames: () => favoriteNamesSnapshot().names,

@@ -530,7 +530,7 @@ def parse_podcast_feed(data: bytes, feed_url: str) -> dict[str, Any]:
         root = _parse_feed_xml(data)
     except DefusedXmlException:
         raise _error(HTTPStatus.BAD_GATEWAY, "FEED_XML_UNSAFE", "Podcast feed contains unsafe XML declarations.") from None
-    except (ValueError, SyntaxError, RecursionError):
+    except (ValueError, SyntaxError, RecursionError, LookupError):
         raise _error(HTTPStatus.BAD_GATEWAY, "FEED_XML_INVALID", "Podcast feed XML is malformed.") from None
     _validate_xml_tree(root)
     base = canonical_http_url(feed_url)

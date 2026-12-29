@@ -1,7 +1,8 @@
 import { playlistName, playlistNameError } from '../../lib/playlists.js';
 import { el } from './utils.js';
 
-export function askPlaylistName(suggestion, exceptId = '', title = 'Name playlist', replacement = '') {
+export function askPlaylistName(suggestion, exceptId = '', title = 'Name playlist', replacement = '', signal) {
+  if (signal?.aborted) return Promise.resolve(null);
   const input = el('input', { className: 'chip', attrs: {
     id: 'playlist-display-name', type: 'text', maxlength: '40', required: '', autocomplete: 'off',
     'aria-describedby': 'playlist-name-error',
@@ -26,7 +27,13 @@ export function askPlaylistName(suggestion, exceptId = '', title = 'Name playlis
   validate();
   return new Promise((resolve) => {
     let result = null;
-    dialog.addEventListener('close', () => { dialog.remove(); resolve(result); }, { once: true });
+    const abort = () => dialog.close();
+    signal?.addEventListener('abort', abort, { once: true });
+    dialog.addEventListener('close', () => {
+      signal?.removeEventListener('abort', abort);
+      dialog.remove();
+      resolve(result);
+    }, { once: true });
     cancel.addEventListener('click', () => dialog.close());
     form.addEventListener('submit', (event) => {
       event.preventDefault();

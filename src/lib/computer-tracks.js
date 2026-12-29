@@ -2,6 +2,8 @@ import { loadComputerSubtitle } from './computer-client.js';
 import {
   loadComputerTrackPrefs, preferredComputerSubtitle, rememberComputerTracks, validSubtitleKey,
 } from './computer-track-prefs.js';
+import { appDialogOpen } from './keyboard-overlays.js';
+import { getState } from './state.js';
 import { createStreamCaptions } from './stream-captions.js';
 
 function formatNumberedTrackLabel(label, number) {
@@ -155,9 +157,12 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   const subtitleButton = getElement('player-subtitles');
   const subtitleTitle = subtitleButton?.title;
   let mpvTracks = null;
+  let mpvSubtitles = [];
+  let mpvSubtitle = false;
   function chooseSubtitle(value) {
     if (mpvTracks) {
       const id = value === '' || value === false ? false : value;
+      mpvSubtitle = id;
       subtitleMenu.select(id === false ? '' : id);
       mpvTracks.onSubtitle?.(id);
       return;
@@ -314,13 +319,21 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   });
 
   (video.ownerDocument ?? document).addEventListener('keydown', (event) => {
-    if ((!subtitles.length && !streamCaptions.hasTracks()) || event.defaultPrevented || event.repeat || event.isComposing
+    if (event.defaultPrevented || event.repeat || event.isComposing
         || event.ctrlKey || event.altKey || event.metaKey || event.key?.toLowerCase() !== 'c') return;
     const target = event.target;
     if (target?.isContentEditable || target?.closest?.('textarea, select')) return;
     if (target?.tagName === 'INPUT'
         && ['text', 'search', 'url', 'email', 'password', 'number'].includes(target.type ?? 'text')) return;
-    if (mpvTracks) return;
+    if (getState().mode === 'visualizer' || appDialogOpen(video.ownerDocument ?? document)) return;
+    if (mpvTracks) {
+      if (!mpvTracks.onSubtitle || !mpvSubtitles.length) return;
+      event.preventDefault();
+      const index = mpvSubtitles.findIndex(track => track.id === mpvSubtitle);
+      chooseSubtitle(mpvSubtitles[index + 1]?.id ?? false);
+      return;
+    }
+    if (!subtitles.length && !streamCaptions.hasTracks()) return;
     event.preventDefault();
     if (streamCaptions.hasTracks()) {
       streamCaptions.toggle();
@@ -376,6 +389,8 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
         ...subs.map((track, index) => ({ value: track.id, label: labelFor(track, index) }))] : [], true);
       const currentSub = status?.current_subtitle == null || status?.current_subtitle === false
         ? '' : status.current_subtitle;
+      mpvSubtitles = subs;
+      mpvSubtitle = currentSub === '' ? false : currentSub;
       subtitleMenu.select(currentSub);
     },
     clearMpvTracks() {

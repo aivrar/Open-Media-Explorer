@@ -259,7 +259,7 @@ function setup(t, items, exportPlaylist) {
     emit('mode-change', 'library');
   });
   return {
-    host, doc, app, play, emit, mount,
+    host, doc, app, play, emit, mount, library,
     flush() { for (const fn of [...frames.values()]) fn(); frames.clear(); },
   };
 }
@@ -508,6 +508,64 @@ test('large collections keep every row and a refused lock keeps the playlist eph
   resetComputerSessionPlaylistsForTests();
 });
 
+test('cold file drops wait for the latest catalog, retain host paths and ignore a closed surface', async t => {
+  const ui = setup(t, [song('Song')]);
+  const snapshot = ui.library.getComputerLibrary();
+  let gate = Promise.withResolvers();
+  ui.library.ensureComputerLibrary = () => gate.promise;
+  const start = node => {
+    ui.library.getComputerLibrary = () => ({ ...snapshot, loaded: false, items: [] });
+    const file = Object.assign(new File(['song'], 'Song.flac'), { path: 'D:/Music/Record/Song.flac' });
+    const files = [file];
+    assert.ok(event(node, 'drop', { dataTransfer: { types: ['Files'], files } }).defaultPrevented);
+    file.path = '';
+    files.length = 0;
+  };
+  const finish = async () => {
+    ui.library.getComputerLibrary = () => snapshot;
+    gate.resolve();
+    await new Promise(setImmediate);
+    gate = Promise.withResolvers();
+  };
+  const add = klass(ui.host, 'computer-playlist-add');
+  start(add);
+  assert.equal(computerSessionPlaylists().length, 0);
+  await finish();
+  const [list] = computerSessionPlaylists();
+  start(pills(ui.host)[0]);
+  await finish();
+  assert.deepEqual(list.items.map(row => row.ref), ['Song', 'Song']);
+  event(textOf(ui.host, 'Lock'));
+  assert.equal(ui.app.settings.computerSessionPlaylists[0].items.length, 2);
+  start(add);
+  ui.emit('mode-change', 'library');
+  await finish();
+  assert.equal(computerSessionPlaylists().length, 1);
+});
+
+test('unlock restores the selected playlist without replaying the original global drop', t => {
+  const ui = setup(t, [song('One'), song('Two')]);
+  const first = createComputerSessionPlaylist({ items: [{ ref: 'One' }] });
+  const next = createComputerSessionPlaylist({ items: [{ ref: 'One' }, { ref: 'Two' }] });
+  ui.mount(first);
+  const create = ui.doc.createElement;
+  ui.doc.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'section') node.querySelector = () => create('input');
+    return node;
+  };
+  for (const count of [1, 2]) {
+    if (count === 2) event(pills(ui.host).find(pill => pill.dataset.playlistId === next.id));
+    ui.app.settings.computerMediaLock = { v: 1, salt: '1'.repeat(32), hash: '2'.repeat(64) };
+    ui.emit('computer-lock-change');
+    assert.equal(ui.host.children[0].className, 'computer-lock-gate');
+    delete ui.app.settings.computerMediaLock;
+    ui.emit('computer-lock-change');
+    assert.equal(fileRows(ui.host).length, count);
+    assert.doesNotMatch(klass(ui.host, 'computer-playlist-status').textContent, /Created/);
+  }
+});
+
 test('local files drop on add, pill, open view and via Computer navigation without persisting paths', async t => {
   const ui = setup(t, [song('Song')]);
   const local = Object.assign(new File(['clip'], 'Clip.mp4'), { pywebviewFullPath: 'D:\\Private\\Clip.mp4' });
@@ -535,6 +593,8 @@ test('local files drop on add, pill, open view and via Computer navigation witho
   assert.equal(computerSessionPlaylists().length, 2);
   assert.equal(fileRows(ui.host).length, 1);
   assert.match(klass(ui.host, 'computer-playlist-status').textContent, /Created Playlist B/);
+  ui.mount(created);
+  assert.equal(fileRows(ui.host).length, 1, 'an already selected playlist renders on remount');
 });
 
 test('empty playlist offers live smart filters, creates tracks, toggles and appends without duplicates', t => {

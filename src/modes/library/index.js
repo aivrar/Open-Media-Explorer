@@ -22,6 +22,7 @@
 import { emit, subscribe, getState } from '../../lib/state.js';
 import { registerBrokenNextProvider } from '../../lib/player.js';
 import { subscribeComputerLibrary, getComputerLibrary } from '../../lib/computer-library.js';
+import { appDialogOpen } from '../../lib/keyboard-overlays.js';
 import { COMPUTER_LOCK_EVENT, isComputerMediaLocked } from '../../lib/computer-lock.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import { view, renderedIds, thumbHydration, RENDER_LIMIT_INITIAL } from './state.js';
@@ -233,14 +234,23 @@ export function renderLibrary(host, { showInComputer, surfaceMode = 'library', l
   host.appendChild(buildShell());
   subs.push(bindCollectionEqMenus(ui.root));
   subs.push(bindLibraryVideoClearance(ui.resultsHost.parentNode));
-  const clearOnEscape = (event) => {
+  const onLibraryKey = (event) => {
+    if (event.key === '/' && !event.defaultPrevented && !event.isComposing && !event.repeat
+        && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+      const target = document.activeElement || event.target;
+      if (target?.isContentEditable || target?.closest?.('input, textarea, select, [role="textbox"]')
+          || appDialogOpen(document) || !ui.searchInput || ui.searchInput.closest?.('[hidden]')) return;
+      event.preventDefault();
+      ui.searchInput.focus();
+      return;
+    }
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     // Capture runs before the layout panel can consume its own Escape.
     if (event.target?.closest?.('.layout-popover, #layout-editor-bar')) return;
     clearFavoriteSelection();
   };
-  document.addEventListener('keydown', clearOnEscape, true);
-  subs.push(() => document.removeEventListener('keydown', clearOnEscape, true));
+  document.addEventListener('keydown', onLibraryKey, true);
+  subs.push(() => document.removeEventListener('keydown', onLibraryKey, true));
   ui.showInComputer = showInComputer;
   subs.push(mountFavoriteTitles(ui.resultsHost, ui.favoriteTitles));
 
@@ -256,6 +266,7 @@ export function renderLibrary(host, { showInComputer, surfaceMode = 'library', l
   function syncComputerAccess() {
     computerLocked = isComputerMediaLocked(getState().settings);
     updateComputerHits(snapshot);
+    syncFavoriteCategories();
     // A selection can also survive leaving Library and locking in another tab.
     if (computerLocked && view.detailItemId?.startsWith('computer:')) closeDetail();
     if (computerLocked && isComputerItem(view.locatedStation)) view.locatedStation = null;

@@ -97,9 +97,38 @@ test('the wheel gives 2 per notch, up is louder for mouse wheel and 2-finger tou
   // After idle pause, discrete mouse wheel works in standard mouse direction again.
   assert.equal(volumeWheelDelta(pool, { deltaY: -100, deltaMode: 0, timeStamp: 2000 }), 2);
   const lines = { px: 0 };
-  assert.equal(volumeWheelDelta(lines, { deltaY: -3, deltaMode: 1 }), 0);
+  assert.equal(volumeWheelDelta(lines, { deltaY: -3, deltaMode: 1 }), 2);
   assert.equal(volumeWheelDelta(lines, { deltaY: -1, deltaMode: 1 }), 2);
   assert.equal(volumeWheelDelta({ px: 0 }, {}), 0);
+});
+
+test('isolated line and page notches and consecutive 120-tick events never lose or accumulate steps', () => {
+  const pool = { px: 0 };
+  for (let i = 1; i <= 10; i++) {
+    assert.equal(volumeWheelDelta(pool, { deltaY: -3, deltaMode: 1, timeStamp: i * 500 }), 2);
+  }
+  assert.equal(volumeWheelDelta(pool, { deltaY: 2, deltaMode: 2 }), -4);
+  for (let i = 1; i <= 10; i++) {
+    assert.equal(volumeWheelDelta(pool, { deltaY: -120, wheelDeltaY: 120, timeStamp: 6000 + i * 20 }), 2);
+  }
+  assert.equal(volumeWheelDelta(pool, { deltaY: -30, timeStamp: 6220 }), 0);
+  assert.equal(volumeWheelDelta(pool, { deltaY: 240, wheelDeltaY: -240, timeStamp: 6500 }), -4);
+  assert.equal(pool.px, 0);
+});
+
+test('whole wheel ticks during a pixel gesture follow the touchpad direction until idle', () => {
+  for (const sign of [1, -1]) {
+    const pool = { px: 0 };
+    const move = (deltaY, timeStamp, wheelDeltaY) => volumeWheelDelta(pool, {
+      deltaMode: 0, deltaY: sign * deltaY, wheelDeltaY: sign * wheelDeltaY, timeStamp,
+    });
+    assert.equal(move(40, 100, -48), 0);
+    assert.equal(move(100, 120, -120), 2 * sign);
+    assert.equal(move(60, 140, -72), 2 * sign);
+    assert.equal(move(-30, 160, 36), 0);
+    assert.equal(move(200, 180, -240), 4 * sign);
+    assert.equal(move(100, 500, -120), -2 * sign);
+  }
 });
 
 test('arrow keys move by 1, page keys by 10, Home and End go to the ends', () => {

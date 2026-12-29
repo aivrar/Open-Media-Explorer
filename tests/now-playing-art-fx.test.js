@@ -175,6 +175,26 @@ function rig() {
   return { doc, image, hero, art, stats, fx, update, win };
 }
 
+test('Dynamic uses CSS pixels and rounded corners, and reserves neon color for glitch effects', () => {
+  const { update, win, stats, hero, doc, fx } = rig();
+  win.getComputedStyle = () => ({ objectFit: 'cover', borderTopLeftRadius: '18px' });
+  doc.documentElement = { dataset: { theme: 'light' } };
+  update('watercolour', 80, false, true);
+  assert.deepEqual(stats.uniforms.u_paneSize, [1000, 800]);
+  assert.equal(stats.uniforms.u_radius, 18);
+  assert.equal(stats.uniforms.u_glitch, 0);
+  assert.equal(stats.uniforms.u_light, 1);
+  assert.equal(hero['data-art-fx-glitch'], undefined);
+  doc.documentElement.dataset.theme = 'dark';
+  update('crt', 80, false, true);
+  assert.equal(stats.uniforms.u_glitch, 1);
+  assert.equal(stats.uniforms.u_light, 0);
+  assert.equal(hero['data-art-fx-glitch'], 'true');
+  update('grain', 80, false, true);
+  assert.equal(hero['data-art-fx-glitch'], undefined);
+  fx.destroy();
+});
+
 test('Off and unloaded pictures do no GPU work. Reduced motion redraws only on changes', () => {
   const { stats, update, image, fx } = rig();
   update('off');
@@ -760,7 +780,7 @@ function checkBrowser(mode, spill, effects, animated, create) {
         if (outside[i + 3] > 0) streaks++;
         else if (outside[i] === 0 && outside[i + 1] === 0 && outside[i + 2] === 0) transparent++;
       }
-      if (transparent < 120 * 160 / 2 || !streaks) throw Error(id + ' spill transparency');
+      if (transparent < 109 * 160 || !streaks) throw Error(id + ' spill transparency');
     }
     for (let i = 0; i < 6 && frame; i++) frame(i * 100);
     const threshold = id === 'glitch' ? 8 : 0;
@@ -917,7 +937,7 @@ function checkBrowserLayout(create, createOptions) {
       gl.readPixels(Math.floor((zone.left - bounds.left) * scaleX), Math.floor((bounds.bottom - bottom) * scaleY),
         width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       const lit = pixels.reduce((sum, n, i) => sum + Number(i % 4 === 3 && n > 12), 0);
-      if (lit === 0 || lit > width * height / 3) {
+      if (lit > 0) {
         throw Error(`spill over ${selector} at ${bounds.width}px: ${lit} of ${width * height} pixels`);
       }
     }
@@ -933,7 +953,7 @@ function checkBrowserLayout(create, createOptions) {
     control.focus();
     if (!hit(control)) throw Error('Spill covers ' + selector);
   }
-  if (+getComputedStyle(get('.np-heading-row')).zIndex <= +getComputedStyle(canvas).zIndex) {
+  if (+getComputedStyle(get('.np-info')).zIndex <= +getComputedStyle(canvas).zIndex) {
     throw Error('title is behind streaks');
   }
   root.style.cssText = 'width:320px;height:176px';

@@ -5,7 +5,7 @@ import { createComputerLibrary } from '../src/lib/computer-library.js';
 import { computerItemForView, createComputerSearch } from '../src/modes/library/computer.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
 import { saveEqState, loadEqState, setStationEqPreset } from '../src/lib/eq-store.js';
-import { assignFavoriteToGroup, COMPUTER_FAVORITE_GROUPS_KEY, createFavoriteGroup } from '../src/lib/favorite-groups.js';
+import { assignFavoriteToGroup, COMPUTER_FAVORITE_GROUPS_KEY, createFavoriteGroup, favoriteGroupsSnapshot } from '../src/lib/favorite-groups.js';
 import { moveFavoritesToNewIds } from '../src/lib/favorite-migration.js';
 import { renameFavorite } from '../src/lib/favorite-rename.js';
 import { getPersistenceWarnings, clearPersistenceFailure } from '../src/lib/persistence-notice.js';
@@ -13,9 +13,11 @@ import { captureProfileStorage, saveProfileHandoff } from '../src/lib/profile-tr
 import { COMPUTER_REMOVED_FAVORITES_KEY, REMOVED_FAVORITES_KEY } from '../src/lib/profile-storage.js';
 import { removedFavorites, restoreRemovedEntries } from '../src/lib/removed-favorites.js';
 import {
-  addFavorite, addFavorites, getState, initState, isFavorite, loadComputerStars,
-  moveFavorite, removeAllFavorites, removeFavorite, removeFavorites, STORAGE_KEYS, subscribe,
+  addFavorite, addFavorites, clearCache, getState, initState, isFavorite, loadComputerStars,
+  moveFavorite, removeAllFavorites, removeFavorite, removeFavorites, STORAGE_KEYS, subscribe, withComputerStars,
 } from '../src/lib/state.js';
+import { closeCategoryMenu, openCategoryMenu, openCategoryMenuElement } from '../src/modes/library/card-category.js';
+import { createFakeDocument } from './helpers/fake-dom.js';
 import { libraryExportSelection } from '../src/modes/library/personal-controls.js';
 import { view } from '../src/modes/library/state.js';
 import { fakeComputerStars } from './helpers/fake-computer-stars.js';
@@ -53,6 +55,115 @@ function fixture(t, records) {
     resetControlSession();
   });
   return { data, server, storage };
+}
+
+test('reset seals a pending startup read and clears the latest machine IDs without republishing', async t => {
+  const { server } = fixture(t, [record(1)]);
+  await initState();
+  const gate = Promise.withResolvers();
+  const fetch = server.fetch;
+  t.mock.method(server, 'fetch', (path, options) => {
+    const reply = fetch(path, options);
+    return server.requests.length === 1 ? gate.promise.then(() => reply) : reply;
+  });
+  const changes = [];
+  t.after(subscribe('favorites-change', items => changes.push(items.length)));
+  const loading = loadComputerStars();
+  await idle();
+  server.stars.set(id(2), record(2));
+  const reset = clearCache();
+  gate.resolve();
+  assert.equal(await loading, false);
+  await reset;
+  assert.deepEqual(changes, [0]);
+  assert.equal(server.stars.size, 0);
+  assert.deepEqual(server.requests.map(r => r.method), ['GET', 'GET', 'POST']);
+});
+
+test('reset waits for pending star writes and rejects an unreadable or refused clear', async t => {
+  const { server } = fixture(t);
+  await initState();
+  await loadComputerStars();
+  const reply = server.replyToWrite;
+  const gate = Promise.withResolvers();
+  server.replyToWrite = data => gate.promise.then(() => reply(data));
+  addFavorite(item(1));
+  const reset = clearCache();
+  await idle();
+  assert.equal(server.requests.length, 2);
+  server.failWrite = () => 422;
+  gate.resolve();
+  await assert.rejects(reset, /Computer favorites/);
+  assert.ok(isFavorite(item(1).id));
+  server.failRead = true;
+  await assert.rejects(clearCache(), /Computer favorites/);
+  server.failRead = false;
+  server.failWrite = () => false;
+  await clearCache();
+  assert.equal(server.stars.size, 0);
+});
+
+test('reset during a star restoration cannot recreate categories, order or settings', async t => {
+  const { server, data } = fixture(t, [record(1)]);
+  await initState();
+  await loadComputerStars();
+  const star = item(1).id;
+  createFavoriteGroup('Old category', { assign: star });
+  removeFavorite(star);
+  await idle();
+  const [entry] = removedFavorites();
+  assert.deepEqual(entry.groupNames, ['Old category']);
+  assert.equal(entry.localOrder, 0);
+  const gate = Promise.withResolvers();
+  const reply = server.replyToWrite;
+  server.replyToWrite = value => gate.promise.then(() => reply(value));
+  const restoring = restoreRemovedEntries([entry]);
+  await idle();
+  assert.ok(server.stars.has(id(1)));
+  const reset = clearCache();
+  gate.resolve();
+  assert.equal((await restoring).restored, 0);
+  await reset;
+  assert.equal(server.stars.size, 0);
+  assert.equal(getState().settings.computerFavoritesOrder, undefined);
+  for (const key of [STORAGE_KEYS.settings, STORAGE_KEYS.favoriteGroups, COMPUTER_FAVORITE_GROUPS_KEY]) {
+    assert.equal(data.has(key), false, key);
+  }
+});
+
+for (const creating of [false, true]) {
+  test(`Now Playing waits for cold Computer stars before ${creating ? 'creating' : 'assigning'} a category`, async t => {
+    const { server } = fixture(t);
+    await initState();
+    const doc = createFakeDocument();
+    const previous = globalThis.document;
+    globalThis.document = doc;
+    t.after(() => { closeCategoryMenu(); globalThis.document = previous; });
+    const track = item(1);
+    if (!creating) createFavoriteGroup('Music');
+    const gate = Promise.withResolvers();
+    const fetch = server.fetch;
+    server.fetch = (...args) => gate.promise.then(() => fetch(...args));
+    openCategoryMenu(doc.createElement('button'), null, track, {
+      ensureFavorite: () => withComputerStars(() => addFavorite(track)),
+    });
+    const menu = openCategoryMenuElement();
+    menu.children.find(node => node.getAttribute('role') === (creating ? 'menuitem' : 'menuitemcheckbox'))
+      .dispatchEvent(new Event('click'));
+    if (creating) {
+      const form = menu.children.find(node => node.tagName === 'FORM');
+      form.children[0].value = 'Music';
+      form.dispatchEvent(new Event('submit'));
+    }
+    await idle();
+    assert.equal(isFavorite(track.id), false);
+    assert.equal(favoriteGroupsSnapshot().groups.length, creating ? 0 : 1);
+    gate.resolve();
+    await idle();
+    assert.ok(isFavorite(track.id));
+    assert.deepEqual(favoriteGroupsSnapshot().namesOf(track.id), ['Music']);
+    assert.equal(openCategoryMenuElement(), null);
+  });
 }
 
 test('Computer history waits for disk confirmation and keeps refused restores retryable', async t => {

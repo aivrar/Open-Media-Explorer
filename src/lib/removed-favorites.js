@@ -1,5 +1,5 @@
 import {
-  BULK_FAVORITES_LIMIT, emit, getState, isComputerStarConfirmed, isFavorite, isLocalFileFavorite,
+  BULK_FAVORITES_LIMIT, emit, getComputerStarsEpoch, getState, isComputerStarConfirmed, isFavorite, isLocalFileFavorite,
   restoreFavoriteEntries, saveSettings, subscribe,
 } from './state.js';
 import { favoriteGroupsSnapshot, mergeFavoriteGroups } from './favorite-groups.js';
@@ -147,6 +147,7 @@ subscribe('profile-cleared', () => {
 });
 
 export function restoreRemovedEntries(entries) {
+  const epoch = getComputerStarsEpoch();
   let room = BULK_FAVORITES_LIMIT - getState().favorites.filter(item => !isLocalFileFavorite(item)).length;
   const missing = entries.filter(({ item }) => !isFavorite(item.id));
   const selected = missing.filter(({ item }) => isLocalFileFavorite(item) || room-- > 0);
@@ -163,7 +164,10 @@ export function restoreRemovedEntries(entries) {
     };
   };
   if (!localWrite) return finish();
-  return localWrite.then(() => {
+  return localWrite.then(saved => {
+    // A partial batch can still have confirmed stars. After reset even those
+    // confirmations belong to the old profile until the queued clear runs.
+    if (epoch !== getComputerStarsEpoch()) return { ...result, restored: 0, failed: true, leftOut: missing.length };
     const requested = selected.filter(({ item }) => isLocalFileFavorite(item));
     const confirmed = requested.filter(({ item }) => isComputerStarConfirmed(item.id));
     const ordered = confirmed.filter(entry => entry.localOrder >= 0);
@@ -181,7 +185,7 @@ export function restoreRemovedEntries(entries) {
       }
       orderFailed = !saveSettings({ computerFavoritesOrder: order });
     }
-    return finish(confirmed, confirmed.length !== requested.length, orderFailed);
+    return finish(confirmed, !saved || confirmed.length !== requested.length, orderFailed);
   });
 }
 

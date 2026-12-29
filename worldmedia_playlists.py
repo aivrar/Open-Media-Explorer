@@ -1235,7 +1235,8 @@ class PlaylistStore:
                     return result
             raise ApiError(404, 'PLAYLIST_NOT_FOUND', 'Playlist no longer exists.')
 
-    def merge_pack(self, candidates: list[dict], picture_ids: set[str]) -> tuple[list[dict], dict[str, str], dict]:
+    def merge_pack(self, candidates: list[dict], picture_ids: set[str], *,
+                   before_commit=None) -> tuple[list[dict], dict[str, str], dict]:
         """Commit all new playlists together under the ordinary import/rename lock."""
         def stream_set(items):
             return frozenset(normalized_stream_key(item['stream_url']) for item in items)
@@ -1267,6 +1268,8 @@ class PlaylistStore:
                 names[original] = name
                 added.append({**public, 'name': name})
                 destinations.update((item['id'], item) for item in pictured)
+            if before_commit is not None:
+                before_commit(destinations)
             if added:
                 self._save(entries)
             return added, names, destinations

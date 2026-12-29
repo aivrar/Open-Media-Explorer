@@ -640,6 +640,8 @@ let migrationAttempted = false;
 let localStarsStatus = 'idle';
 let localStarsLoad = null;
 let starWork = Promise.resolve();
+let starEpoch = 0;
+let starReset = null;
 let confirmedStars = new Map();
 let localStarsReadMoves;
 const pendingStars = [];
@@ -698,6 +700,7 @@ function setLocalStarsStatus(status) {
 }
 
 export const getComputerStarsStatus = () => localStarsStatus;
+export const getComputerStarsEpoch = () => starEpoch;
 export const isComputerStarConfirmed = (id) => confirmedStars.has(id);
 
 function moveStarRecords(stars, moves) {
@@ -719,10 +722,12 @@ export function moveComputerStars(moves) {
   return publishLocalStars({ notify: null });
 }
 
-async function readLocalStars() {
+async function readLocalStars(epoch = starEpoch) {
   localStarsReadMoves = [];
   try {
     const data = await listComputerStars({ signal: AbortSignal.timeout(10_000) });
+    if (epoch !== starEpoch) return false;
+    if (data.count != null && data.count !== data.stars.length) throw new Error('Incomplete Computer favorites list.');
     confirmedStars = new Map(data.stars.map((record) => {
       const item = localFavoriteFromRecord(record);
       return [item.id, item];
@@ -732,7 +737,7 @@ async function readLocalStars() {
     setLocalStarsStatus('loaded');
     return true;
   } catch {
-    setLocalStarsStatus('error');
+    if (epoch === starEpoch) setLocalStarsStatus('error');
     return false;
   } finally {
     localStarsReadMoves = undefined;
@@ -778,6 +783,7 @@ export function compareLocalFileStars(a, b) {
 }
 
 function publishLocalStars({ notify = true } = {}) {
+  if (starReset) return false;
   const local = new Map(confirmedStars);
   for (const { add, remove } of pendingStars) {
     for (const item of add) local.set(item.id, item);
@@ -793,30 +799,35 @@ function publishLocalStars({ notify = true } = {}) {
 
 /** Get the machine's stars once. A failed read is retried when Computer opens. */
 export function loadComputerStars() {
+  if (starReset) return starReset;
   if (localStarsLoad) return localStarsLoad;
   if (localStarsStatus === 'loaded') return Promise.resolve(true);
+  const epoch = starEpoch;
   localStarsLoad = queueStarWork(async () => {
-    await readLocalStars();
+    await readLocalStars(epoch);
+    if (epoch !== starEpoch) return false;
     if (legacyLocalStars.length && !migrationAttempted) {
       migrationAttempted = true;
-      if (await writeStarBatches({ add: legacyLocalStars, remove: [] }, null, { migrating: true })) {
+      if (await writeStarBatches({ add: legacyLocalStars, remove: [] }, null, { migrating: true }) && epoch === starEpoch) {
         legacyLocalStars = [];
         persistFavorites();
         try { localStorage.removeItem(LEGACY_LOCAL_STARS); } catch { /* Storage is unavailable. */ }
       }
     }
     publishLocalStars();
-    return localStarsStatus === 'loaded';
+    return epoch === starEpoch && localStarsStatus === 'loaded';
   }).finally(() => { localStarsLoad = null; });
   return localStarsLoad;
 }
 
 export function withComputerStars(change) {
-  if (!localStarsLoad && localStarsStatus === 'loaded') return change();
-  return loadComputerStars().then((loaded) => loaded && change());
+  if (!starReset && !localStarsLoad && localStarsStatus === 'loaded') return change();
+  const epoch = starEpoch;
+  return loadComputerStars().then((loaded) => loaded && epoch === starEpoch && change());
 }
 
 function changeLocalStars(add, remove, { metadataUpdate = false } = {}) {
+  const epoch = starEpoch;
   const job = { add, remove };
   if (!metadataUpdate) {
     for (const item of add.toReversed()) item._extra.computer.pendingStar = ++optimisticSequence;
@@ -833,6 +844,7 @@ function changeLocalStars(add, remove, { metadataUpdate = false } = {}) {
     const saved = await writeStarBatches(job, settle);
     pendingStars.shift();
     settle('add', job.add);
+    if (epoch !== starEpoch) return false;
     if (!metadataUpdate) {
       const order = state.settings?.computerFavoritesOrder;
       if (order?.length) {
@@ -1637,12 +1649,6 @@ export function saveSettings(partial, authorization = null) {
       volumeLevelling, levellingPreamp, browserVideoFullscreen, uiLayout, ...legacySettings
     } = state.settings;
     const raw = JSON.stringify(legacySettings);
-    if (Object.hasOwn(requested, 'computerSessionPlaylists') || Object.hasOwn(requested, 'computerFavoritesOrder')) {
-      checkProfileStorageBudget(localStorage, [[STORAGE_KEYS.settings, raw]]);
-    }
-    localStorage.setItem(STORAGE_KEYS.settings, raw);
-    saved = true;
-    savedSettingsRaw = raw;
     const updates = Object.fromEntries(
       Object.entries({
         tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingShowSurprise,
@@ -1652,14 +1658,32 @@ export function saveSettings(partial, authorization = null) {
         volumeLevelling, levellingPreamp, browserVideoFullscreen, uiLayout,
       }).filter(([key]) => Object.hasOwn(requested, key)),
     );
-    if (Object.keys(updates).length) {
-      const extra = JSON.stringify({ ...readExtraSettings(savedExtraSettingsRaw), ...updates });
-      localStorage.setItem(EXTRA_SETTINGS_STORAGE_KEY, extra);
+    const extra = Object.keys(updates).length
+      ? JSON.stringify({ ...readExtraSettings(savedExtraSettingsRaw), ...updates }) : null;
+    const previousRaw = localStorage.getItem(STORAGE_KEYS.settings);
+    if (extra !== null || Object.hasOwn(requested, 'computerSessionPlaylists') || Object.hasOwn(requested, 'computerFavoritesOrder')) {
+      const writes = [[STORAGE_KEYS.settings, raw]];
+      if (extra !== null) writes.push([EXTRA_SETTINGS_STORAGE_KEY, extra]);
+      checkProfileStorageBudget(localStorage, writes);
+    }
+    localStorage.setItem(STORAGE_KEYS.settings, raw);
+    if (extra !== null) {
+      try {
+        localStorage.setItem(EXTRA_SETTINGS_STORAGE_KEY, extra);
+      } catch (error) {
+        if (previousRaw == null) localStorage.removeItem(STORAGE_KEYS.settings);
+        else localStorage.setItem(STORAGE_KEYS.settings, previousRaw);
+        throw error;
+      }
       savedExtraSettingsRaw = extra;
     }
+    savedSettingsRaw = raw;
+    saved = true;
     clearPersistenceFailure('settings');
     scheduleProfileHandoff();
   } catch (e) {
+    // A subsequent unrelated save must not commit half of a failed layout.
+    if (!saved && Object.hasOwn(requested, 'uiLayout')) state.settings = previousSettings;
     if (!saved && Object.hasOwn(requested, 'computerSessionPlaylists')) {
       state.settings.computerSessionPlaylists = currentSettings.computerSessionPlaylists || [];
     }
@@ -1833,6 +1857,26 @@ export async function initState() {
   if (legacyLocalStars.length || /^https?:/.test(globalThis.location?.protocol || '')) void loadComputerStars();
 }
 
+// Drain earlier writes before asking the machine which IDs remain. Keep
+// intermediate snapshots private until every removal has been confirmed.
+function resetComputerStars() {
+  if (starReset) return starReset;
+  if (!localStarsLoad && localStarsStatus === 'idle' && !state.favorites.some(isLocalFileFavorite)
+      && !/^https?:/.test(globalThis.location?.protocol || '')) {
+    return Promise.resolve(true);
+  }
+  ++starEpoch;
+  starReset = queueStarWork(async () => {
+    if (!await readLocalStars()) return false;
+    const remove = [...confirmedStars.keys()];
+    return writeStarBatches({ add: [], remove });
+  }).finally(() => {
+    starReset = null;
+    publishLocalStars();
+  });
+  return starReset;
+}
+
 /** Clears this window's saved data at once and returns a promise that settles
  *  when the native copy has also been cleared (rejects if it was not), so the
  *  caller can wait before reporting done. Not awaiting it is safe. */
@@ -1840,8 +1884,7 @@ export function clearCache() {
   clearFilmMetadataCache();
   const previousExplicit = state.settings.showExplicitContent === true;
   const currentItem = state.currentItem;
-  const local = state.favorites.filter(isLocalFileFavorite);
-  if (local.length) changeLocalStars([], local.map((item) => item.id));
+  const starsCleared = resetComputerStars();
   legacyLocalStars = [];
   try {
     localStorage.removeItem(LEGACY_LOCAL_STARS);
@@ -1880,13 +1923,16 @@ export function clearCache() {
   // The song log and starred songs are kept apart from the profile (see
   // song-log.js, starred-songs.js); they are cleared with it, here and in the
   // data folder.
-  const nativeCleared = Promise.all([clearProfileHandoff(), songLog.clear(), starredSongs.clear()])
-    .then(([cleared]) => {
+  const nativeCleared = Promise.allSettled([clearProfileHandoff(), songLog.clear(), starredSongs.clear(), starsCleared])
+    .then(results => {
+      const failure = results.find(result => result.status === 'rejected');
+      const cause = failure?.reason || (!results[3].value && new Error('Could not clear Computer favorites. Please retry.'));
+      if (cause) {
+        if (recentPlaysCleared) throw cause;
+        throw new RecentPlaysClearError('Could not clear the saved copy in your data folder.', { cause });
+      }
       if (!recentPlaysCleared) throw new RecentPlaysClearError();
-      return cleared;
-    }, cause => {
-      if (recentPlaysCleared) throw cause;
-      throw new RecentPlaysClearError('Could not clear the saved copy in your data folder.', { cause });
+      return results[0].value;
     });
   nativeCleared.catch(() => {}); // Callers that do not wait must not see an unhandled rejection.
   state.favorites = [];

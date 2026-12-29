@@ -312,32 +312,32 @@ class ComputerMedia:
 
         movie = None
         video_fields = {}
-        if properties["kind"] == "video":
-            audio_tracks, selected, change_audio = _audio_choices(probe_data or {}, audio)
-            if self._video and (convert or change_audio or needs_video_conversion(properties)):
-                movie = self._video.prepare(source, source_is_current, selected, cancel, probe_data=probe_data or {})
-            elif change_audio:
-                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_MEDIA_UNAVAILABLE",
-                               "The audio track could not be played.", retryable=True)
-            elif properties_read and properties.get("probed"):
-                has_audio = properties.get("acodec") or properties.get("channels") or properties.get("audio_tracks")
-                check_video_length(properties.get("duration"), has_audio)
-            embedded = embedded_subtitles(probe_data or {})
-            if self._subtitles is not None and probe_data is not None:
-                self._subtitles.remember(entry["id"], fingerprint, embedded)
-            subtitles = embedded + sidecar_subtitles(folders, folder, entry, source)
-            if not source_is_current():
-                raise _missing_file()
-            video_fields = {"audio_tracks": audio_tracks, "subtitles": [track.public() for track in subtitles]}
-        if properties.get("error") and movie is None:
-            raise ApiError(HTTPStatus.UNPROCESSABLE_ENTITY, "COMPUTER_FILE_UNREADABLE", "This file cannot be read.")
-        if convert and not properties_read and properties["kind"] == "audio":
-            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_PLAY_PROPERTIES_UNAVAILABLE",
-                           "This file cannot be read.")
-
-        with self._lock:
-            self._prune(self._clock())
         try:
+            if properties["kind"] == "video":
+                audio_tracks, selected, change_audio = _audio_choices(probe_data or {}, audio)
+                if self._video and (convert or change_audio or needs_video_conversion(properties)):
+                    movie = self._video.prepare(source, source_is_current, selected, cancel, probe_data=probe_data or {})
+                elif change_audio:
+                    raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_MEDIA_UNAVAILABLE",
+                                   "The audio track could not be played.", retryable=True)
+                elif properties_read and properties.get("probed"):
+                    has_audio = properties.get("acodec") or properties.get("channels") or properties.get("audio_tracks")
+                    check_video_length(properties.get("duration"), has_audio)
+                embedded = embedded_subtitles(probe_data or {})
+                if self._subtitles is not None and probe_data is not None:
+                    self._subtitles.remember(entry["id"], fingerprint, embedded)
+                subtitles = embedded + sidecar_subtitles(folders, folder, entry, source)
+                if not source_is_current():
+                    raise _missing_file()
+                video_fields = {"audio_tracks": audio_tracks, "subtitles": [track.public() for track in subtitles]}
+            if properties.get("error") and movie is None:
+                raise ApiError(HTTPStatus.UNPROCESSABLE_ENTITY, "COMPUTER_FILE_UNREADABLE", "This file cannot be read.")
+            if convert and not properties_read and properties["kind"] == "audio":
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_PLAY_PROPERTIES_UNAVAILABLE",
+                               "This file cannot be read.")
+
+            with self._lock:
+                self._prune(self._clock())
             if (self._converter is not None and properties_read and properties["kind"] == "audio"
                     and (convert or needs_conversion(properties))):
                 target = self._converter.target(entry["id"], info, properties)
@@ -407,6 +407,8 @@ class ComputerMedia:
                     **({"converted": True, "format": "flac"} if converted is not None else {}),
                     "entry": response_entry if response_entry is not None else current_entry, **video_fields}
         finally:
+            if movie is not None:
+                self._video.release_prepared(movie)
             if converted is not None:
                 self._converter.unpin(converted)
 

@@ -589,6 +589,36 @@ test('a chip filters the view and combines with the type buttons, the search box
   });
 });
 
+test('rename stays on the reordered category and closes when selection changes', () => {
+  withLibrary(four(), () => {
+    rockAndTalk();
+    click(chipFor('Rock'));
+    click(ui.categoryRename);
+    ui.categoryInput.value = 'Draft';
+    click(ui.categoryMoveRight);
+    assert.equal(ui.categoryForm.hidden, false);
+    assert.equal(ui.categoryInput.value, 'Draft');
+    click(chipFor('Talk'));
+    assert.equal(ui.categoryForm.hidden, true);
+    ui.categoryForm.dispatchEvent(new Event('submit', { cancelable: true }));
+    assert.ok(chipFor('Rock'));
+  });
+});
+
+test('locking removes local items from counts and filtered category visibility', () => {
+  withLibrary([...four(), { ...card('computer:local', 'Local', 'audio'), source: 'computer' }], ({ state }) => {
+    const group = createFavoriteGroup('Local').group;
+    assignFavoriteToGroup('computer:local', group.id);
+    assert.ok(chipText().includes('Local 1'));
+    state.settings.computerMediaLock = { v: 1, salt: '1'.repeat(32), hash: '2'.repeat(64) };
+    syncFavoriteCategories();
+    assert.ok(chipText().includes('Local 0'));
+    view.personalFilters.favorites.type = ['audio'];
+    syncFavoriteCategories();
+    assert.ok(!chipText().some(label => label.startsWith('Local ')));
+  });
+});
+
 test('category chips show only categories matching the active media type with type-specific counts', () => {
   withLibrary(four(), () => {
     const { rock } = rockAndTalk();
@@ -603,6 +633,7 @@ test('category chips show only categories matching the active media type with ty
     assert.deepEqual(chipText(), ['All categories', 'Rock 1']);
     click(chipFor('Rock'));
     assert.deepEqual(shownIds(), ['b']);
+    assert.ok(ui.categoryMoveLeft.hidden && ui.categoryMoveRight.hidden);
     chooseType('');
     assert.deepEqual(chipText(), ['All categories', 'Rock 3', 'Talk 0', 'Uncategorized 1']);
     assert.equal(pressedChip(), rock.id);
@@ -1439,6 +1470,20 @@ test('late playlist loads leave replaced and closed URL prompts untouched', asyn
     else await assert.rejects(request, /Test playlist request failed/);
     for (const status of statuses) assert.equal(status.textContent, 'Loading playlists...');
   }
+});
+
+test('Removed Favorites dismisses only clicks beyond the dialog bounds', () => {
+  withLibrary(four(), ({ body }) => {
+    removeFavorite('a');
+    click(ui.favoritesRemoved);
+    const dialog = body.children.find(node => node.tagName === 'DIALOG');
+    dialog.getBoundingClientRect = () => ({ left: 20, right: 90, top: 20, bottom: 90 });
+    const press = clientX => dialog.dispatchEvent(Object.assign(new Event('click'), { clientX, clientY: 40 }));
+    press(45);
+    assert.ok(dialog.isConnected);
+    press(10);
+    assert.ok(!dialog.isConnected);
+  });
 });
 
 test('Removed filters snapshots, restores a row or all matches and confirms clearing history', async t => {

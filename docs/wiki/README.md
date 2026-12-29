@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.3.1. Learn to install the app, browse ten public sources,
+It covers version 0.3.2. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,22 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.3.1
+## New in 0.2.16 to 0.3.2
+
+- **Full-App v0.3.x Shakeout — Visual Polish, Runtime Hardening & Native/Updater Safety (v0.3.2):**
+  Overhauled **Now Playing Art FX (`Dynamic` bleed)** with rounded-corner
+  masking, outward-only bounded edge glow, palette-aware calm tints, `.np-info`
+  text layering, and glitch-scoped chromatic aberration. Fixed **Edit Layout**
+  on Tuner, **Wide Waveform** player-bar re-measurement, **Book Reader**
+  clearance/modal layering/focus trap/Light-theme contrast, preset-aware
+  **Guided Tour**, Library `/` search, and global `C`/VJ shortcut overlay
+  guards. Hardened **Reset profile**, settings rollback, cold-start drops,
+  **Movies → Edit info** draft preservation, Tuner Computer-lock and preset
+  reconciliation, Favorites `A–Z` playback order, discrete wheel volume,
+  portable build user-data recovery, disk-full recording safety, active FFmpeg
+  consumer leases, bounded MPV shutdown, updater worker/rollback/SemVer safety,
+  smaller-monitor fullscreen sizing, private backup forward compatibility, and
+  catalog HTTPS deadline enforcement.
 
 - **Zero-Copy GPU MPV Flip Fix, Rearrangeable Favorites Categories, Player Bar Chrome Options & Fullscreen Wheel Volume (v0.3.1):**
   Fixed embedded native **MPV** horizontal flip (`⇄`) stopping after repeated

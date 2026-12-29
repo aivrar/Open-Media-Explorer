@@ -183,7 +183,9 @@ export function openBookReader({
   strip.hidden = true;
 
   dialog.append(header, statusEl, stage, strip);
-  doc.body.append(backdrop);
+  // The app owns the live player height and becomes inert under EQ and Settings.
+  const app = doc.getElementById?.('app');
+  (app || doc.body).append(backdrop);
 
   function setStatus(text, isError = false) {
     statusEl.textContent = text || '';
@@ -526,7 +528,25 @@ export function openBookReader({
   };
 
   const onKeydown = (event) => {
+    if (app?.inert || event.defaultPrevented || event.isComposing
+        || doc.querySelector?.('dialog[open], #eq-overlay:not([hidden]), .modal-backdrop:not([hidden]), .layout-popover:not([hidden]), #song-log-panel:not([hidden])')) return;
+    if (event.key === 'Tab') {
+      const controls = [...dialog.querySelectorAll('button, select, input, [tabindex]')].filter(node =>
+        !node.disabled && node.tabIndex >= 0 && !node.closest('[hidden], [inert]') && node.getClientRects().length);
+      const first = controls[0] || closeBtn;
+      const last = controls.at(-1) || closeBtn;
+      if (!controls.includes(doc.activeElement) || doc.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+      return;
+    }
     if (event.key === 'Escape') {
+      // Native pickers normally consume Escape themselves. A closed select
+      // keeps focus after a choice and must still let Escape close the reader.
+      if (event.target === itemSelect || doc.activeElement === itemSelect) {
+        try { if (itemSelect.matches(':open')) return; } catch { /* Older WebViews lack :open. */ }
+      }
       event.preventDefault();
       event.stopPropagation();
       closeBookReader({ restoreFocus: true });

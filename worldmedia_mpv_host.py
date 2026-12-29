@@ -17,6 +17,7 @@ import json
 import math
 import re
 import threading
+import time
 from http import HTTPStatus
 from pathlib import Path
 
@@ -404,6 +405,8 @@ class MpvVideoHost:
         bounds: object = None,
     ) -> dict:
         with self._lock:
+            if self._closing or self._disposed:
+                raise ApiError(HTTPStatus.CONFLICT, "MPV_HOST_UNAVAILABLE", "The video window is closing.")
             # Only unsequenced callers depend on arrival order before operation_lock.
             # A newer sequence can legitimately overtake a waiting stop.
             if seq is None and load_gen is not None and load_gen != self.current_load_gen():
@@ -438,7 +441,7 @@ class MpvVideoHost:
             )
         with self._lock:
             wid = self._wid
-            if not wid or self._closing:
+            if not wid or self._closing or self._disposed:
                 raise ApiError(HTTPStatus.CONFLICT, "MPV_HOST_UNAVAILABLE", "The video window is closing.")
             # Validation must not supersede a stop waiting for operation_lock.
             if seq is None and load_gen != self.current_load_gen():
@@ -448,22 +451,23 @@ class MpvVideoHost:
             load_token = self._command_token
             load_gen = self.current_load_gen()
 
-        def cancelled_status():
+        def cancelled():
             with self._lock:
-                if load_token is not self._command_token or load_gen != self.current_load_gen():
-                    return {"active": False, "playing": False, "cancelled": True}
-                return None
+                return (self._closing or self._disposed or load_token is not self._command_token
+                        or load_gen != self.current_load_gen())
 
+        cancelled_status = {"active": False, "playing": False, "cancelled": True}
         self._cancel_click_timer()
         self._hide_playback()
-        if cancelled := cancelled_status():
-            return cancelled
-        self._call_player(lambda: self._player.ensure_started(wid=wid))
-        if cancelled := cancelled_status():
-            return cancelled
+        if cancelled():
+            return cancelled_status
+        self._call_player(lambda: self._player.ensure_started(wid=wid, cancelled=cancelled))
+        if cancelled():
+            return cancelled_status
         self._call_player(lambda: self._player.load(
             media,
             load_gen=load_gen,
+            cancelled=cancelled,
             start_seconds=start,
             paused=paused,
             volume=volume_value,
@@ -474,8 +478,8 @@ class MpvVideoHost:
             external_subtitles=subtitles,
         ))
         with self._lock:
-            if cancelled := cancelled_status():
-                return cancelled
+            if cancelled():
+                return cancelled_status
             self._item_id = entry_id
             self._accept_updates = not self._closing
         if parsed_bounds is not None:
@@ -682,7 +686,8 @@ class MpvVideoHost:
 
         self._cancel_click_timer()
         self._hide_playback()
-        if not self._shutdown_player():
+        self._player.cancel_load()
+        if not self._shutdown_player(restarting=True):
             raise ApiError(HTTPStatus.CONFLICT, "MPV_EXIT_TIMEOUT", "mpv did not exit.")
         with self._lock:
             self._item_id = None
@@ -697,6 +702,9 @@ class MpvVideoHost:
         with self._lock:
             start_shutdown = not self._closing
             self._closing = True
+            self._command_token = object()
+            if start_shutdown:
+                self._interrupt_player()
             self._loopback.close_async()
             self._want_visible = False
             self._suspended_for_minimize = False
@@ -722,11 +730,21 @@ class MpvVideoHost:
     def shutdown(self, timeout: float = 2.0) -> bool:
         """Stop mpv and dispose the panel. Safe to call more than once."""
 
-        with self._lock:
-            self._closing = True
-            self._want_visible = False
+        timeout = max(0.0, float(timeout))
+        deadline = time.monotonic() + timeout
+        # Closing is one-way. Publish it even if a stalled command owns the
+        # host lock for the entire shutdown budget.
+        self._closing = True
+        self._command_token = object()
+        self._interrupt_player()
         capture_stopped = self._loopback.stop(timeout=timeout, permanent=True)
-        self._cancel_click_timer()
+        if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            return self._force_shutdown()
+        try:
+            self._want_visible = False
+            self._cancel_click_timer()
+        finally:
+            self._lock.release()
         if self._shown_hooked:
             try:
                 self._window.events.shown -= self._on_window_shown
@@ -734,7 +752,7 @@ class MpvVideoHost:
                 pass  # The window may already have torn down its events.
             self._shown_hooked = False
         detached = True
-        ui_timeout = min(1.0, max(0.05, float(timeout)))
+        ui_timeout = min(1.0, max(0.0, deadline - time.monotonic()))
         form = self._get_form()
         if form is not None:
             try:
@@ -745,12 +763,16 @@ class MpvVideoHost:
                     self._begin_invoke(form, self._dispose_panel_on_ui)
                 except Exception:
                     pass  # The form's close/dispose hooks still own cleanup.
-        stopped = self._shutdown_player()
-        with self._lock:
+        stopped = self._shutdown_player(deadline)
+        if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            return False
+        try:
             self._disposed = True
             self._window = None
             self._item_id = None
             self._visible = False
+        finally:
+            self._lock.release()
         return stopped and detached and capture_stopped
 
     def _control_bounds(self, params: dict) -> dict:
@@ -973,13 +995,36 @@ class MpvVideoHost:
             status = HTTPStatus.CONFLICT if error.code in _PLAYER_CONFLICT else HTTPStatus.BAD_REQUEST
             raise ApiError(status, error.code, str(error)) from error
 
-    def _shutdown_player(self) -> bool:
+    def _interrupt_player(self) -> None:
         try:
-            with self.operation_lock:
-                self._player.shutdown()
-            return True
+            interrupt = getattr(self._player, "interrupt_shutdown", None) or self._player.cancel_load
+            interrupt()
         except Exception:
-            return False
+            self._force_shutdown()
+
+    def _force_shutdown(self) -> bool:
+        try:
+            self._player.force_shutdown()
+        except Exception:
+            pass
+        return False
+
+    def _shutdown_player(self, deadline: float | None = None, *, restarting: bool = False) -> bool:
+        try:
+            if deadline is None:
+                deadline = time.monotonic() + 2.0
+            if not self.operation_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                return self._force_shutdown()
+            try:
+                shutdown_until = getattr(self._player, "shutdown_until", None)
+                if shutdown_until is not None:
+                    return shutdown_until(deadline, restarting=restarting)
+                self._player.shutdown()
+                return True
+            finally:
+                self.operation_lock.release()
+        except Exception:
+            return self._force_shutdown()
 
     def _cancel_click_timer(self) -> None:
         with self._lock:

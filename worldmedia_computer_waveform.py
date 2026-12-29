@@ -20,6 +20,7 @@ from pathlib import Path
 from worldmedia_computer_art import _ordinary_path, _stderr_reader
 from worldmedia_computer_probe import _FORMATS
 from worldmedia_computer_video import _launch
+from worldmedia_ffmpeg import ffmpeg_lease
 from worldmedia_security import ApiError
 
 WAVEFORM_ROUTE = "/api/v1/computer/waveform/"
@@ -78,6 +79,7 @@ def peaks_from_pcm(raw: bytes, buckets: int = DEFAULT_BUCKETS) -> list[float]:
     return shaped
 
 
+@ffmpeg_lease()
 def _extract_pcm(
     executable: str,
     path: str,

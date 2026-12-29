@@ -126,6 +126,9 @@ export function renderComputerSurface(host, deps = {}) {
     });
     return unmount;
   }
+  // A lock gate opened after this mount should restore the session, without
+  // replaying the original drop, locate request or file navigation.
+  const remount = () => renderComputerSurface(host, { ...deps, entry: null, droppedPlaylist: null, skipped: 0, locate: false });
   const entry = requestedEntry && (!lockedKind || mediaKind(requestedEntry) === lockedKind) ? requestedEntry : null;
   const { preferences, lastView } = sessionFor(surfaceMode);
   const controller = new AbortController();
@@ -245,7 +248,8 @@ export function renderComputerSurface(host, deps = {}) {
   mediaTypes.append(musicChip, videoChip, bookChip);
   const drop = createComputerDropController({
     doc, win, signal: controller.signal, chips, element, button, selection, preferences,
-    appState, getSnapshot: () => snapshot, getScreen: () => screen, showPlaylist,
+    appState, ensureComputerLibrary: () => library.ensureComputerLibrary(),
+    getSnapshot: () => library.getComputerLibrary(), getScreen: () => screen, showPlaylist,
     showFavorites: () => chooseKind('favorites'), toggleClass,
   });
   const {
@@ -956,7 +960,11 @@ export function renderComputerSurface(host, deps = {}) {
   // A dedicated tab parks its media page once, even when switching
   // directly between Favorites and several playlists.
   function showPersonal(kind, id = '') {
-    if (!showPersonalStrip || (preferences.kind === kind && preferences.playlistId === id)) return;
+    if (!showPersonalStrip) return;
+    if (preferences.kind === kind && preferences.playlistId === id) {
+      if (!screen) render();
+      return;
+    }
     captureSectionScroll();
     if (preferences.kind !== 'playlist' && (!lockedKind || preferences.kind === lockedKind)) {
       personalReturn = {
@@ -1663,7 +1671,8 @@ export function renderComputerSurface(host, deps = {}) {
     const sameView = sameKind && type === prevType && (item?.key ?? null) === prevItemKey && tilesUsePanel === usePanel;
     const restorePageFocus = saved?.restorePageFocus || (sameView && hadResultsFocus);
     const preserve = sameView ? liveRefresh : undefined;
-    if (availabilityRebuild || !sameKind || screenType !== type || tilesUsePanel !== usePanel) resetScreen(type, preserve);
+    const keepShowcase = sameView && screen?.editingFilm;
+    if ((availabilityRebuild && !keepShowcase) || !sameKind || screenType !== type || tilesUsePanel !== usePanel) resetScreen(type, preserve);
     else if (!preserve) invalidatePlayFeedback();
     tilesUsePanel = usePanel;
     const options = {
@@ -1679,7 +1688,11 @@ export function renderComputerSurface(host, deps = {}) {
     if (type === 'favorites') {
       if (!screen) {
         screen = mountComputerFavorites(results, {
-          ...options, saved, selectionBar, onEmptyFocus: () => (preferences.search.trim() ? search : favoritesChip).focus(),
+          ...options, saved, selectionBar,
+          onEmptyFocus() {
+            const visible = showPersonalStrip && favoritesChip.isConnected !== false && !favoritesChip.closest?.('[hidden]');
+            (visible && !preferences.search.trim() ? favoritesChip : search).focus();
+          },
           onReorder: persistFavoritesOrder,
           readPayload: droppedPayload,
           onDrop: receiveFavoritesDrop,
@@ -1810,7 +1823,7 @@ export function renderComputerSurface(host, deps = {}) {
     const detailTechnical = kind === 'videos' && technicalDetails;
     const sameMountedItem = mounted?.item === item
       || (type === 'folder' && mounted?.item && item && sameFolderBreadcrumbs(mounted.item, item));
-    if (!force && !saved && sameMountedItem && mounted?.technical === detailTechnical
+    if (((!force && !saved) || screen?.editingFilm) && sameMountedItem && mounted?.technical === detailTechnical
         && mounted.fileView === options.fileView) {
       if (mounted.data === data && mounted.item === item) {
         if (mounted.query === query) {
@@ -2010,7 +2023,7 @@ export function renderComputerSurface(host, deps = {}) {
     lockButton.hidden = !hasComputerMediaLock(appState().settings);
     if (isComputerMediaLocked(appState().settings)) {
       destroy();
-      renderComputerSurface(host, deps);
+      remount();
       return;
     }
     if (technicalDetails === technical()) return;
@@ -2022,7 +2035,7 @@ export function renderComputerSurface(host, deps = {}) {
     lockButton.hidden = !hasComputerMediaLock(appState().settings);
     if (isComputerMediaLocked(appState().settings)) {
       destroy();
-      renderComputerSurface(host, deps);
+      remount();
     }
   });
   const unsubscribeFolderNames = onComputerFolderNamesChange(() => {
@@ -2179,8 +2192,9 @@ export function renderComputerSurface(host, deps = {}) {
   cache.update(snapshot);
   library.openComputerLibrary();
   if (snapshot.loaded && preferences.kind !== 'favorites') void library.refreshAvailability?.();
-  if (droppedPlaylist && showPersonalStrip) showDroppedPlaylist(droppedPlaylist, skipped);
-  else if (entry) showEntry(entry);
+  if (droppedPlaylist && showPersonalStrip && computerSessionPlaylist(droppedPlaylist.id)) {
+    showDroppedPlaylist(droppedPlaylist, skipped);
+  } else if (entry) showEntry(entry);
   else render();
   finishPendingLocate();
   if (appState === getState) void loadComputerStars();

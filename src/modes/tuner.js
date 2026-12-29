@@ -237,7 +237,7 @@ function videoTitleSource(settings) {
 function ownStopView(band, favorites, groupId = '') {
   const musicView = band === 'music' ? state.musicView : 'albums';
   const titleSource = band === 'videos' ? videoTitleSource(getState().settings) : undefined;
-  const all = computerStops(getComputerLibrary().items, band, { musicView, titleSource });
+  const all = computerStops(unlockedComputerItems(), band, { musicView, titleSource });
   if (!favorites && !groupId) return all;
   if (groupId) {
     const groups = favoriteGroupsSnapshot();
@@ -918,7 +918,7 @@ export function mixedFavoriteStops(
 ) {
   const seen = new Set();
   const groups = groupId ? favoriteGroupsSnapshot() : null;
-  const allowComputer = hasLocalMediaTab(settings);
+  const allowComputer = !isComputerMediaLocked(settings) && hasLocalMediaTab(settings);
   const allowBrowser = isTabShown('browser', settings);
   const matches = favoritesInDisplayOrder(favorites, settings).filter((item) => {
     if (!item?.id || seen.has(item.id)) return false;
@@ -2104,21 +2104,11 @@ const BAND_MIX_HINT = 'Click to include or remove from the Tuner mix';
 
 function syncBandButtons() {
   const bands = visibleBandIds();
-  let bandChanged = false;
-  if ((isWebBand(state.band) && !bands.includes(WEB_BAND))
-      || (isFavoritesBand(state.band) && !bands.includes(FAVORITES_BAND))) {
-    setSingleBand('radio');
-    state.sourceFilter = getState().settings.tunerFavoritesOnly === true ? FAVORITES : 'all';
-    bandChanged = true;
-  } else if (isMixedBands()) {
-    // A band that is no longer on the bar (its tab hidden, its files gone)
-    // leaves the mix; what is left of it may be one band.
-    const kept = normalizeSelectedBands(state.selectedBands, bands);
-    if (!sameSelectedBands(kept, state.selectedBands)) {
-      cardArt.clear();
-      applySelectedBands(kept);
-      bandChanged = true;
-    }
+  const kept = normalizeSelectedBands(state.selectedBands, bands);
+  const bandChanged = !sameSelectedBands(kept, state.selectedBands);
+  if (bandChanged) {
+    if (!isMixedBands()) state.sourceFilter = getState().settings.tunerFavoritesOnly === true ? FAVORITES : 'all';
+    applySelectedBands(kept);
   }
   for (const btn of ui.bandSwitch.children) {
     btn.hidden = !bands.includes(btn.dataset.band);
@@ -2133,6 +2123,22 @@ function syncBandButtons() {
   }
   syncShuffleToggle(getState().settings);
   return bandChanged;
+}
+
+// A selection can shrink to a single band or lose its last visible band.
+// Never carry a station (or its artwork) across that change.
+function reconcileBands({ reload = false } = {}) {
+  const bandsMoved = syncBandButtons();
+  if (!bandsMoved && !reload) return false;
+  chooseManually();
+  extraStation = null;
+  cardArt.clear();
+  shuffleBag.reset();
+  setStations([]);
+  state.index = 0;
+  loadStations();
+  ui.layout?.sync();
+  return true;
 }
 
 // Copy decoded pixels only. Drawing an existing image never resolves a URL.
@@ -2247,11 +2253,9 @@ function showSelection(position = followed ? positionInLiveList(stationPosition(
 }
 
 function followPlayback({ reload = false } = {}) {
-  const { currentItem: item, settings } = getState();
-  const bands = visibleBands(getComputerLibrary().items, settings, {
-    hasWeb: hasWebStops(),
-    hasFavorites: hasFavoritesBand(),
-  });
+  const { currentItem, settings } = getState();
+  const bands = visibleBandIds();
+  const item = isOwnBand(playingBand(currentItem)) && !bands.includes(playingBand(currentItem)) ? null : currentItem;
   const band = bands.includes(state.band) ? state.band : 'radio';
   const target = playingBand(item);
   const userChoice = turning || Boolean(ignoredId && ignoredId === item?.id)
@@ -2749,7 +2753,7 @@ export function renderTuner(host) {
   // Swapping Music for Movies changes the dial even if both layouts have local media.
   const localBands = settings => ownBands.filter(({ id }) => hasLocalMediaTab(settings, id));
   let computerShown = localBands(getState().settings);
-  let browserShown = getState().settings.tabsShown?.browser !== false;
+  let browserShown = isTabShown('browser', getState().settings);
   const readFolders = () => {
     offlineFolders = new Set(snapshot.folders.filter(folder => folder.available === false).map(folder => folder.id));
   };
@@ -2783,8 +2787,8 @@ export function renderTuner(host) {
     renderStationList();
   }), subscribe(NOW_PLAYING_EVENT, syncPlaybackLine), subscribe('computer-track-message', syncPlaybackLine));
   subs.push(subscribe(COMPUTER_LOCK_EVENT, () => {
-    syncBandButtons();
-    refreshList();
+    favoriteViews.clear();
+    reconcileBands({ reload: isFavoritesBand(state.band) || state.selectedBands.some(isOwnBand) });
   }));
   subs.push(subscribeComputerLibrary(next => {
     const itemsChanged = snapshot.items !== next.items;
@@ -2796,18 +2800,17 @@ export function renderTuner(host) {
     if (foldersChanged) readFolders();
     if (itemsChanged || artChanged) {
       const wasMixed = isMixedBands();
-      const bandChanged = syncBandButtons();
+      if (reconcileBands()) return;
       const target = playingBand(followed);
       if (wasMixed) {
         // A mix takes the new Computer lists in place; a band that left it
         // (its files are gone) is loaded again.
         cardArt.clear();
-        if (bandChanged) loadStations();
-        else if (state.selectedBands.some(isOwnBand)) refreshMixedStops();
+        if (state.selectedBands.some(isOwnBand)) refreshMixedStops();
       } else if (isFavoritesBand(state.band)) {
         cardArt.clear();
         loadFavoriteStations();
-      } else if (isOwnBand(state.band) || (isOwnBand(target) && visibleBands(next.items, getState().settings).includes(target))) {
+      } else if (isOwnBand(state.band) || (isOwnBand(target) && visibleBandIds().includes(target))) {
         cardArt.clear();
         followPlayback({ reload: true });
       }
@@ -2815,13 +2818,8 @@ export function renderTuner(host) {
   }));
   subs.push(subscribe(BROWSER_BAR_CHANGE, () => {
     if (getState().mode !== 'tuner') return;
-    const wasMixed = isMixedBands();
-    const bandChanged = syncBandButtons();
-    if (wasMixed && bandChanged) {
-      // Web left the mix (nothing saved there any more).
-      ui.layout?.sync();
-      loadStations();
-    } else if (!getState().currentItem && activeBrowserStop()) {
+    if (reconcileBands()) return;
+    if (!getState().currentItem && activeBrowserStop()) {
       followPlayback();
     } else if (isWebBand(state.band)) {
       loadFavoriteStations();
@@ -2857,7 +2855,7 @@ export function renderTuner(host) {
   void fetchBrowserBookmarks().then((list) => {
     if (getState().mode !== 'tuner') return;
     webBookmarks = Array.isArray(list) ? list : [];
-    syncBandButtons();
+    if (reconcileBands()) return;
     if (isWebBand(state.band)) loadFavoriteStations();
     else if (mixedHasWeb()) refreshMixedStops();
   }).catch(() => {});
@@ -2884,43 +2882,33 @@ export function renderTuner(host) {
     if (videoTitlesChanged) favoriteViews.clear();
     const nextShown = localBands(settings);
     const computerTabChanged = !sameSelectedBands(nextShown, computerShown);
-    const wasMixed = isMixedBands();
-    let bandsMoved = false;
     if (computerTabChanged) {
       computerShown = nextShown;
       readFolders();
-      bandsMoved = syncBandButtons();
-      if (!wasMixed && (isOwnBand(state.band) || followed?.source === 'computer')) {
-        chooseManually();
-        ignoredId = '';
-        ignoredQueue = null;
-        followPlayback({ reload: true });
-        return;
-      }
     }
-    const nextBrowserShown = settings.tabsShown?.browser !== false;
+    const nextBrowserShown = isTabShown('browser', settings);
     const browserTabChanged = nextBrowserShown !== browserShown;
-    if (browserTabChanged) browserShown = nextBrowserShown;
-    if (wasMixed) {
-      // A hidden tab takes its band out of the mix; what is left of it may be one band.
-      bandsMoved = syncBandButtons() || bandsMoved;
-      if (bandsMoved) {
-        ui.layout?.sync();
-        cardArt.clear();
-        loadStations();
-      } else if (sourcesChanged || contentChanged) loadStations();
+    browserShown = nextBrowserShown;
+    if (reconcileBands()) return;
+    if (computerTabChanged && !isMixedBands() && (isOwnBand(state.band) || followed?.source === 'computer')) {
+      chooseManually();
+      ignoredId = '';
+      ignoredQueue = null;
+      followPlayback({ reload: true });
+      return;
+    }
+    if (isMixedBands()) {
+      if (sourcesChanged || contentChanged) loadStations();
       else if (sortChanged || videoTitlesChanged || computerTabChanged || browserTabChanged) refreshMixedStops();
       else syncOpenBrowserButton();
       return;
     }
     if (isFavoritesBand(state.band)) {
-      syncBandButtons();
       if (sortChanged || videoTitlesChanged || contentChanged || computerTabChanged || browserTabChanged) loadFavoriteStations();
       else syncOpenBrowserButton();
       return;
     }
     if (isWebBand(state.band)) {
-      syncBandButtons();
       if (settings.tabsShown?.browser === false) { setBand('radio', { reload: true }); return; }
       if (sortChanged || contentChanged) loadFavoriteStations();
       return;
@@ -2938,11 +2926,8 @@ export function renderTuner(host) {
     if (getState().mode !== 'tuner') return;
     loadPlaylistBadgeNames(getState().favorites);
     favoriteViews.clear();
-    const bandChanged = syncBandButtons();
-    if (bandChanged) {
-      ui.layout?.sync();
-      loadStations();
-    } else if (isMixedBands()) refreshMixedStops();
+    if (reconcileBands()) return;
+    if (isMixedBands()) refreshMixedStops();
     else if (isFavoritesBand(state.band) || isWebBand(state.band) || isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
     else { rebuildSourceSelect(); updateFrequencyDisplay(); renderStationList(true); }
     if (followed && state.index < 0) followPlayback();

@@ -15,6 +15,7 @@
  * needs preserveDrawingBuffer).
  */
 
+import { appDialogOpen } from '../lib/keyboard-overlays.js';
 import {
   VISUALIZER_VJ_SECTION, normalizeVisualizerHudAutoHide, normalizeVisualizerVjQuantize,
 } from '../lib/visualizer-settings.js';
@@ -282,12 +283,7 @@ export function ownsArrowKeys(target) {
   try { return Boolean(typeof target.closest === 'function' && target.closest(ARROW_SELECTOR)); } catch (_) { return false; }
 }
 
-/** A dialog of the app (outside the Visualizer) is open: the keys are its. */
-export const APP_DIALOG_SELECTOR = '[role="dialog"]:not([hidden]):not(.viz-shortcuts), #eq-overlay:not([hidden]), #settings-modal:not([hidden]), #song-log-panel:not([hidden]), #modal-host .modal-backdrop:not([hidden])';
-export function appDialogOpen(doc) {
-  if (!doc || typeof doc.querySelector !== 'function') return false;
-  try { return Boolean(doc.querySelector(APP_DIALOG_SELECTOR)); } catch (_) { return false; }
-}
+export { APP_DIALOG_SELECTOR, appDialogOpen } from '../lib/keyboard-overlays.js';
 
 /** The shortcut a key press asks for, or null. */
 export function vjKeyAction(event) {

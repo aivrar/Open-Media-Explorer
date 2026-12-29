@@ -153,8 +153,9 @@ async function mount(t, { folder = false, respond = article, enabled = false, en
     loaded: true, revision: 1, items: [entry, film('Beta').entry],
     folders: [{ id: 'movies', path: 'D:\\Media', available: true }], status: { scanning: false, ffprobe: true },
   };
+  let update;
   const library = {
-    getComputerLibrary: () => snapshot, subscribeComputerLibrary: () => () => {},
+    getComputerLibrary: () => snapshot, subscribeComputerLibrary(fn) { update = fn; return () => {}; },
     openComputerLibrary() {}, closeComputerLibrary() {}, refreshAvailability() {},
   };
   const play = t.mock.fn();
@@ -173,7 +174,9 @@ async function mount(t, { folder = false, respond = article, enabled = false, en
   const input = label => [...all('input'), ...all('textarea')].find(el => el.getAttribute('aria-label') === label);
   const toggle = label => part('edit-genres').children.find(el => el.textContent === label);
   const click = label => fire(one('.computer-showcase').querySelectorAll('button').find(el => el.textContent === label));
-  return { ...env, destroy, requests, play, part, input, click, toggle };
+  const scan = () => update({ ...snapshot, revision: 2, folders: [...snapshot.folders],
+    items: [...snapshot.items.map(item => ({ ...item })), film('Aardvark').entry] });
+  return { ...env, destroy, requests, play, part, input, click, toggle, scan };
 }
 
 test('film edits use only the current profile allowlists', () => {
@@ -265,6 +268,21 @@ test('oldest edits are evicted by count, UTF-8 bytes and remaining profile budge
 });
 
 for (const folder of [false, true]) {
+  test((folder ? 'folder' : 'standalone') + ' scan keeps the same focused editor and draft by movie key', async t => {
+    const { part, click, input, scan, doc } = await mount(t, { folder });
+    click('Edit info');
+    const draft = input('Synopsis');
+    draft.focus();
+    draft.value = 'My notes';
+    scan();
+    assert.ok(input('Synopsis') === draft);
+    assert.ok(doc.activeElement === draft);
+    assert.match(part('status').textContent, /Alpha/);
+    click('Save');
+    assert.equal(part('editor'), null);
+    assert.equal(part('synopsis').textContent, 'My notes');
+  });
+
   test((folder ? 'folder' : 'standalone') + ' showcase edits offline, keeps keyboard focus and resets a filtered movie', async t => {
     const { part, click, toggle, button, doc, input, requests, play, all } = await mount(t, { folder });
     assert.equal(button('Edit info').dataset.showcaseAction, 'edit');

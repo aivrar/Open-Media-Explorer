@@ -150,7 +150,7 @@ class FakePlayer:
     def state(self) -> dict:
         return dict(self._state)
 
-    def ensure_started(self, wid=None) -> None:
+    def ensure_started(self, wid=None, *, cancelled=None) -> None:
         self.started.append(wid)
         self._state["running"] = True
 
@@ -944,7 +944,7 @@ class HostTests(unittest.TestCase):
     def test_sequenced_stop_during_startup_prevents_player_load(self):
         self.manager.executable = Path("mpv-test.exe")
         self.attach()
-        with mock.patch.object(self.player, "ensure_started", side_effect=lambda wid: self.host.cancel_load(seq=2)):
+        with mock.patch.object(self.player, "ensure_started", side_effect=lambda **kw: self.host.cancel_load(seq=2)):
             result = self.host.load_computer_file(self.folders, VIDEO_ID, seq=1)
         self.assertTrue(result["cancelled"])
         self.assertEqual(self.player.loads, [])

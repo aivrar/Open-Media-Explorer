@@ -7,7 +7,7 @@ import { isComputerItem } from '../../lib/item-model.js';
 import { getPlaybackActionCount, getPlaybackSelectionGeneration, playItem } from '../../lib/player.js';
 import { filterItems } from './filter.js';
 import { getState } from '../../lib/state.js';
-import { isPersonalSource } from './personal.js';
+import { isPersonalSource, libraryPool } from './personal.js';
 import { view } from './state.js';
 
 const EMPTY = [];
@@ -159,7 +159,8 @@ export async function playLibraryItem(item) {
   }
   // Remember the displayed selection across the cold load. A later play or
   // stop must win even if the first request is still waiting for the index.
-  const favorites = isPersonalSource() ? filterItems(getState().favorites || []).filter(isComputerItem) : null;
+  const favoriteIds = isPersonalSource()
+    ? filterItems(libraryPool()).filter(isComputerItem).map(hit => hit.id) : null;
   if (view.activeSource === 'favorites' && !getComputerLibrary().loaded) {
     const request = ++pendingFavoritePlay;
     const selection = getPlaybackSelectionGeneration();
@@ -179,8 +180,9 @@ export async function playLibraryItem(item) {
     return;
   }
   if (entry) {
-    const entries = (favorites || filterItems(view.computerHits))
-      .map((hit) => computerFileState(hit).entry).filter(Boolean);
+    const snapshot = getComputerLibrary();
+    const ids = favoriteIds || filterItems(view.computerHits).map(hit => hit.id);
+    const entries = ids.map(id => computerFileState({ id }, snapshot).entry).filter(Boolean);
     const index = entries.indexOf(entry);
     return index >= 0 ? playComputerEntries(entries, index) : playComputerEntries([entry], 0);
   }

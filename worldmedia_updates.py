@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import urllib.parse
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 
@@ -60,7 +62,7 @@ DOWNLOAD_ALLOWED_HOSTS = frozenset({
     "github-releases.githubusercontent.com",
 })
 
-_VERSION_RE = re.compile(r"^[vV]?(\d+(?:\.\d+){1,3})(?:[-+].*)?$")
+_VERSION_RE = re.compile(r"^[vV]?(\d+(?:\.\d+){1,3})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 _SHA256_LINE_RE = re.compile(r"^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
 _SOURCE_DISABLED_REASON = "Automatic in-app updates are only available for packaged Windows builds."
 _READONLY_DISABLED_REASON = (
@@ -119,6 +121,16 @@ def clean_version(value: str) -> str:
     return ".".join(str(part) for part in parsed) if parsed else ""
 
 
+def _prerelease(value: str) -> str:
+    match = _VERSION_RE.match(value.strip())
+    return (match.group(2) or "") if match else ""
+
+
+def _release_version(value: str) -> str:
+    suffix = _prerelease(value)
+    return clean_version(value) + (f"-{suffix}" if suffix else "")
+
+
 def is_newer_version(latest: str, current: str) -> bool:
     latest_parts = parse_version(latest)
     current_parts = parse_version(current)
@@ -127,7 +139,18 @@ def is_newer_version(latest: str, current: str) -> bool:
     width = max(len(latest_parts), len(current_parts))
     a = latest_parts + (0,) * (width - len(latest_parts))
     b = current_parts + (0,) * (width - len(current_parts))
-    return a > b
+    if a != b:
+        return a > b
+
+    def precedence(value: str) -> tuple:
+        suffix = _prerelease(value)
+        # Stable outranks every prerelease. Numeric identifiers sort first.
+        return (not suffix, tuple(
+            (0, int(part)) if part.isdecimal() else (1, part)
+            for part in suffix.split(".")
+        ))
+
+    return precedence(latest) > precedence(current)
 
 
 def portable_zip_asset_name(version: str) -> str:
@@ -307,8 +330,8 @@ def parse_latest_release_payload(payload: Any, current_version: str) -> dict[str
     if not isinstance(payload, dict):
         raise UpdateCheckError("GitHub returned an invalid release record.")
     tag = str(payload.get("tag_name") or "").strip()
-    latest = clean_version(tag)
-    current = clean_version(current_version)
+    latest = _release_version(tag)
+    current = _release_version(current_version)
     if not latest:
         raise UpdateCheckError("GitHub did not include a recognizable release version.")
     raw_url = str(payload.get("html_url") or "").strip()
@@ -430,7 +453,7 @@ def check_latest_release(
             },
             cancel=cancel,
         )
-    except MediaError as error:
+    except (MediaError, http.client.HTTPException, OSError) as error:
         if getattr(error, "code", "") == "MEDIA_CANCELLED":
             raise UpdateCancelled("Update check cancelled.") from error
         raise UpdateCheckError("Could not reach GitHub to check for updates.") from error
@@ -449,7 +472,7 @@ def check_latest_release(
             chunks.append(chunk)
     except UpdateCancelled:
         raise
-    except (MediaError, OSError) as error:
+    except (MediaError, http.client.HTTPException, OSError) as error:
         raise UpdateCheckError("Could not read the GitHub release response.") from error
     finally:
         upstream.close()
@@ -725,26 +748,26 @@ def build_swap_script(
         body = [
             "    Start-Sleep -Milliseconds 150",
             "    $bakExe = $targetExe + '.bak'",
+            "    if (Test-Path -LiteralPath $bakExe) {",
+            "        throw \"Previous update backup exists. Recover $bakExe before retrying.\"",
+            "    }",
             "    $swapped = $false",
             "    for ($attempt = 0; $attempt -lt 15; $attempt++) {",
             "        try {",
-            "            if (Test-Path -LiteralPath $bakExe) {",
-            "                Remove-Item -LiteralPath $bakExe -Force -ErrorAction SilentlyContinue",
-            "            }",
             "            if (Test-Path -LiteralPath $targetExe) {",
-            "                Move-Item -LiteralPath $targetExe -Destination $bakExe -Force",
+            "                Move-Item -LiteralPath $targetExe -Destination $bakExe",
             "            }",
-            "            try {",
-            "                Move-Item -LiteralPath $stagedPath -Destination $targetExe -Force",
-            "            } catch {",
-            "                if ((Test-Path -LiteralPath $bakExe) -and -not (Test-Path -LiteralPath $targetExe)) {",
-            "                    Move-Item -LiteralPath $bakExe -Destination $targetExe -Force -ErrorAction SilentlyContinue",
-            "                }",
-            "                throw",
-            "            }",
+            "            Move-Item -LiteralPath $stagedPath -Destination $targetExe -Force",
             "            $swapped = $true",
             "            break",
             "        } catch {",
+            "            if (Test-Path -LiteralPath $bakExe) {",
+            "                try {",
+            "                    Move-Item -LiteralPath $bakExe -Destination $targetExe -ErrorAction Stop",
+            "                } catch {",
+            "                    throw \"Update rollback incomplete. Restore the executable from $bakExe before retrying.\"",
+            "                }",
+            "            }",
             "            if ($attempt -eq 14) { throw }",
             "            Start-Sleep -Milliseconds 400",
             "        }",
@@ -756,15 +779,15 @@ def build_swap_script(
         body = [
             "    $preserved = @('worldmediawindows-data', 'profile', 'downloads', 'tools')",
             "    $backupDir = Join-Path $installDir ('.update-backup-' + $oldPid)",
+            "    if (Test-Path -LiteralPath $backupDir) {",
+            "        throw \"Previous update backup exists. Recover files from $backupDir before retrying.\"",
+            "    }",
+            "    New-Item -ItemType Directory -Path $backupDir | Out-Null",
             "    $swapped = $false",
             "    for ($attempt = 0; $attempt -lt 15; $attempt++) {",
             "        $backedUp = New-Object System.Collections.ArrayList",
             "        $placed = New-Object System.Collections.ArrayList",
             "        try {",
-            "            if (Test-Path -LiteralPath $backupDir) {",
-            "                Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue",
-            "            }",
-            "            New-Item -ItemType Directory -Path $backupDir -Force | Out-Null",
             "            $items = Get-ChildItem -LiteralPath $stagedPath -Force",
             "            foreach ($item in $items) {",
             "                $name = $item.Name",
@@ -781,21 +804,26 @@ def build_swap_script(
             "            $swapped = $true",
             "            break",
             "        } catch {",
+            "            $rollbackFailed = $false",
             "            for ($i = $placed.Count - 1; $i -ge 0; $i--) {",
             "                $name = $placed[$i]",
             "                $dest = Join-Path $installDir $name",
             "                $stageDest = Join-Path $stagedPath $name",
-            "                if (Test-Path -LiteralPath $dest) {",
-            "                    Move-Item -LiteralPath $dest -Destination $stageDest -Force -ErrorAction SilentlyContinue",
-            "                }",
+            "                try {",
+            "                    Move-Item -LiteralPath $dest -Destination $stageDest -Force -ErrorAction Stop",
+            "                } catch { $rollbackFailed = $true }",
             "            }",
             "            for ($i = $backedUp.Count - 1; $i -ge 0; $i--) {",
             "                $name = $backedUp[$i]",
             "                $bakDest = Join-Path $backupDir $name",
             "                $dest = Join-Path $installDir $name",
-            "                if ((Test-Path -LiteralPath $bakDest) -and -not (Test-Path -LiteralPath $dest)) {",
-            "                    Move-Item -LiteralPath $bakDest -Destination $dest -Force -ErrorAction SilentlyContinue",
-            "                }",
+            "                try {",
+            "                    if (Test-Path -LiteralPath $dest) { throw 'Destination still occupied.' }",
+            "                    Move-Item -LiteralPath $bakDest -Destination $dest -Force -ErrorAction Stop",
+            "                } catch { $rollbackFailed = $true }",
+            "            }",
+            "            if ($rollbackFailed -or (Get-ChildItem -LiteralPath $backupDir -Force)) {",
+            "                throw \"Update rollback incomplete. Restore remaining files from $backupDir before retrying.\"",
             "            }",
             "            if ($attempt -eq 14) { throw }",
             "            Start-Sleep -Milliseconds 400",
@@ -862,6 +890,8 @@ def cleanup_old_update_artifacts(install_dir: Path | None = None) -> int:
                 f"{SINGLE_EXE_ASSET_NAME.lower()}.bak",
                 f"{SINGLE_EXE_ASSET_NAME.lower()}.new",
             } and entry.is_file():
+                if lower.endswith(".bak") and not entry.with_suffix("").is_file():
+                    continue  # The original executable still needs recovery.
                 entry.unlink(missing_ok=True)
                 removed += 1
             elif lower.endswith(".part") and (
@@ -869,7 +899,11 @@ def cleanup_old_update_artifacts(install_dir: Path | None = None) -> int:
             ) and entry.is_file():
                 entry.unlink(missing_ok=True)
                 removed += 1
-            elif (lower.startswith(".update-staging-") or lower.startswith(".update-backup-")) and entry.is_dir():
+            elif lower.startswith(".update-backup-") and entry.is_dir():
+                # A nonempty backup may hold the last copy after failed rollback.
+                entry.rmdir()
+                removed += 1
+            elif lower.startswith(".update-staging-") and entry.is_dir():
                 shutil.rmtree(entry, ignore_errors=True)
                 if not entry.exists():
                     removed += 1
@@ -907,7 +941,6 @@ class SelfUpdater:
         self._thread: threading.Thread | None = None
         self._shutdown_timer: threading.Timer | None = None
         self._closing = False
-        self._part_path: Path | None = None
         self._staged: dict[str, Any] | None = None
         self._state = self._initial_state()
 
@@ -934,7 +967,9 @@ class SelfUpdater:
         with self._lock:
             if self._closing:
                 raise SelfUpdateError("The app is closing.", code="UPDATER_STOPPED", status=503, retryable=True)
-            if self._state["running"] or self._state["phase"] == "applying":
+            # The worker owns the shared download and staging names until its
+            # finally block finishes, even after a timed-out cancellation.
+            if self._thread is not None or self._state["phase"] == "applying":
                 return dict(self._state)
             info = self._install_detector()
             if not info.get("can_self_update"):
@@ -959,20 +994,31 @@ class SelfUpdater:
                 daemon=True,
             )
             self._thread = thread
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError as error:
+                self._thread = None
+                message = "Could not start the update worker."
+                self._state.update(running=False, phase="error", message=message, error=message)
+                raise SelfUpdateError(message, code="UPDATE_START_FAILED") from error
             return dict(self._state)
 
     def cancel(self) -> dict[str, Any]:
         with self._lock:
             if self._state["phase"] == "applying":
                 return dict(self._state)
-            self._cancel.set()
+            # Each run's event also serves as its unique generation token.
+            cancel = self._cancel
+            cancel.set()
             thread = self._thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=2.0)
         with self._lock:
-            if self._state["phase"] != "applying":
-                self._cleanup_part_locked()
+            if self._cancel is not cancel or self._state["phase"] == "applying":
+                return dict(self._state)
+            if self._thread is not None:
+                self._state["message"] = "Cancelling update download..."
+            else:
                 self._cleanup_staged_locked(keep_if_applying=False)
                 self._state.update({
                     "running": False,
@@ -1098,7 +1144,6 @@ class SelfUpdater:
             thread.join(timeout=max(0.0, float(timeout)))
             joined = not thread.is_alive()
         with self._lock:
-            self._cleanup_part_locked()
             self._cleanup_staged_locked(keep_if_applying=True)
         return joined
 
@@ -1113,15 +1158,6 @@ class SelfUpdater:
             "error": "Staged update could not be verified.",
             "message": "Staged update could not be verified.",
         })
-
-    def _cleanup_part_locked(self) -> None:
-        part = self._part_path
-        self._part_path = None
-        if part is not None:
-            try:
-                part.unlink(missing_ok=True)
-            except OSError:
-                pass
 
     def _cleanup_staged_locked(self, *, keep_if_applying: bool) -> None:
         if keep_if_applying and self._state.get("phase") == "applying":
@@ -1159,7 +1195,7 @@ class SelfUpdater:
                 headers={"User-Agent": self._user_agent, "Accept": "*/*"},
                 cancel=cancel,
             )
-        except MediaError as error:
+        except (MediaError, http.client.HTTPException, OSError) as error:
             if getattr(error, "code", "") == "MEDIA_CANCELLED" or cancel.is_set():
                 raise UpdateCancelled("Update download cancelled.") from error
             raise SelfUpdateError("Could not download release checksums.", code="CHECKSUM_DOWNLOAD_FAILED") from error
@@ -1181,7 +1217,7 @@ class SelfUpdater:
                 chunks.append(chunk)
         except UpdateCancelled:
             raise
-        except (MediaError, OSError) as error:
+        except (MediaError, http.client.HTTPException, OSError) as error:
             if cancel.is_set():
                 raise UpdateCancelled("Update download cancelled.") from error
             raise SelfUpdateError("Could not read SHA256SUMS.txt.", code="CHECKSUM_DOWNLOAD_FAILED") from error
@@ -1190,13 +1226,15 @@ class SelfUpdater:
         return b"".join(chunks)
 
     def _run_download(self, cancel: threading.Event, info: dict[str, Any]) -> None:
-        install_mode = info["install_mode"]
-        install_dir: Path = info["install_dir"]
-        target_exe: Path = info["executable"]
         part_path: Path | None = None
         staging_dir: Path | None = None
+        staged = None
+        message = "Automatic update failed."
 
         try:
+            install_mode = info["install_mode"]
+            install_dir: Path = info["install_dir"]
+            target_exe: Path = info["executable"]
             release = check_latest_release(
                 self._current_version,
                 user_agent=self._user_agent,
@@ -1236,8 +1274,6 @@ class SelfUpdater:
                 raise UpdateCancelled("Update download cancelled.")
 
             part_path = install_dir / f"{asset_name}.part"
-            with self._lock:
-                self._part_path = part_path
             part_path.unlink(missing_ok=True)
 
             total_bytes = int(declared_size) if isinstance(declared_size, int) and declared_size > 0 else 0
@@ -1264,7 +1300,7 @@ class SelfUpdater:
                     headers={"User-Agent": self._user_agent, "Accept": "application/octet-stream"},
                     cancel=cancel,
                 )
-            except MediaError as error:
+            except (MediaError, http.client.HTTPException, OSError) as error:
                 if getattr(error, "code", "") == "MEDIA_CANCELLED" or cancel.is_set():
                     raise UpdateCancelled("Update download cancelled.") from error
                 raise SelfUpdateError("Could not start the update download.", code="DOWNLOAD_FAILED") from error
@@ -1302,7 +1338,7 @@ class SelfUpdater:
                     os.fsync(output.fileno())
             except UpdateCancelled:
                 raise
-            except (MediaError, OSError) as error:
+            except (MediaError, http.client.HTTPException, OSError) as error:
                 if cancel.is_set():
                     raise UpdateCancelled("Update download cancelled.") from error
                 raise SelfUpdateError("Update download failed before completing.", code="DOWNLOAD_FAILED") from error
@@ -1335,68 +1371,52 @@ class SelfUpdater:
                 staged_path = install_dir / f"{SINGLE_EXE_ASSET_NAME}.new"
                 os.replace(part_path, staged_path)
                 part_path = None
-                with self._lock:
-                    self._part_path = None
+                staging_dir = staged_path
             else:
                 self._update_state(phase="extracting", message=f"Extracting v{version}...")
                 staging_dir = install_dir / f".update-staging-{version}"
-                staged_path = _inspect_and_extract_portable_zip(part_path, staging_dir, cancel=cancel)
+                try:
+                    staged_path = _inspect_and_extract_portable_zip(part_path, staging_dir, cancel=cancel)
+                except (zipfile.BadZipFile, zlib.error, EOFError, OSError) as error:
+                    raise SelfUpdateError("Could not extract the update ZIP.", code="INVALID_ZIP") from error
                 part_path.unlink(missing_ok=True)
                 part_path = None
-                with self._lock:
-                    self._part_path = None
 
-            if cancel.is_set():
-                raise UpdateCancelled("Update download cancelled.")
-
-            with self._lock:
-                self._staged = {
-                    "install_mode": install_mode,
-                    "install_dir": install_dir,
-                    "target_exe": target_exe,
-                    "staged_path": staged_path,
-                    "expected_sha256": expected_sha256,
-                    "version": version,
-                    "asset_name": asset_name,
-                }
-                self._state.update({
-                    "running": False,
-                    "phase": "ready",
-                    "ready": True,
-                    "version": version,
-                    "asset_name": asset_name,
-                    "downloaded_bytes": downloaded,
-                    "total_bytes": max(total_bytes, downloaded),
-                    "progress": 1.0,
-                    "message": f"v{version} is verified and ready. Your favorites and data folder stay untouched.",
-                    "error": None,
-                })
+            staged = {
+                "install_mode": install_mode,
+                "install_dir": install_dir,
+                "target_exe": target_exe,
+                "staged_path": staged_path,
+                "expected_sha256": expected_sha256,
+                "version": version,
+                "asset_name": asset_name,
+            }
         except UpdateCancelled:
-            self._cleanup_local_paths(part_path, staging_dir)
-            with self._lock:
-                self._part_path = None
-                self._cleanup_staged_locked(keep_if_applying=False)
-                self._state.update({
-                    "running": False,
-                    "phase": "cancelled",
-                    "ready": False,
-                    "progress": 0.0,
-                    "message": "Update download cancelled.",
-                    "error": None,
-                })
-        except (SelfUpdateError, UpdateCheckError, MediaError, OSError) as error:
-            self._cleanup_local_paths(part_path, staging_dir)
+            cancel.set()
+        except (SelfUpdateError, UpdateCheckError, MediaError, http.client.HTTPException, OSError) as error:
             message = safe_message(str(error)) or "Automatic update failed."
+        except Exception:
+            # Don't expose arbitrary library exception text to the UI.
+            message = "Automatic update failed unexpectedly."
+        finally:
+            if staged is None:
+                self._cleanup_local_paths(part_path, staging_dir)
             with self._lock:
-                self._part_path = None
-                self._cleanup_staged_locked(keep_if_applying=False)
-                self._state.update({
-                    "running": False,
-                    "phase": "error",
-                    "ready": False,
-                    "message": message,
-                    "error": message,
-                })
+                self._thread = None
+                self._state["running"] = False
+                if cancel.is_set():
+                    if staged is not None:
+                        self._cleanup_local_paths(None, staging_dir)
+                    self._state.update(phase="cancelled", ready=False, progress=0.0,
+                                       message="Update download cancelled.", error=None)
+                elif staged is None:
+                    self._state.update(phase="error", ready=False, message=message, error=message)
+                else:
+                    self._staged = staged
+                    self._state.update(
+                        phase="ready", ready=True, error=None,
+                        message=f"v{version} is verified and ready. Your favorites and data folder stay untouched.",
+                    )
 
     @staticmethod
     def _cleanup_local_paths(part_path: Path | None, staging_dir: Path | None) -> None:
@@ -1407,7 +1427,9 @@ class SelfUpdater:
                 pass
         if staging_dir is not None:
             try:
-                if staging_dir.exists():
+                if staging_dir.is_file():
+                    staging_dir.unlink(missing_ok=True)
+                elif staging_dir.exists():
                     shutil.rmtree(staging_dir, ignore_errors=True)
             except OSError:
                 pass

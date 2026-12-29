@@ -16,7 +16,7 @@ function rewriteForProxy(url) {
 }
 
 const DEFAULT_HEADERS = {
-  'User-Agent': 'WorldMediaWindows/0.3.1',
+  'User-Agent': 'WorldMediaWindows/0.3.2',
   Accept: 'application/json, text/plain, */*',
 };
 

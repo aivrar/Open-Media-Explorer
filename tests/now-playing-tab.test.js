@@ -1449,8 +1449,9 @@ test('a playing station: large picture, name, category, song with star and Copy,
   assert.equal(parts.title.tagName, 'H2');
   assert.equal(parts.title.textContent, 'Jazz FM');
   assert.equal(parts.kind.textContent, 'Radio station');
-  assert.equal(parts.category.textContent, 'Category: Evening');
-  assert.equal(parts.category.hidden, false);
+  assert.equal(parts.listBtn.textContent, 'Categories: Evening');
+  assert.equal(parts.category.textContent, '');
+  assert.equal(parts.category.hidden, true);
   assert.equal(parts.fav.getAttribute('aria-pressed'), 'true');
   assert.equal(parts.fav.getAttribute('aria-label'), NOW_PLAYING_TEXT.removeFavorite);
   assert.equal(parts.artInitials.textContent, 'JF');
@@ -1781,6 +1782,22 @@ test('what the star treats as not a song is shown but never announced', () => {
   assert.equal(announceable('A - B', null), false);
 });
 
+test('local favorite clicks check membership inside the Computer star queue', () => {
+  const item = makeComputerItem({ id: 'queued', kind: 'audio', title: 'Queued' });
+  const pending = [];
+  const h = harness({ item, extra: { withComputerStars: change => pending.push(change) } });
+  const { fav } = h.view.parts;
+  fav.click();
+  fav.click();
+  assert.equal(pending.length, 2);
+  assert.equal(h.state.favorites.has(item.id), false);
+  pending.shift()();
+  assert.equal(h.state.favorites.has(item.id), true);
+  pending.shift()();
+  assert.equal(h.state.favorites.has(item.id), false);
+  h.view.destroy();
+});
+
 test('the favorite star and the category follow changes made anywhere', () => {
   let group = '';
   const groups = { groupOf: () => group, nameOf: (id) => (id === 'g2' ? 'Late' : '') };
@@ -1794,7 +1811,8 @@ test('the favorite star and the category follow changes made anywhere', () => {
   assert.equal(category.hidden, true);
   group = 'g2';
   h.bus.emit(FAVORITE_GROUPS_EVENT, {});
-  assert.equal(category.textContent, 'Category: Late');
+  assert.equal(h.view.parts.listBtn.textContent, 'Categories: Late');
+  assert.equal(category.hidden, true);
   h.state.favorites.delete(RADIO.id); // removed in the Library
   h.bus.emit('favorites-change');
   assert.equal(fav.getAttribute('aria-pressed'), 'false');
@@ -3072,7 +3090,7 @@ test('Artwork overlay passes input through and motion decoration respects system
   const css = await read('src/styles/now-playing.css');
   const options = await read('src/styles/now-playing-options.css');
   assert.match(css, /\.np-art-fx-canvas \{[^}]*pointer-events: none;/);
-  assert.match(css, /prefers-reduced-motion: no-preference[^{}]*\{\s*\.np-layout\[data-art-bleed='on'\] \.np-title/);
+  assert.match(css, /prefers-reduced-motion: no-preference[^{}]*\{\s*\.np-layout\[data-art-fx-glitch='true'\] \.np-title/);
   assert.doesNotMatch(options, /animation: np-art-bounce/);
   assert.match(options, /\.np-options :focus-visible/);
 });

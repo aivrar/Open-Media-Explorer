@@ -51,6 +51,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
@@ -397,7 +398,7 @@ class StationImages:
     def __init__(self, state_root: Path) -> None:
         self.state_root = Path(state_root)
         self.folder = self.state_root / FOLDER_NAME
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._scan: Scan | None = None
         # (file name, size, mtime_ns) -> content type, or "!" + ignore reason.
         self._checked: dict[tuple[str, int, int], str] = {}
@@ -946,6 +947,34 @@ class StationImages:
         return {
             "file": shown_name(filename), "key": key, "id": picture_id(key), "replaced": bool(existing),
         }
+
+    @contextmanager
+    def import_batch(self):
+        """Keep new ID-based pictures only if the whole pack commits."""
+        created = []
+
+        def save(title, data, *, station_id):
+            result = self.save(title, data, station_id=station_id)
+            # ID-based filenames are fixed ASCII strings, never abbreviated.
+            path = self.folder / result["file"]
+            created.append((path, path.lstat()))
+
+        with self._lock:
+            try:
+                yield save
+            except BaseException:
+                self._scan = None
+                folder = self._folder_info() if created else None
+                if folder is not None:
+                    for path, original in reversed(created):
+                        try:
+                            if os.path.samestat(original, path.lstat()):
+                                self._unlink(folder, path.name)
+                        except (OSError, ApiError):
+                            # A locked picture must not strand the rest of the
+                            # batch or hide the error that triggered rollback.
+                            pass
+                raise
 
     def _removable(self, picture: Picture) -> list[str]:
         """The files that make up `picture`: every ordinary file directly in

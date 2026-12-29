@@ -17,6 +17,7 @@ from worldmedia_computer_art import _stderr_reader
 from worldmedia_computer_convert import _stream
 from worldmedia_computer_probe import _FORMATS, _gain_in_range, _peak_in_range
 from worldmedia_computer_video import _launch
+from worldmedia_ffmpeg import ffmpeg_lease
 from worldmedia_security import ApiError
 
 
@@ -180,6 +181,7 @@ class ComputerLoudness:
                 if self._running is None:
                     return
 
+    @ffmpeg_lease()
     def _measure(self, entry, source, current, publish, job) -> dict:
         cancel = job.cancel
         self.check_open()

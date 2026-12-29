@@ -61,7 +61,8 @@ export function createVideoDock(ctx) {
           || Math.abs(Number(event.deltaX) || 0) > Math.abs(event.deltaY)
           || event.target?.closest?.('.picture-panel, [role="menu"], [popover], select')) return;
       event.preventDefault();
-      adjustVolume(volumeWheelDelta(wheelPool, event) / VOLUME_WHEEL_STEP);
+      const delta = volumeWheelDelta(wheelPool, event);
+      if (delta) adjustVolume(delta / VOLUME_WHEEL_STEP);
     }
     function onNativeWheel(steps) {
       if ($('app')?.classList.contains('is-mpv')) adjustVolume(steps);

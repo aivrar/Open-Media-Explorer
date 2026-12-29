@@ -17,9 +17,10 @@ import subprocess
 import tempfile
 import threading
 import time
+import weakref
 from collections import Counter, OrderedDict
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from fractions import Fraction
@@ -32,6 +33,7 @@ from worldmedia_computer_library import (
     MAX_VIDEO_DURATION, MIN_VIDEO_BIT_RATE, TOO_SHORT, _PROBE_SLOTS, _is_reparse, _ordinary_path, mpeg_duration_needs_sample, usable_video_duration,
 )
 from worldmedia_computer_probe import _FORMATS, ProbeError, _default_stream, run_ffprobe
+from worldmedia_ffmpeg import ffmpeg_lease
 from worldmedia_runtime import _atomic_write_json
 from worldmedia_security import ApiError
 
@@ -161,6 +163,7 @@ class Movie:
     audio_id: str | None = None
     video_delay: float = 0
     reliable_seek: bool = False
+    _prepared_tools: ExitStack | None = field(default=None, init=False, repr=False, compare=False)
 
 
 def _stream_end(stream, origin):
@@ -187,6 +190,7 @@ def _number(value, default=0.0):
         return default
 
 
+@ffmpeg_lease()
 def _packet_sample(probe, source, start, end, track, interval, deadline, cancelled, *, require_success=False):
     """ffprobe has no EOF-relative seek. Expose only the chosen byte range."""
     if cancelled():
@@ -389,6 +393,7 @@ def _read_timeline(lines, frame):
             return Timeline(duration, tuple(anchors), piece + 1)
 
 
+@ffmpeg_lease()
 def _probe_timeline(probe, source, track, frame, cancel):
     args = [probe, "-v", "error", "-protocol_whitelist", "file", "-f", "mpeg",
             "-skip_estimate_duration_from_pts", "1", "-select_streams", track,
@@ -1136,6 +1141,7 @@ def _launch(args, cwd=None, *, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
     return launch(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, creationflags=flags)
 
 
+@ffmpeg_lease()
 def _run_ffmpeg(args, *, timeout, cancelled, cwd=None):
     with _launch(args, cwd, stderr=subprocess.DEVNULL) as process:
         deadline = time.monotonic() + timeout
@@ -1152,6 +1158,7 @@ def _run_ffmpeg(args, *, timeout, cancelled, cwd=None):
             process.communicate()
 
 
+@ffmpeg_lease()
 def _output(args):
     with _launch(args, stdout=subprocess.PIPE) as process:
         try:
@@ -1227,6 +1234,7 @@ class Session:
     current: Callable[[], bool]
     lease: object
     last_request: float
+    tool_lease: ExitStack = field(default_factory=ExitStack)
     highest: int = -1
     failures: int = 0
     failed_at: int | None = None
@@ -1372,6 +1380,7 @@ class Run:
     output: _SegmentOutput | None = None
     tail: bytearray = field(default_factory=bytearray)
     reader: threading.Thread | None = None
+    tool_lease: ExitStack = field(default_factory=ExitStack)
 
     @property
     def needs_start_retry(self):
@@ -1402,6 +1411,10 @@ class ComputerVideo:
         self.condition = threading.Condition()
         self.closed = threading.Event()
         self.sessions = {}
+        # A movie or an in-flight register() keeps its lease alive until
+        # session handoff. Shutdown can revoke either without retaining movies.
+        self._pending_tools = weakref.WeakSet()
+        self._active_tool_calls = 0
         self.seek_generation = 0
         self.probes = set()
         self.probe_slot = threading.BoundedSemaphore(1)
@@ -1424,6 +1437,7 @@ class ComputerVideo:
             raise OSError("Expected a regular cache directory")
 
     def prepare(self, source, current, audio, cancel, *, probe_data=None):
+        """Reserve FFmpeg until register() or release_prepared()."""
         with self.condition:
             if self.closed.is_set():
                 raise ApiError(*_EXPIRED)
@@ -1433,15 +1447,40 @@ class ComputerVideo:
         try:
             while not cancel.is_set():
                 if self.probe_slot.acquire(timeout=.1):
-                    try:
-                        return self._prepare(source, current, audio, cancel, probe_data)
-                    finally:
-                        self.probe_slot.release()
-            raise ConnectionAbortedError()
+                    break
+            else:
+                raise ConnectionAbortedError()
+            try:
+                with ExitStack() as tools:
+                    tools.enter_context(ffmpeg_lease())
+                    movie = self._prepare(source, current, audio, cancel, probe_data)
+                    with self.condition:
+                        if self.closed.is_set():
+                            raise ApiError(*_EXPIRED)
+                        movie._prepared_tools = tools.pop_all()
+                        self._pending_tools.add(movie._prepared_tools)
+                    return movie
+            finally:
+                self.probe_slot.release()
         finally:
             with self.condition:
                 self.probes.discard(cancel)
                 self.condition.notify_all()
+
+    @contextmanager
+    def _tool_call(self):
+        """Track calls that can hold a lease outside the worker lock."""
+        with self.condition:
+            if self.closed.is_set():
+                raise ApiError(*_EXPIRED)
+            self._active_tool_calls += 1
+        try:
+            yield
+        finally:
+            with self.condition:
+                self._active_tool_calls -= 1
+                if self.closed.is_set():
+                    self.condition.notify_all()
 
     def read_probe(self, source, cancel, *, executable=None):
         executable = executable or self.ffmpeg()
@@ -1461,7 +1500,8 @@ class ComputerVideo:
         while not cancel.is_set():
             if _PROBE_SLOTS.acquire(timeout=.05):
                 try:
-                    data = None if cancel.is_set() else self.probe(str(probe), source, cancel)
+                    with self._tool_call():
+                        data = None if cancel.is_set() else self.probe(str(probe), source, cancel)
                     if data is not None and cache_key is not None and _index_key(source) == fingerprint:
                         with self._probe_lock:
                             self._probe_cache[cache_key] = copy.deepcopy(data)
@@ -1571,18 +1611,56 @@ class ComputerVideo:
                 continue
             session.donor_segments.add(i)
 
+    def _take_prepared_tools(self, movie):
+        tools = movie._prepared_tools
+        if tools is None or tools not in self._pending_tools:
+            return None
+        movie._prepared_tools = None
+        return tools
+
+    def _release_pending_tools(self, tools):
+        if tools is not None and tools in self._pending_tools:
+            self._pending_tools.remove(tools)
+            tools.close()
+
+    def release_prepared(self, movie):
+        """Abandon a preparation that did not reach registration."""
+        with self.condition:
+            self._release_pending_tools(self._take_prepared_tools(movie))
+
     def register(self, token, movie, current, lease):
-        self._check_space()
-        fingerprint = _index_key(movie.source)
         with self.condition:
             if self.closed.is_set():
                 raise ApiError(*_EXPIRED)
-            session = Session(movie, self.cache / token, current, lease, self.clock(), fingerprint=fingerprint)
-            self._inherit_donor_segments(session)
-            self.sessions[token] = session
-            if self.worker is None:
-                self.worker = threading.Thread(target=self._watch, name="computer-video", daemon=True)
-                self.worker.start()
+            prepared = self._take_prepared_tools(movie)
+            tools = prepared or ExitStack()
+            if prepared is None:
+                tools.enter_context(ffmpeg_lease())
+                self._pending_tools.add(tools)
+        try:
+            # Direct callers may have selected this path before removal.
+            if prepared is None and not Path(movie.executable).is_file():
+                raise ApiError(*_NO_FFMPEG)
+            self._check_space()
+            fingerprint = _index_key(movie.source)
+            with self.condition:
+                if self.closed.is_set():
+                    raise ApiError(*_EXPIRED)
+                if token in self.sessions:
+                    self._discard(token)
+                session = Session(movie, self.cache / token, current, lease, self.clock(), fingerprint=fingerprint)
+                self._inherit_donor_segments(session)
+                if self.worker is None:
+                    worker = threading.Thread(target=self._watch, name="computer-video", daemon=True)
+                    worker.start()
+                    self.worker = worker
+                # Keep the same lease even between encoder runs, until discard.
+                session.tool_lease = tools
+                self.sessions[token] = session
+                self._pending_tools.remove(tools)
+        finally:
+            with self.condition:
+                self._release_pending_tools(tools)
 
     def _remove_directory(self, directory):
         try:
@@ -1604,6 +1682,7 @@ class ComputerVideo:
                 except ProcessLookupError:
                     pass
             process.wait()
+            self.run.tool_lease.close()
             if self.run.output:
                 self.run.output.close()
             if self.run.reader:
@@ -1617,15 +1696,19 @@ class ComputerVideo:
     def _discard(self, token):
         session = self.sessions.pop(token, None)
         if session:
-            if self.run and self.run.session is session:
-                self._stop()
-            self._remove_directory(session.directory)
+            try:
+                if self.run and self.run.session is session:
+                    self._stop()
+                self._remove_directory(session.directory)
+            finally:
+                session.tool_lease.close()
         self.condition.notify_all()
 
     def discard(self, token):
         with self.condition:
             self._discard(token)
 
+    @ffmpeg_lease()
     def _start(self, token, session, n, deadline, client_gone):
         self.seek_generation += 1
         generation = self.seek_generation
@@ -1687,6 +1770,7 @@ class ComputerVideo:
             session.retry_at = None
         confirm_start = not retry and not movie.reliable_seek and n + 1 < segment_count(movie.duration)
         self.run = Run(session, process, encoder, n, self.clock() + 5, n, retry, confirm_start)
+        self.run.tool_lease.enter_context(ffmpeg_lease())
         if getattr(process, "stdout", None):
             try:
                 self.run.output = _SegmentOutput(process, work, self.condition)
@@ -1997,8 +2081,9 @@ class ComputerVideo:
                 self.condition.wait(min(.1, remaining))
                 continue
             if n in s.donor_segments and not (run and run.session is s and run.next_segment <= n <= run.next_segment + 3):
-                if self._remux_donor(token, s, n, sequence, deadline, client_gone):
-                    continue
+                with self._tool_call():
+                    if self._remux_donor(token, s, n, sequence, deadline, client_gone):
+                        continue
             if attempted and attempted is run and run.needs_start_retry and remaining <= SEGMENT_WAIT / 2:
                 self._stop()
                 self._retry_from_start(attempted, "seek timeout")
@@ -2036,7 +2121,8 @@ class ComputerVideo:
                 s.blocked_at = None
                 s.blocked_size = 0
                 s.last_seek = sequence
-                attempted = self._start(token, s, start, deadline, client_gone)
+                with self._tool_call():
+                    attempted = self._start(token, s, start, deadline, client_gone)
                 if attempted is None:
                     if s.failures >= 3:
                         raise ApiError(*_FAILED)
@@ -2091,11 +2177,15 @@ class ComputerVideo:
         with self.condition:
             for cancel in self.probes:
                 cancel.set()
+            for tools in list(self._pending_tools):
+                tools.close()
+            self._pending_tools.clear()
             for token in list(self.sessions):
                 self._discard(token)
             worker, validator = self.worker, self.validator
             self.condition.notify_all()
-            drained = self.condition.wait_for(lambda: not self.probes, max(0, deadline - time.monotonic()))
+            drained = self.condition.wait_for(lambda: not self.probes and not self._active_tool_calls,
+                                              max(0, deadline - time.monotonic()))
         if worker:
             worker.join(max(0, deadline - time.monotonic()))
         if validator:
