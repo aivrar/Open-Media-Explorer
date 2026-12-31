@@ -37,6 +37,8 @@ const DEFAULT_STATE = Object.freeze({
   eq_reason: '',
   adblock: true,
   blocked_count: 0,
+  filter_list_count: 0,
+  active_rule_count: 0,
   browser_pid: 0,
   loopback_available: false,
   loopback_active: false,
@@ -58,6 +60,7 @@ let tabOpen = false;
 let pollTimer = 0;
 let pollPromise = null;
 let stateSeq = 0;
+let filterSeq = 0;
 let boundsWrite = Promise.resolve();
 let flipWrite = null;
 let confirmedFlip = false;
@@ -670,6 +673,20 @@ export function seekBrowserMedia(seconds, { immediate = false } = {}, requestImp
     seekSyncTimer = 0;
     flushBrowserSeek();
   }, SEEK_SYNC_DELAY_MS);
+}
+
+export async function browserFilters(action = '', body = {}, requestImpl = controlRequest) {
+  const path = '/api/v1/browser/filters';
+  const seq = ++filterSeq;
+  const data = action ? await requestImpl(`${path}/${action}`, { method: 'POST', body }) : await requestImpl(path);
+  // A GET from a closed panel can finish after a newer panel's save.
+  if (seq !== filterSeq) return data;
+  stateSeq += 1;
+  updateState({
+    filter_list_count: data.lists.length,
+    active_rule_count: data.totals.network_rules + data.totals.cosmetic_rules,
+  });
+  return data;
 }
 
 export async function fetchBrowserBookmarks(requestImpl = controlRequest) {

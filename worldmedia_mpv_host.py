@@ -1056,7 +1056,8 @@ class MpvVideoHost:
         self._forward_wheel(sender, delta)
 
     def _forward_wheel(self, panel, delta: int) -> None:
-        if self._closing or self._disposed or panel != self._panel:
+        # A child IPC event can reach the UI after the dock was hidden.
+        if self._closing or self._disposed or not self._visible or panel != self._panel:
             return
         # Accumulate fractional notches from high-resolution wheels.
         total = self._wheel_remainder + max(-1200, min(1200, delta))
@@ -1306,9 +1307,10 @@ class MpvVideoHost:
         with self._lock:
             if self._closing or not self._accept_updates:
                 return
-            # Discard partial notches when switching between dock and
-            # fullscreen. Changes to the HUD cutout alone keep the same size.
-            if self._last_css is None or self._last_css[2:4] != (width, height):
+            # A mode switch can move the dock without resizing it. HUD-only
+            # updates should preserve partial wheel notches.
+            previous = self._last_css
+            if previous is None or previous[:4] != (left, top, width, height) or previous[5] != visible:
                 self._wheel_remainder = 0
             self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h,
                               controls_w, controls_h, corner_radius)

@@ -61,6 +61,8 @@ function wheelNotches(event, dy, touchpad) {
   if (ticks && Number.isInteger(ticks)) return ticks;
   if (event.deltaMode === 1) return -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 3));
   if (event.deltaMode === 2) return -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy)));
+  // Some hosts expose Windows wheel units without the legacy wheelDeltaY.
+  if (!event.wheelDeltaY && dy % 120 === 0) return -dy / 120;
   if (!event.wheelDeltaY && dy % WHEEL_NOTCH_PX === 0) return -dy / WHEEL_NOTCH_PX;
   return 0;
 }

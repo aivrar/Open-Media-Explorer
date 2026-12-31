@@ -21,6 +21,7 @@ import {
 } from '../lib/favorite-groups.js';
 import {
   browserAction,
+  browserFilters,
   syncBrowserFullscreenMode,
   canonicalWebUrl,
   fetchBrowserBookmarks,
@@ -46,6 +47,7 @@ import { createBrowserDashboard } from './browser-dashboard.js';
 
 let activeCleanup = null;
 let activeShowHome = null;
+let pendingFilterChange = null;
 let preferHomeView = true;
 const NEW_GROUP_VALUE = '__new__';
 
@@ -148,13 +150,193 @@ function isUrlFavorited(url) {
   return getState().favorites.some((item) => isWebBookmarkItem(item) && normalizeUrlKey(webItemUrl(item)) === key);
 }
 
+const SHIELD_HINT = 'Click to toggle Shield \u00b7 Right-click for ABP filter lists';
+
+function shieldTooltip({ filter_list_count: lists = 0, active_rule_count: rules = 0 }) {
+  if (!lists && !rules) return SHIELD_HINT;
+  return `${SHIELD_HINT}\n${lists} ${lists === 1 ? 'list' : 'lists'} \u00b7 ${rules.toLocaleString()} active rules`;
+}
+
+function ruleCounts({ network_rules, cosmetic_rules, ignored_rules }) {
+  const ignored = ignored_rules ? ` \u00b7 ${ignored_rules.toLocaleString()} ignored` : '';
+  return `${network_rules.toLocaleString()} network \u00b7 ${cosmetic_rules.toLocaleString()} cosmetic${ignored}`;
+}
+
+async function readFilterFile(file) {
+  if (file.size > 5 * 1024 * 1024) throw new Error('Filter lists cannot exceed 5 MiB.');
+  try {
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    return { title: file.name, content };
+  } catch (_) {
+    throw new Error('Choose a UTF-8 plain text filter file.');
+  }
+}
+
+function renderShieldFilters(panel, initial, current) {
+  panel.innerHTML = `
+    <div class="browser-filters">
+      <div class="browser-filter-summary">
+        <div><h4>Active ABP rules</h4><span data-filter="counts"></span></div>
+        <label class="browser-check-row"><input type="checkbox" data-filter="builtin">Built-in ad &amp; tracker list</label>
+      </div>
+      <form data-filter="add">
+        <label for="browser-filter-url">Add public ABP list URL</label>
+        <div class="browser-filter-actions">
+          <input class="browser-inline-input" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+            id="browser-filter-url" data-filter="url" placeholder="https://example.org/filters.txt"
+            aria-describedby="browser-filter-hint" required>
+          <button type="submit" class="btn btn-primary">Add list</button>
+          <button type="button" class="btn" data-filter="import">Import .txt file</button>
+          <input type="file" data-filter="file" aria-label="Filter file" accept=".txt,.list,text/plain" hidden>
+        </div>
+        <small id="browser-filter-hint">Use a direct link, a GitHub file link or FutaGuard/LowTechFilter. Up to 5 MiB per list.</small>
+      </form>
+      <section>
+        <h4>Quick-add starter lists</h4>
+        <div class="browser-filter-actions" data-filter="presets"></div>
+      </section>
+      <section>
+        <div class="browser-filter-actions">
+          <h4>Subscribed lists</h4>
+          <button type="button" class="btn" data-filter="all">Update all lists</button>
+        </div>
+        <div data-filter="lists"></div>
+      </section>
+      <section>
+        <label for="browser-filter-custom">Custom ABP rules</label>
+        <textarea id="browser-filter-custom" data-filter="custom" rows="5" spellcheck="false" autocapitalize="off"
+          placeholder="||ads.example.com^&#10;@@||allowed.example.com^&#10;example.com##.ad-slot"></textarea>
+        <div class="browser-filter-actions">
+          <small>One rule per line, up to 64 KiB.</small>
+          <button type="button" class="btn btn-primary" data-filter="save">Save rules</button>
+        </div>
+      </section>
+      <div class="browser-save-feedback" id="browser-filter-feedback" data-filter="feedback" role="status"></div>
+    </div>
+  `;
+  const field = name => panel.querySelector(`[data-filter="${name}"]`);
+  const url = field('url');
+  const file = field('file');
+  const custom = field('custom');
+  const feedback = field('feedback');
+  const builtin = field('builtin');
+  let data = initial;
+  let busy = false;
+
+  // Keep both editors mounted across list operations, including failed downloads.
+  function paint() {
+    field('counts').textContent = ruleCounts(data.totals);
+    builtin.checked = data.builtin_enabled;
+    field('all').disabled = !data.lists.some(item => item.enabled && item.url);
+    field('presets').innerHTML = data.presets.map(preset => {
+      const added = data.lists.some(item => item.url === preset.url);
+      return `<button class="btn" type="button" data-preset="${esc(preset.id)}" title="${esc(preset.url)}"
+        ${added ? 'disabled' : ''}>${esc(preset.title)}${added ? ' \u00b7 Added' : ''}</button>`;
+    }).join('');
+    field('lists').innerHTML = data.lists.map(item => {
+      const title = esc(item.title);
+      const id = esc(item.id);
+      const updated = item.updated_at ? new Date(item.updated_at).toLocaleString() : '';
+      const summary = item.missing ? (item.url ? 'Refresh to download this list.' : 'File missing. Import it again.')
+        : `${ruleCounts(item)} \u00b7 Updated ${updated}`;
+      return `<div class="browser-filter-row">
+        <div>
+          <label class="browser-check-row"><input type="checkbox" data-toggle="${id}" ${item.enabled ? 'checked' : ''}>
+            <strong>${title}</strong></label>
+          <small>${esc(item.url || 'Local file')}</small><small>${esc(summary)}</small>
+        </div>
+        <div class="browser-filter-actions">
+          ${item.url ? `<button class="btn" type="button" data-refresh="${id}" aria-label="Refresh ${title}">Refresh</button>` : ''}
+          <button class="btn" type="button" data-remove="${id}" aria-label="Remove ${title}">Remove</button>
+        </div>
+      </div>`;
+    }).join('') || '<small>No lists added yet.</small>';
+    for (const button of panel.querySelectorAll('[data-preset]')) {
+      const preset = data.presets.find(item => item.id === button.dataset.preset);
+      button.addEventListener('click', () => run('add-url', { url: preset.url, title: preset.title }));
+    }
+    for (const box of panel.querySelectorAll('[data-toggle]')) {
+      box.addEventListener('change', () => run('toggle', { id: box.dataset.toggle, enabled: box.checked }));
+    }
+    for (const action of ['refresh', 'remove']) {
+      for (const button of panel.querySelectorAll(`[data-${action}]`)) {
+        button.addEventListener('click', () => run(action, { id: button.dataset[action] }));
+      }
+    }
+  }
+
+  async function run(action, payload, selectedFile = null) {
+    if (busy) return;
+    busy = true;
+    const focused = document.activeElement;
+    const controls = [...panel.querySelectorAll('input, button, textarea')].filter(node => !node.disabled);
+    for (const node of controls) node.disabled = true;
+    feedback.classList.remove('is-error');
+    feedback.textContent = action === 'refresh' ? 'Updating lists\u2026' : 'Saving\u2026';
+    const editor = action === 'custom' ? custom : action === 'add-url' && !payload.title ? url : null;
+    for (const node of [url, custom]) {
+      node.removeAttribute('aria-invalid');
+      node.removeAttribute('aria-errormessage');
+    }
+    const change = selectedFile
+      ? readFilterFile(selectedFile).then(body => browserFilters(action, body))
+      : browserFilters(action, payload);
+    pendingFilterChange = change;
+    try {
+      data = await change;
+      if (!current()) return;
+      if (editor === url) url.value = '';
+      feedback.textContent = action === 'custom' ? 'Custom rules saved.' : 'Shield filters updated.';
+    } catch (error) {
+      if (!current()) return;
+      feedback.textContent = error.message || 'Could not update Shield filters.';
+      feedback.classList.add('is-error');
+      editor?.setAttribute('aria-invalid', 'true');
+      editor?.setAttribute('aria-errormessage', 'browser-filter-feedback');
+      if (action === 'refresh' && !payload.id) {
+        try { data = await browserFilters(); } catch (_) { /* Keep the last known counts. */ }
+      }
+    } finally {
+      if (pendingFilterChange === change) pendingFilterChange = null;
+      busy = false;
+      if (current()) {
+        for (const node of controls) node.disabled = false;
+        paint();
+        if (document.activeElement === document.body || !document.activeElement) {
+          const id = payload.id;
+          const replacement = id && panel.querySelector(`[data-${action}="${id}"]`);
+          const invalid = editor?.hasAttribute('aria-invalid') && editor;
+          (invalid || replacement || (focused?.isConnected && focused) || editor || url).focus();
+        }
+      }
+    }
+  }
+
+  field('add').addEventListener('submit', event => {
+    event.preventDefault();
+    void run('add-url', { url: url.value.trim() });
+  });
+  field('import').addEventListener('click', () => file.click());
+  file.addEventListener('change', () => {
+    const selected = file.files?.[0];
+    file.value = '';
+    if (selected) void run('import-text', {}, selected);
+  });
+  builtin.addEventListener('change', () => run('toggle', { builtin_enabled: builtin.checked }));
+  field('all').addEventListener('click', () => run('refresh', {}));
+  field('save').addEventListener('click', () => run('custom', { content: custom.value }));
+  custom.value = data.custom_rules;
+  paint();
+  url.focus();
+}
+
 export function renderBrowser(host, options = {}) {
   activeCleanup?.();
 
   let disposed = false;
   let bookmarks = [];
   let showingStart = !options?.url && (preferHomeView || !getBrowserState().url);
-  let activePanel = ''; // '' | 'save' | 'collect' | 'more'
+  let activePanel = ''; // '' | 'save' | 'collect' | 'more' | 'filters'
   let savePanelCustomMode = false;
   let panelSeq = 0;
   let panelArtAbort = null;
@@ -197,7 +379,7 @@ export function renderBrowser(host, options = {}) {
         </form>
 
         <div class="browser-action-group">
-          <button class="browser-pill-btn is-on" type="button" data-act="adblock" aria-pressed="true" title="Block third-party ad networks, trackers, and spam popups">
+          <button class="browser-pill-btn is-on" type="button" data-act="adblock" aria-pressed="true" title="${SHIELD_HINT}">
             <span data-role="shield-label">Shield</span>
           </button>
           <button class="browser-pill-btn" type="button" data-act="collect-open" title="Scan this webpage for video, audio, and playlist links to save to Favorites">
@@ -206,7 +388,7 @@ export function renderBrowser(host, options = {}) {
           <button class="browser-pill-btn browser-save-btn" type="button" data-act="save-open" title="Save this page to Web Favorites or pin to the top shortcuts bar">
             <span data-role="fav-btn-label">\u2606 Favorite</span>
           </button>
-          <button class="browser-tool-btn" type="button" data-act="more-open" aria-label="Browser options" title="Browser options (cookies, starter shortcuts, custom URL)" aria-haspopup="dialog">
+          <button class="browser-tool-btn" type="button" data-act="more-open" aria-label="Browser options" title="Browser options (Shield filters, cookies, shortcuts, custom URL)" aria-haspopup="dialog">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
           </button>
         </div>
@@ -344,6 +526,7 @@ export function renderBrowser(host, options = {}) {
     const shieldOn = st.adblock !== false;
     el.adblock.classList.toggle('is-on', shieldOn);
     el.adblock.setAttribute('aria-pressed', shieldOn ? 'true' : 'false');
+    el.adblock.title = shieldTooltip(st);
     const blocked = Number(st.blocked_count) || 0;
     el.shieldLabel.textContent = shieldOn && blocked > 0 ? `Shield (${blocked})` : 'Shield';
 
@@ -430,6 +613,13 @@ export function renderBrowser(host, options = {}) {
     }
   }
 
+  function showPanel(visible) {
+    el.panelOverlay.hidden = !visible;
+    for (const node of [host.querySelector('.browser-toolbar'), el.bookmarksBar, el.startScreen]) {
+      if (node) node.inert = visible;
+    }
+  }
+
   function closePanel({ restoreFocus = true } = {}) {
     if (!activePanel) return;
     panelSeq += 1;
@@ -437,7 +627,7 @@ export function renderBrowser(host, options = {}) {
     panelArtAbort = null;
     activePanel = '';
     savePanelCustomMode = false;
-    el.panelOverlay.hidden = true;
+    showPanel(false);
     el.panelCard.classList.remove('is-wide');
     if (!overlayHidden) {
       previewUrl = '';
@@ -462,7 +652,7 @@ export function renderBrowser(host, options = {}) {
     showingStart = false;
     activePanel = '';
     savePanelCustomMode = false;
-    el.panelOverlay.hidden = true;
+    showPanel(false);
     el.panelCard.classList.remove('is-wide');
     try {
       const next = await browserAction({ action: 'navigate', url: target });
@@ -676,6 +866,10 @@ export function renderBrowser(host, options = {}) {
     el.panelCard.classList.remove('is-wide');
     el.panelBody.innerHTML = `
       <div class="browser-more-list">
+        <button class="browser-more-item" type="button" data-more-act="filters">
+          <strong>Shield filters (ABP)\u2026</strong>
+          <span>Manage public lists, import a file or write custom rules.</span>
+        </button>
         <div class="browser-video-fullscreen">
           <strong>Video full screen</strong>
           <div role="group" aria-label="Video full screen" aria-describedby="browser-fullscreen-hint">
@@ -706,6 +900,9 @@ export function renderBrowser(host, options = {}) {
 
     paintFullscreenButtons(el.panelBody, getState().settings.browserVideoFullscreen);
     const feedback = el.panelBody.querySelector('[data-role="more-feedback"]');
+    el.panelBody.querySelector('[data-more-act="filters"]').addEventListener('click', () => {
+      void openPanel('filters', { trigger: el.moreOpen });
+    });
 
     el.panelBody.querySelector('[data-more-act="add-custom"]')?.addEventListener('click', () => {
       savePanelCustomMode = true;
@@ -964,10 +1161,25 @@ export function renderBrowser(host, options = {}) {
     panelTriggerEl = trigger || (kind === 'collect' ? el.collectOpen : (kind === 'more' ? el.moreOpen : el.saveOpen));
     activePanel = kind;
     savePanelCustomMode = kind === 'save' && Boolean(custom);
-    await hideForOverlay();
+    if (el.panelOverlay.hidden) await hideForOverlay();
     if (disposed || seq !== panelSeq || activePanel !== kind) return;
-    el.panelOverlay.hidden = false;
-    el.panelCard.classList.toggle('is-wide', kind === 'collect');
+    showPanel(true);
+    el.panelCard.classList.toggle('is-wide', kind === 'collect' || kind === 'filters');
+    if (kind === 'filters') {
+      el.panelTitle.textContent = 'Shield Filters';
+      el.panelBody.innerHTML = '<p class="browser-save-loading" role="status">Loading filters\u2026</p>';
+      el.panelClose.focus();
+      const current = () => !disposed && seq === panelSeq && activePanel === 'filters';
+      try {
+        // Follow a save across panel closes and tab remounts. A failed batch
+        // refresh can still commit some lists, so read those back on failure.
+        const data = await (pendingFilterChange?.catch(() => browserFilters()) ?? browserFilters());
+        if (current()) renderShieldFilters(el.panelBody, data, current);
+      } catch (error) {
+        if (current()) el.panelBody.querySelector('[role="status"]').textContent = error.message;
+      }
+      return;
+    }
     if (kind === 'more') {
       renderMorePanel();
       el.panelBody.querySelector('button')?.focus?.();
@@ -1074,6 +1286,10 @@ export function renderBrowser(host, options = {}) {
   el.adblock.addEventListener('click', () => {
     const next = getBrowserState().adblock === false;
     void browserAction({ action: 'adblock', enabled: next }).catch(() => {});
+  });
+  el.adblock.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    void openPanel('filters', { trigger: el.adblock });
   });
 
   el.collectOpen.addEventListener('click', () => { void openPanel('collect'); });
@@ -1211,6 +1427,15 @@ export function renderBrowser(host, options = {}) {
     if (event.key === 'Escape') {
       event.preventDefault();
       closePanel();
+    } else if (event.key === 'Tab' && !el.panelOverlay.hidden) {
+      const items = [...el.panelCard.querySelectorAll('button, input, textarea, select, a[href]')]
+        .filter(node => !node.disabled && !node.hidden && node.getClientRects().length);
+      const first = items[0];
+      const last = items.at(-1);
+      if (!items.includes(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
     }
   };
   document.addEventListener('keydown', onKeyDown);

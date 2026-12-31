@@ -9,13 +9,23 @@ from __future__ import annotations
 import math
 from http import HTTPStatus
 
+from worldmedia_browser_filters import FilterFetchError
 from worldmedia_security import ApiError
+
+
+_FILTERS = "/api/v1/browser/filters"
+_FILTER_POSTS = {_FILTERS + "/" + action for action in
+                 ("add-url", "import-text", "toggle", "refresh", "remove", "custom")}
 
 
 def handle_get(handler, server, path: str, query: str):
     """Answer an authenticated GET for a browser route; ROUTE_NOT_HANDLED otherwise."""
     if path == "/api/v1/browser/state":
         return handler._send_api_success(server.BROWSER_HOST.state())
+    if path == _FILTERS:
+        return handler._send_api_success(server.BROWSER_FILTERS.state())
+    if path in _FILTER_POSTS:
+        raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     if path == "/api/v1/browser/bookmarks":
         return handler._send_api_success({"bookmarks": server.BROWSER_BOOKMARKS.list()})
     if path == "/api/v1/browser/audio-pcm":
@@ -29,6 +39,10 @@ def handle_post(handler, server, path: str, body: dict):
     """Answer a validated POST (body already read) for a browser route; ROUTE_NOT_HANDLED otherwise."""
     if path == "/api/v1/browser/action":
         return handler._send_api_success(handle_browser_action(handler, server, body))
+    if path == _FILTERS:
+        raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "GET is required.")
+    if path in _FILTER_POSTS:
+        return handler._send_api_success(_change_filters(server, path.rsplit("/", 1)[1], body))
     if path == "/api/v1/browser/bookmarks/save":
         try:
             return handler._send_api_success(server.BROWSER_BOOKMARKS.save(body))
@@ -53,6 +67,41 @@ def handle_post(handler, server, path: str, body: dict):
     if path == "/api/v1/browser/preview-artwork":
         return handler._send_api_success(handle_browser_preview_artwork(handler, server, body))
     return server.ROUTE_NOT_HANDLED
+
+
+def _change_filters(server, action: str, body: dict) -> dict:
+    store = server.BROWSER_FILTERS
+    fields = set(body)
+    try:
+        if action == "add-url" and fields in ({"url"}, {"url", "title"}):
+            result = store.add_url(body["url"], body.get("title", ""))
+        elif action == "import-text" and fields == {"title", "content"}:
+            result = store.import_text(body["title"], body["content"])
+        elif action == "toggle" and fields == {"builtin_enabled"}:
+            result = store.set_builtin(body["builtin_enabled"])
+        elif action == "toggle" and fields == {"id", "enabled"}:
+            result = store.toggle(body["id"], body["enabled"])
+        elif action == "refresh" and (not fields or (fields == {"id"} and isinstance(body["id"], str))):
+            # A batch can update some lists even if another download fails.
+            try:
+                return store.refresh(body.get("id"))
+            finally:
+                server.BROWSER_HOST.filters_changed()
+        elif action == "remove" and fields == {"id"}:
+            result = store.remove(body["id"])
+        elif action == "custom" and fields == {"content"}:
+            result = store.set_custom(body["content"])
+        else:
+            raise ValueError("Missing or unexpected Shield filter fields.")
+    except ValueError as error:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BROWSER_FILTER", str(error)) from error
+    except FilterFetchError as error:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "FILTER_DOWNLOAD_FAILED", str(error), retryable=True) from error
+    except OSError as error:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "FILTER_STORAGE_FAILED",
+                       "Could not save Shield filters in the data folder.", retryable=True) from error
+    server.BROWSER_HOST.filters_changed()
+    return result
 
 
 def handle_browser_action(handler, server, body: dict) -> dict:

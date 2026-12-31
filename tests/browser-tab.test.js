@@ -384,6 +384,7 @@ const BROWSER_SCRIPT_FILES = [
   'resume_media.js',
   'browser_eq_media.js',
   'volume_poll.js',
+  'shield_cosmetic.js',
 ];
 
 test('all injected Browser page scripts are ASCII and parse cleanly', async () => {
@@ -964,4 +965,278 @@ test('player bar seekbar and timestamps follow Browser VOD playback, live stream
     globalThis.window = originalWindow;
     globalThis.fetch = originalFetch;
   }
+});
+
+test('Shield reuses one adopted sheet, preserves page sheets and clears both injection paths', async () => {
+  const source = await readFile(new URL('../worldmedia_browser_scripts/shield_cosmetic.js', import.meta.url), 'utf8');
+  const window = {};
+  const pageSheet = {};
+  let fallback = null;
+  const document = {
+    adoptedStyleSheets: [pageSheet],
+    getElementById: () => fallback,
+    createElement() { assert.fail('A strict CSP page should not need an inline style'); },
+  };
+  class CSSStyleSheet {
+    replaceSync(css) {
+      this.text = css;
+      this.cssRules = css.startsWith('.bad:unknown') ? [] : [css];
+    }
+  }
+  const apply = vm.runInNewContext(source, { window, document, CSSStyleSheet });
+  apply('.first { display: none !important; }');
+  const sheet = window.__wmShieldSheet;
+  assert.ok(sheet instanceof CSSStyleSheet);
+  assert.equal(sheet.text, '.first { display: none !important; }');
+  apply('.bad:unknown, .second { display: none !important; }');
+  assert.equal(sheet.text, ':is(.bad:unknown, .second) { display: none !important; }');
+  assert.equal(window.__wmShieldSheet, sheet);
+  assert.deepEqual([...document.adoptedStyleSheets], [pageSheet, sheet]);
+  fallback = { localName: 'style', remove() { fallback = null; } };
+  apply('');
+  assert.equal(fallback, null);
+  assert.equal(window.__wmShieldSheet, undefined);
+  assert.deepEqual([...document.adoptedStyleSheets], [pageSheet]);
+});
+
+test('Shield updates a single fallback style even without a stylesheet and removes it on disable', async () => {
+  const source = await readFile(new URL('../worldmedia_browser_scripts/shield_cosmetic.js', import.meta.url), 'utf8');
+  const styles = new Map();
+  const document = {
+    getElementById: id => styles.get(id),
+    createElement: localName => ({ localName, remove() { styles.delete(this.id); } }),
+    head: { appendChild: node => styles.set(node.id, node) },
+  };
+  const apply = vm.runInNewContext(source, { document });
+  apply('.first { display: none !important; }');
+  const style = styles.get('__wm_shield_cosmetic');
+  assert.equal(style.localName, 'style');
+  apply('[aria-label="x"] { display: none !important; }');
+  assert.equal(styles.size, 1);
+  assert.equal(style.textContent, '[aria-label="x"] { display: none !important; }');
+  apply('');
+  assert.equal(styles.size, 0);
+  Object.defineProperty(document, 'adoptedStyleSheets', { get: () => [] });
+  const partial = vm.runInNewContext(source, { document, CSSStyleSheet: class { replaceSync() {} } });
+  partial('.third { display: none !important; }');
+  assert.equal(styles.get('__wm_shield_cosmetic').textContent, '.third { display: none !important; }');
+  partial('');
+  assert.equal(styles.size, 0);
+});
+
+test('Shield left click toggles, context menu and Options manage the same filter lists', async t => {
+  const { renderBrowser } = await import('../src/modes/browser.js');
+  const { emit } = await import('../src/lib/state.js');
+  const previous = { window: globalThis.window, document: globalThis.document };
+  const doc = Object.assign(new EventTarget(), {
+    querySelector: () => null, getElementById: () => null, body: {}, activeElement: null,
+  });
+  globalThis.document = doc;
+  globalThis.window = Object.assign(new EventTarget(), { innerWidth: 1200, innerHeight: 800 });
+  const settle = () => new Promise(setImmediate);
+  t.after(async () => {
+    emit('mode-change', 'library');
+    await settle();
+    Object.assign(globalThis, previous);
+  });
+
+  // Keep references until a template is replaced. Resolve the dynamic list
+  // buttons from the attributes rendered by the real panel.
+  function element() {
+    const node = new FakeElement();
+    const children = new Map();
+    let html = '';
+    Object.defineProperty(node, 'innerHTML', {
+      get: () => html,
+      set(value) { html = value; children.clear(); },
+    });
+    node.focus = () => { doc.activeElement = node; };
+    node.click = () => node.dispatchEvent(new Event('click'));
+    node.isConnected = true;
+    node.getBoundingClientRect = () => ({ left: 0, top: 0, width: 900, height: 400 });
+    node.querySelector = selector => {
+      if (!children.has(selector)) children.set(selector, element());
+      return children.get(selector);
+    };
+    node.querySelectorAll = selector => {
+      const key = selector.match(/^\[data-(preset|toggle|refresh|remove)\]$/)?.[1];
+      if (!key) return [];
+      const group = node.querySelector(`[data-filter="${key === 'preset' ? 'presets' : 'lists'}"]`);
+      return [...group.innerHTML.matchAll(new RegExp(`data-${key}="([^"]+)"`, 'g'))].map(([, id]) => {
+        const button = group.querySelector(`[data-${key}="${id}"]`);
+        button.dataset[key] = id;
+        return button;
+      });
+    };
+    return node;
+  }
+  const preset = { id: 'easylist', title: 'EasyList (Ads)', url: 'https://easylist.to/easylist/easylist.txt' };
+  const data = { builtin_enabled: true, lists: [], custom_rules: '', presets: [preset],
+    totals: { network_rules: 1, cosmetic_rules: 1, ignored_rules: 0 } };
+  const calls = [];
+  const actions = [];
+  let holdRead, holdDownload;
+  t.mock.method(globalThis, 'fetch', async (path, options = {}) => {
+    const ok = value => Response.json({ ok: true, data: value });
+    if (path === '/api/v1/session') return ok({ token: 'filter-test' });
+    if (path === '/api/v1/browser/state') return ok({ available: true, ready: false, adblock: true, url: '' });
+    const body = options.body && JSON.parse(options.body);
+    if (path === '/api/v1/browser/action') {
+      actions.push(body);
+      return ok({});
+    }
+    if (!path.startsWith('/api/v1/browser/filters')) return ok({});
+    assert.ok(options.headers['X-WorldMedia-Token']);
+    if (path === '/api/v1/browser/filters') {
+      const response = ok(data);
+      if (holdRead) await holdRead.promise;
+      return response;
+    }
+    assert.equal(options.method, 'POST');
+    const action = path.split('/').at(-1);
+    calls.push([action, body]);
+    if (action === 'add-url' && holdDownload) await holdDownload.promise;
+    if (action === 'add-url' || action === 'import-text') {
+      data.lists.push({ id: String(data.lists.length + 1), title: body.title || '<unsafe>',
+        url: body.url || '', enabled: true, updated_at: '2026-01-01T12:00Z', ...data.totals });
+    } else if (action === 'toggle') {
+      if (body.id) data.lists.find(row => row.id === body.id).enabled = body.enabled;
+      else data.builtin_enabled = body.builtin_enabled;
+    } else if (action === 'remove') data.lists = data.lists.filter(row => row.id !== body.id);
+    else if (action === 'custom') data.custom_rules = body.content;
+    return ok(data);
+  });
+
+  const host = element();
+  renderBrowser(host);
+  await settle();
+  const act = name => host.querySelector(`[data-act="${name}"]`);
+  const role = name => host.querySelector(`[data-role="${name}"]`);
+  const panel = role('panel-body');
+  const field = name => panel.querySelector(`[data-filter="${name}"]`);
+  const shield = act('adblock');
+  shield.click();
+  await settle();
+  assert.deepEqual(actions.find(item => item.action === 'adblock'), { action: 'adblock', enabled: false });
+  const context = new Event('contextmenu', { cancelable: true });
+  shield.dispatchEvent(context);
+  await settle();
+  assert.equal(context.defaultPrevented, true);
+  assert.equal(role('panel-title').textContent, 'Shield Filters');
+  assert.ok(role('panel-card').classList.contains('is-wide'));
+  assert.equal(doc.activeElement, field('url'));
+  assert.match(panel.innerHTML, /accept="\.txt,\.list,text\/plain"/);
+  assert.match(field('counts').textContent, /1 network .* 1 cosmetic/);
+  assert.equal(getBrowserState().active_rule_count, 2);
+  const draft = '||custom.test^\nexample.org##.ad';
+  field('custom').value = draft;
+  const url = 'https://example.org/filter.txt';
+  field('url').value = url;
+  const submit = new Event('submit', { cancelable: true });
+  field('add').dispatchEvent(submit);
+  await settle();
+  assert.equal(submit.defaultPrevented, true);
+  assert.match(field('lists').innerHTML, /&lt;unsafe&gt;/);
+  assert.equal(field('url').value, '');
+  panel.querySelectorAll('[data-preset]')[0].click();
+  await settle();
+  assert.match(field('presets').innerHTML, /disabled>EasyList \(Ads\) .* Added/);
+  const file = field('file');
+  let opened = false;
+  file.addEventListener('click', () => { opened = true; });
+  field('import').click();
+  assert.ok(opened);
+  file.files = [{ size: 2, name: 'bad.txt', arrayBuffer: async () => Uint8Array.of(255, 255) }];
+  file.dispatchEvent(new Event('change'));
+  await settle();
+  assert.match(field('feedback').textContent, /UTF-8/);
+  const content = '0.0.0.0 ads.example.org';
+  file.files = [{ size: content.length, name: 'hosts.txt', arrayBuffer: async () => new TextEncoder().encode(content) }];
+  file.dispatchEvent(new Event('change'));
+  await settle();
+  assert.equal(getBrowserState().filter_list_count, 3);
+  assert.match(shield.title, /3 lists .* 2 active rules/);
+  assert.equal(panel.querySelectorAll('[data-refresh]').length, 2);
+  field('builtin').checked = false;
+  field('builtin').dispatchEvent(new Event('change'));
+  await settle();
+  const box = panel.querySelectorAll('[data-toggle]')[0];
+  box.checked = false;
+  box.dispatchEvent(new Event('change'));
+  await settle();
+  panel.querySelectorAll('[data-refresh]')[1].click();
+  await settle();
+  field('all').click();
+  await settle();
+  panel.querySelectorAll('[data-remove]')[0].click();
+  await settle();
+  assert.equal(field('custom').value, draft);
+  field('save').click();
+  await settle();
+  assert.deepEqual(calls, [
+    ['add-url', { url }], ['add-url', { title: preset.title, url: preset.url }],
+    ['import-text', { title: 'hosts.txt', content }], ['toggle', { builtin_enabled: false }],
+    ['toggle', { id: '1', enabled: false }], ['refresh', { id: '2' }], ['refresh', {}],
+    ['remove', { id: '1' }], ['custom', { content: draft }],
+  ]);
+  doc.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+  assert.equal(doc.activeElement, shield);
+  act('more-open').click();
+  await settle();
+  assert.match(panel.innerHTML, /Shield filters \(ABP\)/);
+  panel.querySelector('[data-more-act="filters"]').click();
+  await settle();
+  assert.equal(role('panel-title').textContent, 'Shield Filters');
+  assert.equal(field('custom').value, draft);
+  act('panel-close').click();
+  assert.equal(doc.activeElement, act('more-open'));
+
+  await t.test('reopening Shield during a download follows the save and ignores a late GET', async () => {
+    const open = async () => {
+      shield.dispatchEvent(new Event('contextmenu', { cancelable: true }));
+      await settle();
+    };
+    const stale = Promise.withResolvers();
+    holdRead = stale;
+    await open();
+    assert.match(panel.innerHTML, /Loading filters/);
+    act('panel-close').click();
+    holdRead = null;
+    await open();
+    holdDownload = Promise.withResolvers();
+    const url = 'https://example.org/pending.txt';
+    field('url').value = url;
+    field('add').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    assert.deepEqual(calls.at(-1), ['add-url', { url }]);
+    act('panel-close').click();
+    await open();
+    holdDownload.resolve();
+    await settle();
+    assert.match(field('lists').innerHTML, /pending\.txt/);
+    assert.equal(getBrowserState().filter_list_count, 3);
+    stale.resolve();
+    await settle();
+    assert.match(field('lists').innerHTML, /pending\.txt/);
+    assert.equal(getBrowserState().filter_list_count, 3);
+    act('panel-close').click();
+  });
+
+  await t.test('a failed download still lets the reopened panel load the saved settings', async () => {
+    shield.dispatchEvent(new Event('contextmenu', { cancelable: true }));
+    await settle();
+    holdDownload = Promise.withResolvers();
+    field('url').value = 'https://example.org/offline.txt';
+    field('add').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    act('panel-close').click();
+    shield.dispatchEvent(new Event('contextmenu', { cancelable: true }));
+    await settle();
+    holdDownload.reject(new Error('Offline'));
+    await settle();
+    assert.equal(field('custom').value, draft);
+    assert.match(field('lists').innerHTML, /pending\.txt/);
+    assert.doesNotMatch(field('lists').innerHTML, /offline\.txt/);
+    act('panel-close').click();
+  });
 });

@@ -9,7 +9,7 @@ import { START_FAILOVER_MS } from './start-failover.js';
 import { MEDIA_ADVANCING_EVENT } from './play-clock.js';
 import { $ } from './player-ui.js';
 import { exitDockFullscreen } from './video-veil.js';
-import { volumeWheelDelta, VOLUME_WHEEL_STEP } from './volume-stepper.js';
+import { steppedVolume, volumeWheelDelta, VOLUME_WHEEL_STEP } from './volume-stepper.js';
 
 export function createVideoDock(ctx) {
   const {
@@ -21,12 +21,13 @@ export function createVideoDock(ctx) {
   const { setCommercial } = ctx.commercial;
 
   let stopObservingPictureSize = null;
-  let wheelPool = { px: 0 };
+  let resetVideoWheel = null;
 
   function bindVideoWheel(dock) {
     if (!dock) return () => {};
     const doc = document;
     const win = globalThis.window;
+    let wheelPool = { px: 0 };
     let hud;
     let timer;
     function hideVolume() {
@@ -39,33 +40,45 @@ export function createVideoDock(ctx) {
       wheelPool = { px: 0 };
       hideVolume();
     }
-    function adjustVolume(steps) {
-      if (doc.fullscreenElement !== dock || !Number.isSafeInteger(steps) || !steps) return;
+    resetVideoWheel = resetWheel;
+    function wheelEnabled() {
+      const app = $('app');
+      const video = shared.elements?.video;
+      if (dock.hidden || doc.hidden || !app?.classList.contains('has-video') || !video || video.hidden) return false;
+      if (doc.fullscreenElement === dock) return true;
+      if (dock.classList.contains('is-leaving') || dock.getClientRects?.().length === 0) return false;
+      if (!app.classList.contains('is-mpv')) return getActiveEl() === video;
+      return !dock.hasAttribute?.('data-mpv-blocked') && !dock.hasAttribute?.('data-mpv-clipped');
+    }
+    function adjustVolume(delta) {
+      if (!Number.isSafeInteger(delta) || !delta) return;
       const { vol } = shared.elements;
-      ctx.setVolume(Number(vol.value) + steps * 5);
-      if (steps > 0 && ctx.isMuted()) ctx.setMuted(false);
+      ctx.setVolume(steppedVolume(vol.value, delta));
+      if (delta > 0 && ctx.isMuted()) ctx.setMuted(false);
       if (!hud) {
         hud = doc.createElement('span');
         hud.className = 'video-volume-hud';
         hud.setAttribute('aria-hidden', 'true');
         dock.appendChild(hud);
       }
-      hud.textContent = ctx.isMuted() || Number(vol.value) === 0 ? 'Muted' : `Volume ${vol.value}%`;
+      const compact = doc.fullscreenElement !== dock && $('app').classList.contains('is-mpv');
+      hud.textContent = ctx.isMuted() || Number(vol.value) === 0 ? 'Muted' : `${compact ? '' : 'Volume '}${vol.value}%`;
       hud.hidden = false;
       if (mpvLoadIsLive()) void syncMpvSurface();
       clearTimeout(timer);
       timer = setTimeout(hideVolume, 1100);
     }
     function onWheel(event) {
-      if (doc.fullscreenElement !== dock || event.defaultPrevented || !event.deltaY || event.ctrlKey
+      if (event.defaultPrevented || !event.deltaY || event.ctrlKey
           || Math.abs(Number(event.deltaX) || 0) > Math.abs(event.deltaY)
-          || event.target?.closest?.('.picture-panel, [role="menu"], [popover], select')) return;
+          || event.target?.closest?.('.picture-panel, [role="menu"], [popover], select') || !wheelEnabled()) return;
       event.preventDefault();
-      const delta = volumeWheelDelta(wheelPool, event);
-      if (delta) adjustVolume(delta / VOLUME_WHEEL_STEP);
+      adjustVolume(volumeWheelDelta(wheelPool, event));
     }
     function onNativeWheel(steps) {
-      if ($('app')?.classList.contains('is-mpv')) adjustVolume(steps);
+      if (Number.isSafeInteger(steps) && $('app')?.classList.contains('is-mpv') && wheelEnabled()) {
+        adjustVolume(steps * VOLUME_WHEEL_STEP);
+      }
     }
     dock.addEventListener('wheel', onWheel, { passive: false });
     doc.addEventListener?.('fullscreenchange', resetWheel);
@@ -74,6 +87,7 @@ export function createVideoDock(ctx) {
       dock.removeEventListener('wheel', onWheel);
       doc.removeEventListener?.('fullscreenchange', resetWheel);
       if (win?.__worldMediaVideoWheel === onNativeWheel) delete win.__worldMediaVideoWheel;
+      if (resetVideoWheel === resetWheel) resetVideoWheel = null;
       resetWheel();
       hud?.remove();
     };
@@ -215,6 +229,7 @@ export function createVideoDock(ctx) {
 
   function bindVideoPicture() {
     subscribe('mode-change', () => {
+      resetVideoWheel?.();
       syncVideoFlipSurface();
       shared.lastTunerStatus = '';
       if (getState().mode === 'tuner' && shared.currentItem && !expectsPicture(shared.currentItem)) {
@@ -294,7 +309,7 @@ export function createVideoDock(ctx) {
       return;
     }
 
-    wheelPool = { px: 0 };
+    resetVideoWheel?.();
     clearFlippedVideoCaptions({ restore: false });
     syncHtmlVideoFlip(false);
     shared.setPictureItem(null);

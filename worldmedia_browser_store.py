@@ -11,6 +11,8 @@ import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
 
+from worldmedia_psl import normalize_host, registrable_domain as _registrable_base
+
 
 MAX_BOOKMARKS = 200
 MAX_TITLE_LEN = 160
@@ -274,14 +276,6 @@ def _host_matches_domain(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
-def _registrable_base(host: str) -> str:
-    parts = [p for p in host.lower().strip(".").split(".") if p]
-    if len(parts) <= 2:
-        return ".".join(parts)
-    # Keep last two labels for standard TLDs (good enough for same-site exemption).
-    return ".".join(parts[-2:])
-
-
 def is_blocked_ad_request(request_url: str, page_url: str = "") -> bool:
     """Return True when ``request_url`` is a third-party known ad/tracker domain."""
     if not request_url:
@@ -292,12 +286,12 @@ def is_blocked_ad_request(request_url: str, page_url: str = "") -> bool:
         return False
     if req.scheme.lower() not in {"http", "https"}:
         return False
-    req_host = (req.hostname or "").lower().strip(".")
+    req_host = normalize_host(req.hostname or "")
     if not req_host:
         return False
     if page_url:
         try:
-            page_host = (urllib.parse.urlsplit(page_url).hostname or "").lower().strip(".")
+            page_host = normalize_host(urllib.parse.urlsplit(page_url).hostname or "")
         except ValueError:
             page_host = ""
         if page_host and _registrable_base(req_host) == _registrable_base(page_host):

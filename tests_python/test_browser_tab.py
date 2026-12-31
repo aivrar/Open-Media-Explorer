@@ -1249,6 +1249,7 @@ class BrowserScriptLoaderTests(unittest.TestCase):
         "_RESUME_MEDIA_SCRIPT": "resume_media.js",
         "_BROWSER_EQ_SCRIPT": "browser_eq_media.js",
         "_VOLUME_POLL_SCRIPT": "volume_poll.js",
+        "_SHIELD_SCRIPT": "shield_cosmetic.js",
     }
 
     def test_source_layout_resolves_scripts_next_to_module(self) -> None:
@@ -1268,7 +1269,7 @@ class BrowserScriptLoaderTests(unittest.TestCase):
             with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "_MEIPASS", temp, create=True):
                 self.assertEqual(worldmedia_browser._scripts_dir(), Path(temp) / "worldmedia_browser_scripts")
 
-    def test_all_seven_scripts_load_non_empty_ascii_and_match_constants(self) -> None:
+    def test_all_scripts_load_non_empty_ascii_and_match_constants(self) -> None:
         import worldmedia_browser
 
         for constant, filename in self.SCRIPT_FILES.items():

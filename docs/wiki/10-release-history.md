@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.3.4 (2026-12-31)
+
+**Browser Shield ABP Filter Lists & Mini/Docked Video 2% Mouse-Wheel Volume (Issue #11):**
+Upgraded the isolated built-in **Browser** tab's **Shield** with a pure-Python, ReDoS-safe **Adblock Plus (ABP) & hosts filter engine** (`worldmedia_browser_filters.py`, `worldmedia_psl.py`, `worldmedia_browser_scripts/shield_cosmetic.js`) supporting public filter URL subscriptions (with GitHub `blob` and `FutaGuard/LowTechFilter` URL normalization), one-click opt-in starter presets (**ABP Anti-Circumvention**, **FutaGuard LowTechFilter**, **EasyList**, **EasyPrivacy**), local `.txt` file imports, custom ABP rules, `@@` network & page exceptions (`@@$document`, `@@$elemhide`, combined `$script,elemhide`), CSP-safe cosmetic element hiding via `CSSStyleSheet`/`adoptedStyleSheets` with `<style>` fallback, merged single-pass URL tokenization, full 10,637-rule official Mozilla Public Suffix List with non-transitional IDNA2008 (`idna==3.11`), non-blocking public-IP/DNS-deadline-bounded downloads, portable backup integration, and a clean **Shield filters (ABP)…** dialog reachable from **Browser Options (`…`)** or right-clicking **Shield**. Extended **mouse-wheel volume adjustment** from fullscreen to **hovering the mini/docked video** across HTML5/IPTV and embedded native MPV (with compact docked HUD, safe non-clipping MPV cutout, and mode/move accumulator resets), and lowered the video wheel volume step from `5%` down to **`2%`** per notch.
+[Release notes](../RELEASE_NOTES_0.3.4.md)
+
 ## v0.3.3 (2026-12-28)
 
 **Restored Classic Far-Left Player Bar Thumbnail:**

@@ -29,6 +29,7 @@ from typing import Callable
 # them as server.NAME at call time, so tests can patch them on this module.
 from worldmedia_backup import create_backup as create_backup
 from worldmedia_browser import NativeBrowserHost
+from worldmedia_browser_filters import BrowserFilterStore, MAX_CUSTOM_BYTES, MAX_LIST_BYTES
 from worldmedia_browser_store import (
     BrowserBookmarkStore,
     extract_page_artwork_candidates,
@@ -229,11 +230,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.3.3"
+APP_VERSION = "0.3.4"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.3.3 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.3.4 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -333,6 +334,7 @@ CLIPS_PACKS = ClipPackManager(lambda: CLIPS_PACKS_DIR, user_agent=USER_AGENT)
 ICY_REFUSED_HOSTS = RefusedIcyHosts()
 # Isolated Browser tab bookmarks and native WebView2 / WASAPI loopback host.
 BROWSER_BOOKMARKS = BrowserBookmarkStore(RUNTIME_PATHS.state_root / "state" / "browser-bookmarks.json")
+BROWSER_FILTERS = BrowserFilterStore(RUNTIME_PATHS.state_root / "state")
 POWER_CONTROLLER = PowerController()
 PROXY_CATALOG_CACHE = ProxyCatalogCache(RUNTIME_PATHS.state_root / "cache")
 WEB_PREVIEW_CACHE = WebPreviewCache(RUNTIME_PATHS.state_root / "cache")
@@ -408,6 +410,7 @@ def _fetch_web_page_artwork_candidates(url: str, *, cancel: threading.Event | No
 MPV_HOST = MpvVideoHost(MPV_MANAGER)
 BROWSER_HOST = NativeBrowserHost(
     RUNTIME_PATHS.state_root / "webview2_browser_data",
+    filters=BROWSER_FILTERS,
     on_visibility=MPV_HOST.set_browser_visible_on_ui,
 )
 
@@ -417,6 +420,13 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/browser/bookmarks/remove": 2 * 1024,
     "/api/v1/browser/bookmarks/reorder": 8 * 1024,
     "/api/v1/browser/bookmarks/restore-defaults": 1024,
+    "/api/v1/browser/filters/add-url": 16 * 1024,
+    # Allow for JSON-escaped line breaks, quotes and backslashes.
+    "/api/v1/browser/filters/import-text": MAX_LIST_BYTES * 2 + 4096,
+    "/api/v1/browser/filters/toggle": 1024,
+    "/api/v1/browser/filters/refresh": 1024,
+    "/api/v1/browser/filters/remove": 1024,
+    "/api/v1/browser/filters/custom": MAX_CUSTOM_BYTES * 2 + 1024,
     "/api/v1/browser/preview-artwork": 4 * 1024,
     "/api/v1/mpv/install": 2 * 1024,
     "/api/v1/mpv/install/cancel": 1024,

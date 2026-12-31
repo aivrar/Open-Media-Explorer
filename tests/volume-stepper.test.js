@@ -97,6 +97,8 @@ test('the wheel gives 2 per notch, up is louder for mouse wheel and 2-finger tou
   // After idle pause, discrete mouse wheel works in standard mouse direction again.
   assert.equal(volumeWheelDelta(pool, { deltaY: -100, deltaMode: 0, timeStamp: 2000 }), 2);
   const lines = { px: 0 };
+  assert.equal(volumeWheelDelta(lines, { deltaY: -120 }), 2);
+  assert.equal(volumeWheelDelta(lines, { deltaY: 240, deltaMode: 0 }), -4);
   assert.equal(volumeWheelDelta(lines, { deltaY: -3, deltaMode: 1 }), 2);
   assert.equal(volumeWheelDelta(lines, { deltaY: -1, deltaMode: 1 }), 2);
   assert.equal(volumeWheelDelta({ px: 0 }, {}), 0);

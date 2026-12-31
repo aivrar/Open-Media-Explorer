@@ -197,6 +197,12 @@ export function readMpvStageBounds(dock = $('video-dock'), video, mode = getStat
         || !fits(rect, stage.left, stage.top, stage.left + stage.width, stage.top + stage.height)) return clipped();
     edge = rect.left;
   }
+  // Only extend a contiguous row. A narrow dock can keep its normal
+  // button cutout with the HUD behind the native picture.
+  const hud = dock.querySelector?.('.video-volume-hud:not([hidden])')?.getBoundingClientRect?.();
+  if (buttons.length && hud?.width > 0 && hud.height >= 16 && hud.left >= left + 8
+      && Math.abs(hud.right - edge) <= epsilon && Math.abs(hud.top - stage.top) <= epsilon
+      && Math.abs(hud.height - buttonHeight) <= epsilon) edge = hud.left;
   const corner = buttons.length ? {
     controls_w: left + width - Math.max(left, edge),
     controls_h: Math.min(top + height, stage.top + buttonHeight) - top,

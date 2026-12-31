@@ -824,13 +824,13 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     for (let i = 0; i < 4; i++) assert.equal(wheel(1), true);
     assert.equal(volume.value, '50');
     assert.equal(wheel(96), true);
-    assert.equal(volume.value, '55');
+    assert.equal(volume.value, '52');
     wheel(-65);
     document.fullscreenElement = null;
     documentEvents.dispatchEvent(new Event('fullscreenchange'));
     document.fullscreenElement = dock;
     wheel(-35);
-    assert.equal(volume.value, '55', 'fullscreen exit clears the partial gesture');
+    assert.equal(volume.value, '52', 'fullscreen exit clears the partial gesture');
     wheel(-65);
     assert.equal(volume.value, '50');
     wheel(75);
@@ -841,14 +841,54 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     document.fullscreenElement = null;
     documentEvents.dispatchEvent(new Event('fullscreenchange'));
   });
+  await t.test('moving the playing dock to another mode clears the HUD and partial notch', async () => {
+    const mode = getState().mode;
+    await playTv();
+    player.setVolume(50);
+    assert.equal(wheel(-100), true);
+    const hud = dock.children.find(node => node.className === 'video-volume-hud');
+    assert.equal(hud.hidden, false);
+    wheel(75);
+    setMode(mode === 'library' ? 'tuner' : 'library');
+    assert.equal(hud.hidden, true);
+    assert.equal(wheel(25), true);
+    assert.equal(elements['player-volume'].value, '52');
+    wheel(75);
+    assert.equal(elements['player-volume'].value, '54');
+    player.stop();
+    setMode(mode);
+  });
+  await t.test('mini IPTV wheel consumes only vertical gestures over active video', async () => {
+    await playTv();
+    const volume = elements['player-volume'];
+    player.setVolume(70);
+    player.setMuted(true);
+    for (const selector of ['.picture-panel', '[role="menu"]', '[popover]', 'select']) {
+      assert.equal(wheel(-120, { closest: list => list.includes(selector) }), false);
+    }
+    assert.equal(wheel(-120, dock, { ctrlKey: true }), false);
+    assert.equal(wheel(30, dock, { deltaX: 100 }), false);
+    dock.hidden = true;
+    assert.equal(wheel(-120), false);
+    dock.hidden = false;
+    assert.equal(wheel(-120), true);
+    assert.equal(volume.value, '72');
+    assert.equal(player.isMuted(), false);
+    const hud = dock.children.find(node => node.className === 'video-volume-hud');
+    assert.equal(hud.hidden, false);
+    assert.equal(hud.textContent, 'Volume 72%');
+    assert.equal(wheel(3, dock, { deltaMode: 1 }), true);
+    assert.equal(volume.value, '70');
+    player.stop();
+    assert.equal(hud.hidden, true);
+    assert.equal(wheel(-120), false);
+  });
   await t.test('fullscreen IPTV wheel respects menus, user volume, mute, ducking and HUD timeout', async t => {
     await playTv();
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const volume = elements['player-volume'];
     player.setVolume(70);
     player.setMuted(true);
-    assert.equal(wheel(-120), false);
-    assert.equal(volume.value, '70');
     document.fullscreenElement = dock;
     for (const selector of ['.picture-panel', '[role="menu"]', 'select']) {
       assert.equal(wheel(-1, { closest: list => list.includes(selector) }), false);
@@ -857,13 +897,13 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     window.__worldMediaVideoWheel(1);
     assert.equal(volume.value, '70');
     assert.equal(wheel(-100), true);
-    assert.equal(volume.value, '75');
+    assert.equal(volume.value, '72');
     assert.equal(elements['player-mute'].getAttribute('aria-pressed'), 'false');
     assert.equal(video.muted, false);
-    assert.equal(video.volume, 0.75);
+    assert.equal(video.volume, 0.72);
     const hud = dock.children.find(node => node.className === 'video-volume-hud');
     assert.equal(hud.getAttribute('aria-hidden'), 'true');
-    assert.equal(hud.textContent, 'Volume 75%');
+    assert.equal(hud.textContent, 'Volume 72%');
     assert.equal(player.setCommercial(true, { immediate: true }), true);
     t.mock.timers.tick(1000);
     assert.equal(wheel(100, dock, { wheelDeltaY: -120 }), true);
@@ -1124,7 +1164,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     const changes = () => controls.slice(before).filter(c => ['volume', 'mute'].includes(c.action));
     window.__worldMediaVideoWheel(2);
     window.__worldMediaVideoWheel(-1);
-    assert.equal(elements['player-volume'].value, '55');
+    assert.equal(elements['player-volume'].value, '52');
     assert.equal(player.isMuted(), false);
     await settle();
     assert.deepEqual(changes(), []);
@@ -1132,7 +1172,7 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
     await replacing;
     await settle();
     assert.deepEqual(changes(), [
-      { action: 'volume', value: 55 }, { action: 'mute', muted: false },
+      { action: 'volume', value: 52 }, { action: 'mute', muted: false },
     ]);
     document.fullscreenElement = null;
     documentEvents.dispatchEvent(new Event('fullscreenchange'));
@@ -1142,25 +1182,33 @@ test('bar follows HTML5, Browser and MPV timelines and resets mirror on stop', a
   click(flip);
   await settle();
   assert.ok(controls.some(c => c.action === 'flip_h' && c.flipped === false));
-  await t.test('the native wheel bridge adjusts MPV only in dock fullscreen', async () => {
+  await t.test('the native wheel bridge adjusts docked and fullscreen MPV by two per notch', async () => {
     const volume = elements['player-volume'];
     player.setVolume(75);
     player.setMuted(true);
     await settle();
     const start = controls.length;
+    dock.hidden = true;
     window.__worldMediaVideoWheel(-2);
     assert.equal(volume.value, '75');
-    document.fullscreenElement = dock;
+    dock.hidden = false;
     window.__worldMediaVideoWheel(-2);
-    assert.equal(volume.value, '65');
+    assert.equal(volume.value, '71');
     assert.equal(player.isMuted(), true);
+    const hud = dock.children.find(node => node.className === 'video-volume-hud');
+    assert.equal(hud.textContent, 'Muted');
     window.__worldMediaVideoWheel(1);
-    assert.equal(volume.value, '70');
+    assert.equal(volume.value, '73');
+    assert.equal(hud.textContent, '73%');
+    assert.equal(hud.hidden, false);
     assert.equal(player.isMuted(), false);
-    assert.equal(dock.children.find(node => node.className === 'video-volume-hud').textContent, 'Volume 70%');
+    document.fullscreenElement = dock;
+    window.__worldMediaVideoWheel(1);
+    assert.equal(hud.textContent, 'Volume 75%');
     await settle();
     assert.deepEqual(controls.slice(start).filter(c => ['volume', 'mute'].includes(c.action)), [
-      { action: 'volume', value: 65 }, { action: 'volume', value: 70 }, { action: 'mute', muted: false },
+      { action: 'volume', value: 71 }, { action: 'volume', value: 73 }, { action: 'mute', muted: false },
+      { action: 'volume', value: 75 },
     ]);
     document.fullscreenElement = null;
     documentEvents.dispatchEvent(new Event('fullscreenchange'));

@@ -20,6 +20,9 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from worldmedia_browser_filters import (
+    FILTERS_FILENAME, LISTS_FOLDER, MAX_LIST_BYTES, MAX_LISTS, MAX_METADATA_BYTES, list_filename,
+)
 from worldmedia_downloads import DownloadError, _validated_download_root
 from worldmedia_playlists import (
     BACKUP_STREAM_TAG, MAX_BACKUP_STREAMS, MAX_STORE_BYTES, PlaylistStore, _web_url, parse_saved_playlist,
@@ -182,6 +185,31 @@ def _read_state_file(path: Path, limit: int) -> bytes | None:
     if len(data) > limit:
         raise BackupError(f"{path.name} is too large to back up.", code="BACKUP_TOO_LARGE", status=409)
     return data
+
+
+def _local_filter_files(state_folder: Path, metadata: bytes) -> list[tuple[str, bytes]]:
+    """Only user imports need a copy. Downloaded subscriptions can be refreshed."""
+    try:
+        doc = json.loads(metadata)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(doc, dict) or not isinstance(doc.get("lists"), list):
+        return []
+    names = set()
+    for entry in doc["lists"][:MAX_LISTS]:
+        if isinstance(entry, dict) and entry.get("url") == "":
+            try:
+                names.add(list_filename(entry.get("id")))
+            except ValueError:
+                continue
+    folder = state_folder / LISTS_FOLDER
+    files = []
+    if names and _check_state_folder(folder):
+        for name in sorted(names):
+            data = _read_state_file(folder / name, MAX_LIST_BYTES)
+            if data is not None:
+                files.append((f"{STATE_ARCHIVE_DIR}/{LISTS_FOLDER}/{name}", data))
+    return files
 
 
 def _profile_copy(raw: bytes, *, allow_unknown: bool = False) -> tuple[bytes, dict[str, str], bool]:
@@ -546,6 +574,10 @@ def _readme(*, created: datetime, favorites: int, skipped: int,
         lines.append("    song-log.json - the songs radio stations announced while you listened")
     if STARRED_FILENAME in state_names:
         lines.append("    starred-songs.json - the songs you starred")
+    if FILTERS_FILENAME in state_names:
+        lines.append(f"    {FILTERS_FILENAME} - Browser Shield subscriptions and custom rules")
+        lines.append(f"    {LISTS_FOLDER} - locally imported lists, if any")
+        lines.append("    After restoring, choose Update all lists in Shield Filters to download public lists.")
     if not state_names:
         lines.append("    (Empty: there was no saved data yet.)")
     lines.append("  Cache, logs, browser data, FFmpeg tools and your downloads are not included.")
@@ -733,6 +765,11 @@ def _create_backup(paths: RuntimePaths, store: PlaylistStore, secrets_to_exclude
         if starred_raw is not None:
             members.append((f"{STATE_ARCHIVE_DIR}/{STARRED_FILENAME}", starred_raw))
             state_names.append(STARRED_FILENAME)
+        filters = _read_state_file(state_folder / FILTERS_FILENAME, MAX_METADATA_BYTES)
+        if filters is not None:
+            members.append((f"{STATE_ARCHIVE_DIR}/{FILTERS_FILENAME}", filters))
+            state_names.append(FILTERS_FILENAME)
+            members.extend(_local_filter_files(state_folder, filters))
 
     favorites, favorites_readable = _favorites_from_profile(profile_values)
     edits = _station_stream_edits(profile_values)

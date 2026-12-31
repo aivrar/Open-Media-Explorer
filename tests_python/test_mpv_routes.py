@@ -663,6 +663,7 @@ class HostTests(unittest.TestCase):
 
     def test_panel_wheel_forwards_bounded_whole_notches_to_webview(self) -> None:
         panel, form, _window = self.attach()
+        self.host.set_bounds(30, 40, 320, 180)
         core = mock.Mock()
         form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
         self.assertEqual(panel.MouseWheel.handlers, [self.host._on_mouse_wheel])
@@ -680,6 +681,7 @@ class HostTests(unittest.TestCase):
 
     def test_panel_ctrl_wheel_does_not_forward_or_change_partial_notches(self) -> None:
         panel, form, _window = self.attach()
+        self.host.set_bounds(30, 40, 320, 180)
         core = mock.Mock()
         form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
         wheel = panel.MouseWheel.handlers[0]
@@ -710,6 +712,8 @@ class HostTests(unittest.TestCase):
         self.host.set_bounds(0, 0, 800, 600)
         wheel(panel, SimpleNamespace(Delta=60))
         self.host.set_bounds(0, 0, 800, 600, visible=False)
+        wheel(panel, SimpleNamespace(Delta=120))
+        self.host._on_video_wheel(-120)
         self.host.set_bounds(0, 0, 800, 600)
         wheel(panel, SimpleNamespace(Delta=60))
         core.ExecuteScriptAsync.assert_not_called()
@@ -719,9 +723,27 @@ class HostTests(unittest.TestCase):
         core.ExecuteScriptAsync.assert_called_once_with("window.__worldMediaVideoWheel?.(1)")
         self.host.shutdown(timeout=1)
 
+    def test_partial_wheel_notches_do_not_cross_position_only_moves(self) -> None:
+        panel, form, _window = self.attach()
+        self.addCleanup(self.host.shutdown, timeout=1)
+        core = mock.Mock()
+        form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
+        wheel = panel.MouseWheel.handlers[0]
+        for left, top in ((30, 40), (60, 40), (60, 80)):
+            self.host.set_bounds(left, top, 320, 180)
+            self.assertTrue(panel.Visible)
+            wheel(panel, SimpleNamespace(Delta=60))
+            core.ExecuteScriptAsync.assert_not_called()
+
+        # Another half-notch at the same position still completes one step.
+        self.host.set_bounds(60, 80, 320, 180)
+        wheel(panel, SimpleNamespace(Delta=60))
+        core.ExecuteScriptAsync.assert_called_once_with("window.__worldMediaVideoWheel?.(1)")
+
     def test_child_wheel_ipc_forwards_scaled_notches_once_on_ui_and_stops_on_dispose(self) -> None:
         self.host = MpvVideoHost(self.manager, panel_factory=self._panel)
         panel, form, _window = self.attach(invoke_required=True)
+        self.host.set_bounds(30, 40, 320, 180)
         core = mock.Mock()
         form.webview = SimpleNamespace(IsDisposed=False, CoreWebView2=core)
         player = self.host._player

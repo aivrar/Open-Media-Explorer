@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.3.3. Learn to install the app, browse ten public sources,
+It covers version 0.3.4. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,19 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.3.3
+## New in 0.2.16 to 0.3.4
+
+- **Browser Shield ABP Filter Lists & Mini/Docked Video 2% Wheel Volume (v0.3.4):**
+  Upgraded the built-in **Browser** tab's **Shield** with **Adblock Plus (ABP) &
+  hosts filter list support** — right-click the **Shield** button or open
+  **Browser Options (`…`) → `Shield filters (ABP)…`** to subscribe to public
+  filter URLs (including one-click opt-in presets for **ABP Anti-Circumvention**,
+  **FutaGuard LowTechFilter**, **EasyList**, and **EasyPrivacy**), import local
+  `.txt` lists, or add custom rules with `@@` exceptions, CSP-safe cosmetic
+  element hiding, and full Mozilla Public Suffix List third-party matching.
+  Also enabled **mouse-wheel volume adjustment when hovering the mini/docked
+  video** (both HTML5/IPTV and embedded native MPV, with a compact volume HUD)
+  and reduced the video wheel step from `5%` to **`2%`** per notch.
 
 - **Restored Classic Far-Left Player Bar Thumbnail (v0.3.3):**
   Restored `[Thumbnail + Title + Artist + Favorites]` back to the far left of

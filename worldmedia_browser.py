@@ -19,9 +19,9 @@ import urllib.parse
 from pathlib import Path
 
 import worldmedia_window_state as window_state
+from worldmedia_browser_filters import BrowserFilterStore
 from worldmedia_browser_store import (
     clean_text,
-    is_blocked_ad_request,
     is_loopback_or_unspecified_host,
     normalize_web_url,
     optional_artwork_url,
@@ -154,6 +154,7 @@ _PAUSE_MEDIA_SCRIPT = _load_script("pause_media.js")
 _RESUME_MEDIA_SCRIPT = _load_script("resume_media.js")
 _BROWSER_EQ_SCRIPT = _load_script("browser_eq_media.js")
 _VOLUME_POLL_SCRIPT = _load_script("volume_poll.js")
+_SHIELD_SCRIPT = _load_script("shield_cosmetic.js")
 # Page volume polls are UI-thread work; keep them sparse so WebView2 input is not starved.
 _VOL_POLL_MIN_INTERVAL = 0.9
 
@@ -241,8 +242,9 @@ class NativeBrowserHost:
     """Manages an isolated child WebView2 control inside the main WinForms window."""
 
     def __init__(self, user_data_folder: Path, loopback: ProcessAudioLoopback | None = None,
-                 *, on_visibility=None) -> None:
+                 *, on_visibility=None, filters: BrowserFilterStore | None = None) -> None:
         self._user_data_folder = Path(user_data_folder)
+        self._filters = filters or BrowserFilterStore(self._user_data_folder.parent / "state")
         self._on_visibility = on_visibility
         self._loopback = loopback if loopback is not None else ProcessAudioLoopback()
         self._window = None
@@ -398,6 +400,7 @@ class NativeBrowserHost:
                     self._vol_poll_inflight = False
         snap["loopback_available"] = self._loopback.available
         snap["loopback_active"] = self._loopback.active
+        snap.update(self._filters.summary())
         return snap
 
     def is_running(self) -> bool:
@@ -631,6 +634,29 @@ class NativeBrowserHost:
         except Exception:
             pass
 
+    @staticmethod
+    def _resource_type(args) -> str:
+        value = getattr(args, "ResourceContext", "")
+        if isinstance(value, int):
+            # Older CLR bindings can expose the raw WebResourceContext value.
+            context = {1: "document", 2: "stylesheet", 3: "image", 4: "media", 5: "font", 6: "script",
+                       7: "xmlhttprequest", 8: "fetch", 11: "websocket", 14: "ping"}.get(value, "other")
+        else:
+            context = str(value).rsplit(".", 1)[-1].lower()
+        if context == "document":
+            # WebView2 reports both main and frame navigations as Document.
+            # Only treat a positively identified frame as blockable.
+            try:
+                dest = str(args.Request.Headers.GetHeader("Sec-Fetch-Dest")).lower()
+                if dest in ("frame", "iframe"):
+                    return "subdocument"
+            except Exception:
+                pass
+            return "document"
+        if context in ("script", "image", "stylesheet", "xmlhttprequest", "media", "font", "ping", "websocket"):
+            return context
+        return "xmlhttprequest" if context == "fetch" else "other"
+
     def _on_web_resource_requested(self, sender, args) -> None:
         try:
             req_uri = str(args.Request.Uri or "")
@@ -642,7 +668,8 @@ class NativeBrowserHost:
                 page_url = str(self._state["url"])
             if not adblock:
                 return
-            if is_blocked_ad_request(req_uri, page_url):
+            kind = self._resource_type(args)
+            if kind != "document" and self._filters.should_block(req_uri, page_url, resource_type=kind):
                 args.Response = sender.Environment.CreateWebResourceResponse(None, 204, "Blocked", "")
                 with self._lock:
                     self._state["blocked_count"] = int(self._state["blocked_count"]) + 1
@@ -768,6 +795,8 @@ class NativeBrowserHost:
                 pass
             if changed or doc_title:
                 self._bump_rev_locked()
+        if changed:
+            self._push_shield_on_ui()
         if changed and push_flip:
             self._push_video_flip_on_ui(video_flip, gen=flip_gen)
         return changed
@@ -1052,6 +1081,7 @@ class NativeBrowserHost:
                 video_flip = self._video_flip
                 user_muted = bool(self._state.get("muted")) and not self._auto_muted
                 self._bump_rev_locked()
+            self._push_shield_on_ui()
             self._push_eq_on_ui(curve)
             if video_flip:
                 self._push_video_flip_on_ui(True, gen=flip_gen)
@@ -1084,6 +1114,7 @@ class NativeBrowserHost:
                     push_flip = video_flip = self._video_flip
                     flip_gen = self._video_flip_gen
                 self._bump_rev_locked()
+            self._push_shield_on_ui()
             if push_flip:
                 self._push_video_flip_on_ui(video_flip, gen=flip_gen)
             self._refresh_media_meta_on_ui()
@@ -1715,10 +1746,29 @@ class NativeBrowserHost:
         self._run_on_ui(apply, wait=False)
         return self.state()
 
+    def _push_shield_on_ui(self) -> None:
+        core = self._core
+        if core is None or self._closing:
+            return
+        with self._lock:
+            enabled = self._state["adblock"]
+            url = self._state["url"]
+        css = self._filters.cosmetic_css_for_host(url) if enabled and url else ""
+        try:
+            core.ExecuteScriptAsync(f"({_SHIELD_SCRIPT})({json.dumps(css)})")
+        except Exception:
+            pass  # The page may have navigated away or the control detached.
+
+    def filters_changed(self) -> None:
+        with self._lock:
+            self._bump_rev_locked()
+        if self._core is not None:
+            self._run_on_ui(self._push_shield_on_ui)
+
     def set_adblock(self, enabled: bool) -> dict:
         with self._lock:
             self._state["adblock"] = bool(enabled)
-            self._bump_rev_locked()
+        self.filters_changed()
         return self.state()
 
     def clear_disk_cache(self) -> None:

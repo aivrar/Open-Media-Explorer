@@ -1037,6 +1037,99 @@
   min-height: 0;
 }
 
+.browser-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.browser-filters :is(section, form) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.browser-filters :is(h4, label[for]) {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.browser-filter-summary,
+.browser-filter-row,
+.browser-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.browser-filter-summary,
+.browser-filter-row {
+  justify-content: space-between;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.browser-filter-summary {
+  gap: 12px;
+  background: var(--bg-elev-2);
+}
+
+.browser-filter-row > div:first-child {
+  flex: 1 1 290px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.browser-filter-row small { margin-inline-start: 26px; }
+.browser-filter-row + .browser-filter-row { margin-top: 6px; }
+.browser-filters .browser-check-row { min-height: 26px; }
+.browser-filters input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; }
+.browser-filters input[type="text"] { flex: 1 1 270px; }
+.browser-filters [data-preset] { border-radius: 999px; }
+.browser-filter-actions :is(h4, small) { margin-inline-end: auto; }
+.browser-filters small,
+.browser-filter-summary span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.browser-filters textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 88px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.5 Consolas, monospace;
+  resize: vertical;
+}
+
+.browser-filters .browser-save-feedback:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  padding: 6px 0;
+  background: var(--bg-elev-1);
+  overflow-wrap: anywhere;
+}
+
+.browser-save-body:has(.browser-filters) { scroll-padding-block: 8px 50px; }
+.browser-filters .is-error { color: var(--danger); }
+.browser-filters :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .browser-filters :focus-visible { outline-color: Highlight; }
+  .browser-filters :is(.btn, textarea, input, .browser-filter-row) { border-color: ButtonText; }
+  .browser-filters .btn:disabled { color: GrayText; border-color: GrayText; }
+}
+
 .browser-field-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

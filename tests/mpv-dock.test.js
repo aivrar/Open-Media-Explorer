@@ -191,7 +191,8 @@ test('embedded MPV dock and native surface', async t => {
     window.getComputedStyle = node => node === dock ? { borderWidth: '2px', borderRadius: '12px' } : style(node);
     const rect = dock.getBoundingClientRect;
     const previous = dock.dataset.dockPosition;
-    for (const width of [320, 480]) {
+    const lookup = dock.querySelector;
+    for (const width of [180, 320, 480]) {
       for (const position of ['bottom-left', 'bottom-center', 'bottom-right']) {
         dock.dataset.dockPosition = position;
         const left = position === 'bottom-left' ? 16 : position === 'bottom-right' ? 1184 - width : (1200 - width) / 2;
@@ -206,6 +207,15 @@ test('embedded MPV dock and native surface', async t => {
           ...video.getBoundingClientRect(), visible: true, corner_radius: 10, controls_w: 128, controls_h: 32,
           dpr: 1, viewport_w: 1200, viewport_h: 800,
         });
+        const right = left + width - 2 - 128;
+        dock.querySelector = selector => selector === '.video-volume-hud:not([hidden])'
+          ? { getBoundingClientRect: () => ({ left: right - 76, right, top: 302, width: 76, height: 32 }) }
+          : lookup(selector);
+        const measured = player.readMpvStageBounds();
+        assert.equal(measured.visible, true);
+        assert.equal(measured.controls_w, width === 180 ? 128 : 204);
+        assert.equal(measured.controls_h, 32);
+        dock.querySelector = lookup;
       }
     }
     dock.dataset.dockPosition = previous;

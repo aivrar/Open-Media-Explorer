@@ -105,6 +105,7 @@ clr_datas, clr_binaries, clr_hiddenimports = collect_all('clr_loader')
 # adapter and needlessly bundles the full lxml/BeautifulSoup dependency
 # graph. Retain the package's license metadata and hide-import the exact parser.
 defusedxml_datas = copy_metadata('defusedxml')
+idna_datas = copy_metadata('idna')
 tinytag_datas = copy_metadata('tinytag')
 
 a = Analysis(
@@ -115,7 +116,7 @@ a = Analysis(
         ({str(FRONTEND_PATH)!r}, 'frontend'),
         ({str(ICON_PATH)!r}, 'assets'),
         ({str(BROWSER_SCRIPTS_PATH)!r}, 'worldmedia_browser_scripts'),
-    ] + webview_datas + pythonnet_datas + clr_datas + defusedxml_datas + tinytag_datas,
+    ] + webview_datas + pythonnet_datas + clr_datas + defusedxml_datas + idna_datas + tinytag_datas,
     hiddenimports=webview_hiddenimports + pythonnet_hiddenimports + clr_hiddenimports + [
         'webview.platforms.winforms',
         'webview.platforms.edgechromium',

@@ -95,6 +95,27 @@ class BackupExportTests(unittest.TestCase):
 
 
 class BackupContentsTests(BackupTestCase):
+    def test_shield_settings_and_only_referenced_local_lists_round_trip(self):
+        from worldmedia_browser_filters import BrowserFilterStore, FILTERS_FILENAME, LISTS_FOLDER
+
+        store = BrowserFilterStore(self.state)
+        store.set_custom("||custom.example^")
+        item = store.import_text("My filter", "||local.example^")["lists"][0]
+        with mock.patch("worldmedia_browser_filters._fetch", return_value=b"||public.example^"):
+            store.add_url("https://example.org/list.txt")
+        (self.state / LISTS_FOLDER / "unrelated.txt").write_text("private")
+        _, archive = self.backup()
+        names = [DATA + FILTERS_FILENAME, DATA + LISTS_FOLDER + "/" + item["id"] + ".txt"]
+        self.assertEqual(sorted(name for name in archive.namelist() if "browser-shield" in name), names)
+        for name in names:
+            archive.extract(name, self.root / "restored")
+        with mock.patch("worldmedia_browser_filters._fetch") as fetch:
+            restored = BrowserFilterStore(self.root / "restored" / DATA)
+            self.assertTrue(restored.should_block("https://custom.example/"))
+            self.assertTrue(restored.should_block("https://local.example/"))
+            self.assertTrue(restored.state()["lists"][1]["missing"])
+            fetch.assert_not_called()
+
     def test_folder_views_round_trip_in_extra_profile_only(self) -> None:
         key = "worldmedia.computerFolderViews.v1"
         folder = json.dumps(["drive", "Movies"], separators=(",", ":"))
@@ -673,7 +694,7 @@ class BackupSafetyTests(BackupTestCase):
              mock.patch.object(PlaylistStore, "_read", side_effect=AssertionError("path read again")):
             _, archive = self.backup()
         # Each allow-listed state file is looked at once (a missing one too).
-        self.assertEqual(sorted(reads), ["playlists.json", "profile-preferences-extra-copy.json",
+        self.assertEqual(sorted(reads), ["browser-shield-filters.json", "playlists.json", "profile-preferences-extra-copy.json",
                                          "profile-preferences-extra.json", "profile-preferences.json",
                                          "song-log.json", "starred-songs.json"])
         self.assertEqual(sorted(name for name in archive.namelist() if name.startswith("exports/")),

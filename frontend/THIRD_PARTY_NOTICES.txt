@@ -1,4 +1,4 @@
-Open Media Explorer 0.3.3 - Third-Party Notices
+Open Media Explorer 0.3.4 - Third-Party Notices
 =================================================
 
 This notice is distributed inside the World Media portable folder and is served
@@ -20,6 +20,13 @@ Source: https://github.com/video-dev/hls.js/tree/v1.5.13
 License: https://github.com/video-dev/hls.js/blob/v1.5.13/LICENSE
 Apache License text: in full under "Apache License, Version 2.0" at the end
 of this file
+
+Browser Shield
+--------------
+
+Mozilla Public Suffix List (ICANN and private rules, normalized and compressed)
+Source: https://publicsuffix.org/
+License: Mozilla Public License 2.0 (MPL-2.0), https://mozilla.org/MPL/2.0/
 
 Visualizer
 ----------
@@ -418,6 +425,9 @@ https://github.com/python/typing_extensions/blob/4.15.0/LICENSE
 
 defusedxml 0.7.1 - Python Software Foundation License 2.0
 https://github.com/tiran/defusedxml/blob/v0.7.1/LICENSE
+
+idna 3.11 - BSD-3-Clause
+https://github.com/kjd/idna/blob/v3.11/LICENSE.md
 
 TinyTag 2.3.2 - MIT
 Copyright (c) 2014-2026 Tom Wallroth, Mat (mathiascode), et al.

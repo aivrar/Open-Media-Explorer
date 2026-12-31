@@ -12,7 +12,7 @@ import build_single_exe
 
 
 class PortableBuildTests(unittest.TestCase):
-    def test_portable_folder_and_zip_include_catalog_shader_and_window_state_modules(self) -> None:
+    def test_portable_folder_and_zip_include_runtime_modules(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             runtime = root / "python.zip"
@@ -22,6 +22,7 @@ class PortableBuildTests(unittest.TestCase):
                 "worldmedia_shaders.py", "worldmedia_shaders_packs.py", "worldmedia_window_state.py",
                 "worldmedia_catalog.py", "worldmedia_catalog_cache.py",
                 "worldmedia_catalog_parsers.py", "worldmedia_catalog_assets.py",
+                "worldmedia_browser_store.py", "worldmedia_browser_filters.py", "worldmedia_psl.py",
             )
             for name in module_names:
                 (root / name).write_bytes((build_windows.ROOT / name).read_bytes())

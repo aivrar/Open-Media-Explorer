@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.4 - 2026-12-31
+
+Added Adblock Plus (ABP) & hosts filter list import, opt-in starter presets, custom rules, cosmetic element hiding, and full Mozilla Public Suffix List third-party matching to the built-in Browser Shield, and enabled 2% mouse-wheel volume control when hovering the mini/docked video as well as fullscreen across HTML5/IPTV and embedded native MPV (Issue #11).
+
+### Browser Shield — Public ABP Filter Lists, Local `.txt` Import & Custom Rules (Issue #11)
+- **ABP/hosts filter engine & Mozilla PSL (`worldmedia_browser_filters.py`, `worldmedia_psl.py`, `worldmedia_browser_store.py`, `worldmedia_browser.py`, `worldmedia_routes_browser.py`, `worldmedia_server.py`, `worldmedia_backup.py`, `worldmedia_browser_scripts/shield_cosmetic.js`, `tests_python/test_browser_filters.py`, `tests_python/test_backup.py`):** Added a pure-Python, ReDoS-safe ABP + hosts filter engine supporting `||domain^`, path/wildcard rules, `$third-party`/`$first-party`/`$domain`/resource-type options, `@@` network & page exceptions (`@@$document`, `@@$elemhide`, combined `$script,elemhide`), validated cosmetic hiding (`##`/`#@#` via constructable `CSSStyleSheet` / `adoptedStyleSheets` with `<style>` fallback for CSP-strict pages), merged single-pass URL tokenization, full 10,637-rule official Mozilla Public Suffix List with non-transitional IDNA2008 (`idna==3.11`), public-IP/redirect/DNS-deadline-bounded downloads performed outside the store writer lock, portable atomic state & backup support, and authenticated `/api/v1/browser/filters*` routes.
+- **Shield Filters UI (`src/lib/browser-client.js`, `src/modes/browser.js`, `src/styles/browser.css`, `tests/browser-tab.test.js`):** Added **Shield filters (ABP)…** under **Browser Options (`…`)** and right-click on the **Shield** toolbar button with opt-in starter presets (**ABP Anti-Circumvention**, **FutaGuard LowTechFilter**, **EasyList**, **EasyPrivacy**), public URL subscription (with GitHub `blob` and `FutaGuard/LowTechFilter` normalization), local `.txt` file import, custom rules editor, enable/disable/refresh/remove controls, and live snapshot sync across dialog reopenings.
+
+### Mini/Docked Video Mouse-Wheel Volume & 2% Step Size (Issue #11)
+- **Docked + fullscreen 2% wheel volume (`src/lib/player-video-dock.js`, `src/lib/player-mpv-stage.js`, `src/lib/volume-stepper.js`, `src/styles/base/video-dock.css`, `worldmedia_mpv_host.py`, `tests/v0299-flip-and-skip.test.js`, `tests/mpv-dock.test.js`, `tests_python/test_mpv_routes.py`):** Extended mouse-wheel volume from fullscreen-only to hovering the docked mini video across HTML5/IPTV and embedded native MPV, reduced the step size from `5%` to `2%` per notch (matching the player bar volume stepper), added compact docked `.video-volume-hud` display with safe non-clipping MPV top-right cutout math, and reset both JS and native partial wheel accumulators on mode/position changes.
+
 ## 0.3.3 - 2026-12-28
 
 Restored the classic default bottom player bar layout with the album/station thumbnail and track metadata anchored on the far left (`meta controls actions progress volume`), while keeping `-10s` and `+10s` side-by-side right after Play/Stop and keeping the optional `Center playback controls` toggle in `Edit Layout`.
